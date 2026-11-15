@@ -11,7 +11,7 @@
 	Autoload: autoexec/02_autobetween.lua (every account except NickB926, which runs PlayerTools).
 ]]
 
-local BUILD = 'auto-between-v23'
+local BUILD = 'auto-between-v25'
 local G = getgenv()
 local compile = loadstring or load
 
@@ -1524,7 +1524,9 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 			[92] = { { 'saurus, the', 1 }, { 'headless horseman', 1 } },
 			[93] = { { 'wendigo', 1 }, { 'radioactive', 1 }, { 'warlord', 1 } },
 			[94] = { { 'uriotol', 1 }, { 'duality reaper', 1 } },
-			[95] = { { 'dracula', 1 }, { 'rekindled', 2 } },
+			-- v25: the add is "Suspended Unborn" (later "Rekindled Unborn"); 'rekindled' never matched the
+			-- Suspended form, so it was never reset and held the wave 8-13s after Dracula died.
+			[95] = { { 'dracula', 1 }, { 'unborn', 4 } },
 			[96] = { { 'atheon', 3 } },
 			[97] = { { 'corrupted atheon', 1 } },
 			[98] = { { 'dracula', 1 }, { 'headless horseman', 1 } },
@@ -1538,6 +1540,13 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 		local bossGoneAt = nil
 		local bossSeenLogged = false
 		local bossMissNoted = false
+		-- v24: check that a boss reset actually took. A reset that works kills the boss right away
+		-- (the wave always ends ~3.5s after it); misses (Nythrane, Aegor, Warlord, Eternal Blossom
+		-- Knight, Dracula on 95) left the boss alive for 7-13s more. If any boss from the last send
+		-- is still alive VERIFY_AFTER seconds later, send again, up to VERIFY_TRIES sends in total.
+		local VERIFY_AFTER = 1.0
+		local VERIFY_TRIES = 4
+		local bossPending = nil -- { at = os.clock of last send, tries = sends so far, mobs = {inst}, names = string }
 		-- how many of each boss on this wave already had a reset sent (kept across a reload)
 		local bossCovered = {}
 		-- The boss mobs themselves that already had a reset sent. Counting by instance, not by how
@@ -1567,6 +1576,14 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 					tostring(settings.resetMobs)
 				))
 			end
+			if wave ~= nil and bossPending then
+				resetLog(('boss reset: wave ended %.2fs after send %d, before the boss was seen dying: %s'):format(
+					os.clock() - bossPending.at,
+					bossPending.tries,
+					bossPending.names
+				))
+			end
+			bossPending = nil
 			if wave ~= nil and #seenOrder > 0 then
 				resetLog(('summary: wave %s (%s%s, lasted %.0fs) had: %s'):format(
 					tostring(wave),
@@ -1762,6 +1779,64 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 			Library:Notify(ok and ('ResetMobs sent — ' .. why .. dry) or ('ResetMobs failed — ' .. tostring(err)), 4)
 		end
 
+		-- Dead, despawned, or at 0 HP. (A boss whose model gets swapped shows up as a new instance,
+		-- which the boss check treats as a fresh boss and sends for anyway.)
+		local function mobGone(mob)
+			if mob.Parent == nil or mob:GetAttribute('Died') == true then
+				return true
+			end
+			local entity = mob:FindFirstChild('Entity')
+			local health = entity and entity:FindFirstChild('Health')
+			local ok, hp = pcall(function()
+				return health.Value
+			end)
+			return health ~= nil and ok and type(hp) == 'number' and hp <= 0
+		end
+
+		local function bossMobNames(list)
+			local t = {}
+			for _, mob in ipairs(list) do
+				t[#t + 1] = tostring(mob.Name)
+			end
+			return table.concat(t, ' + ')
+		end
+
+		-- Returns true when it sent a retry this tick.
+		local function checkBossPending(now)
+			if not bossPending then
+				return false
+			end
+			local alive = {}
+			for _, mob in ipairs(bossPending.mobs) do
+				if not mobGone(mob) then
+					alive[#alive + 1] = mob
+				end
+			end
+			if #alive == 0 then
+				resetLog(('boss reset confirmed: dead %.2fs after send %d (%s)'):format(now - bossPending.at, bossPending.tries, bossPending.names))
+				bossPending = nil
+				return false
+			end
+			if now - bossPending.at < VERIFY_AFTER then
+				return false
+			end
+			if bossPending.tries >= VERIFY_TRIES then
+				resetLog(('boss reset NOT taking: %s still alive %.1fs after send %d, giving up'):format(bossMobNames(alive), now - bossPending.at, bossPending.tries))
+				bossPending = nil
+				return false
+			end
+			if settings.resetMobs ~= true then
+				bossPending = nil
+				return false
+			end
+			bossPending.tries += 1
+			bossPending.at = now
+			bossPending.mobs = alive
+			bossPending.names = bossMobNames(alive)
+			fire(('Elite boss wave RETRY (send %d)'):format(bossPending.tries), ('%.1fs into the wave, still alive %.1fs after the last send: %s'):format(now - waveAt, VERIFY_AFTER, bossPending.names))
+			return true
+		end
+
 		local function step()
 			local now = os.clock()
 			onWaveChanged()
@@ -1829,6 +1904,10 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 					end
 					counts[i] = n
 				end
+				if checkBossPending(now) then
+					setResetStatus('boss wave — boss still alive, re-sent')
+					return
+				end
 				if settings.resetMobs ~= true then
 					setResetStatus('boss wave — off')
 				elseif #fresh == 0 then
@@ -1871,6 +1950,19 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 						G.SB2AutoResetBossCovered = { wave = wave, counts = bossCovered, inst = bossInst }
 						bossNewAt = nil
 						fire('Elite boss wave', ('%.1fs into the wave, for: %s'):format(now - waveAt, table.concat(fresh, ' + ')))
+						-- watch these (plus any still-unconfirmed ones from an earlier send) die
+						local watch = {}
+						if bossPending then
+							for _, mob in ipairs(bossPending.mobs) do
+								if not mobGone(mob) then
+									watch[#watch + 1] = mob
+								end
+							end
+						end
+						for _, mob in ipairs(freshInst) do
+							watch[#watch + 1] = mob
+						end
+						bossPending = { at = now, tries = 1, mobs = watch, names = bossMobNames(watch) }
 					end
 				end
 				return

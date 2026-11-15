@@ -3,7 +3,7 @@
 	- Nuke: dash out of the slam cylinder, then back in after impact.
 	- FireDash: when he dashes away, dash toward his landing spot.
 ]]
-getgenv().SB2AtheonNukeDashBuild = 'atheon-shadow-v5r'
+getgenv().SB2AtheonNukeDashBuild = 'atheon-shadow-v6-tanknormal'
 
 return function(env)
 	env = env or {}
@@ -134,6 +134,39 @@ return function(env)
 		local plate = mob:FindFirstChild('Nameplate')
 		local label = plate and plate:FindFirstChildWhichIsA('TextLabel', true)
 		return label ~= nil and isAtheonName(label.Text)
+	end
+
+	-- Normal Atheon's nuke is tankable now; only Corrupted Atheon's needs the dash out.
+	-- Only skip when the caster is positively a plain Atheon (unknown = still dodge).
+	local TANK_NORMAL_NUKE = true
+	local function mobIsCorrupted(mob)
+		if typeof(mob) ~= 'Instance' then
+			return nil
+		end
+		local key = normKey(mob.Name)
+		local plate = mob:FindFirstChild('Nameplate')
+		local label = plate and plate:FindFirstChildWhichIsA('TextLabel', true)
+		if label then
+			key = key .. '|' .. normKey(label.Text)
+		end
+		pcall(function()
+			for k, v in pairs(mob:GetAttributes()) do
+				if type(v) == 'string' then
+					key = key .. '|' .. normKey(v)
+				end
+			end
+		end)
+		return string.find(key, 'corrupt', 1, true) ~= nil
+	end
+	local function nukeIsTankable()
+		if not TANK_NORMAL_NUKE then
+			return false
+		end
+		local caster = getgenv().SB2AtheonNukeCaster
+		if typeof(caster) == 'Instance' then
+			return mobIsCorrupted(caster) == false
+		end
+		return false
 	end
 
 	local function mobAlive(mob)
@@ -642,6 +675,12 @@ return function(env)
 		if at > 0 and at == state.handledNukeAt then
 			return false
 		end
+		if nukeIsTankable() then
+			-- Plain Atheon: stay and tank it.
+			state.handledNukeAt = at > 0 and at or os.clock()
+			getgenv().SB2AtheonNukeTanked = (tonumber(getgenv().SB2AtheonNukeTanked) or 0) + 1
+			return false
+		end
 		local _, hrp, hum = playerParts()
 		if not hrp then
 			return false
@@ -949,6 +988,11 @@ return function(env)
 				and life >= 2
 				and life <= 4
 			then
+				local caster
+				pcall(function()
+					caster = self.Base and self.Base.Instance
+				end)
+				getgenv().SB2AtheonNukeCaster = typeof(caster) == 'Instance' and caster or nil
 				getgenv().SB2AtheonNukeGoal = surface
 				getgenv().SB2AtheonNukeLife = life
 				getgenv().SB2AtheonNukeAt = os.clock()

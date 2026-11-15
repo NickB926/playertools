@@ -13,7 +13,10 @@
     Highlights / lines / labels are colored by role:
       Regular  = everyone by default (red, or tracerscolor)
       Tester   = auto if their inventory has Astral Abyss
-      Admin    = names in ADMINS below (wins over tester)
+      Staff    = auto if they own the Community Staff tag (purple, wins over tester)
+      Admin    = names in ADMINS below (wins over everything)
+      PvP on   = green (overrides the role color)
+    Name tags stack for everything that applies: [A] admin, [S] staff, [T] tester, [P] pvp
 ]]
 
 ---------------------------------------------------------------------
@@ -38,6 +41,8 @@ local GENV_CONN = 'SB2TracersConn'
 local DEFAULT_COLOR = Color3.fromRGB(255, 70, 70) -- Regular
 local TESTER_COLOR = Color3.fromRGB(90, 200, 255)
 local ADMIN_COLOR = Color3.fromRGB(255, 210, 45)
+local STAFF_COLOR = Color3.fromRGB(190, 110, 255) -- Community Staff (purple)
+local PVP_COLOR = Color3.fromRGB(60, 230, 90) -- PvP enabled (green, overrides role color)
 local TESTER_ITEM = 'Astral Abyss'
 local MAX_DIST_LABEL = 50000
 
@@ -166,6 +171,18 @@ local function hasAstralAbyss(plr)
 	return inv ~= nil and inv:FindFirstChild(TESTER_ITEM) ~= nil
 end
 
+-- Profiles[name].CosmeticTags['Community Staff'] is true only for real community staff.
+local function isCommunityStaff(plr)
+	if not plr then
+		return false
+	end
+	local profiles = game:GetService('ReplicatedStorage'):FindFirstChild('Profiles')
+	local prof = profiles and profiles:FindFirstChild(plr.Name)
+	local tags = prof and prof:FindFirstChild('CosmeticTags')
+	local v = tags and tags:FindFirstChild('Community Staff')
+	return v ~= nil and v.Value == true
+end
+
 -- Profiles[name].Settings.PvP is the player's own PvP toggle (replicated for everyone).
 local function hasPvpOn(plr)
 	local profiles = game:GetService('ReplicatedStorage'):FindFirstChild('Profiles')
@@ -183,27 +200,38 @@ local function classifyPlayer(plr)
 	local now = os.clock()
 	local cached = roleCache[uid]
 	if cached and now < (cached.nextCheck or 0) then
-		return cached.role
+		return cached.role, cached.flags
 	end
+	-- Every role that applies (for the [A][S][T] tags); color uses the top one.
+	local flags = {
+		admin = isAdmin(plr),
+		staff = isCommunityStaff(plr),
+		tester = hasAstralAbyss(plr),
+	}
 	local role = 'Regular'
-	if isAdmin(plr) then
+	if flags.admin then
 		role = 'Admin'
-	elseif hasAstralAbyss(plr) then
+	elseif flags.staff then
+		role = 'Staff'
+	elseif flags.tester then
 		role = 'Tester'
 	end
 	local delay = 2
 	if role == 'Admin' then
 		delay = 30
-	elseif role == 'Tester' then
+	elseif role == 'Staff' or role == 'Tester' then
 		delay = 8
 	end
-	roleCache[uid] = { role = role, nextCheck = now + delay }
-	return role
+	roleCache[uid] = { role = role, flags = flags, nextCheck = now + delay }
+	return role, flags
 end
 
 local function roleColor(role)
 	if role == 'Admin' then
 		return ADMIN_COLOR
+	end
+	if role == 'Staff' then
+		return STAFF_COLOR
 	end
 	if role == 'Tester' then
 		return TESTER_COLOR
@@ -211,14 +239,23 @@ local function roleColor(role)
 	return state.color
 end
 
-local function roleTag(role)
-	if role == 'Admin' then
-		return ' ADMIN'
+-- Short tags for every role that applies, e.g. " [S][T][P]".
+local function roleTags(flags, pvp)
+	flags = type(flags) == 'table' and flags or {}
+	local s = ''
+	if flags.admin then
+		s = s .. '[A]'
 	end
-	if role == 'Tester' then
-		return ' TESTER'
+	if flags.staff then
+		s = s .. '[S]'
 	end
-	return ''
+	if flags.tester then
+		s = s .. '[T]'
+	end
+	if pvp then
+		s = s .. '[P]'
+	end
+	return s ~= '' and (' ' .. s) or ''
 end
 
 local function headWorldPos(char, root)
@@ -676,15 +713,15 @@ local function updateOne(plr, myRoot)
 	end
 
 	local e = ensureEntry(plr)
-	local role = classifyPlayer(plr)
-	local color = roleColor(role)
+	local role, flags = classifyPlayer(plr)
+	local pvp = hasPvpOn(plr)
+	local color = pvp and PVP_COLOR or roleColor(role)
 	ensureHighlight(plr, char, color)
 
 	local dist = (theirRoot.Position - myRoot.Position).Magnitude
-	local label = string.format('%s [%s]%s', plr.Name, formatDist(dist), roleTag(role))
-	if hasPvpOn(plr) then
-		label = label .. ' [pvp]'
-	end
+	local label = string.format('%s [%s]%s', plr.Name, formatDist(dist), roleTags(flags, pvp))
+	state.labels = state.labels or {}
+	state.labels[plr.Name] = label
 
 	if hasDrawing then
 		local a, b = tracerScreenPoints(myRoot.Position, theirRoot.Position)

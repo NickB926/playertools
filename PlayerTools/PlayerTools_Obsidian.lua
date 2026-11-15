@@ -5509,16 +5509,31 @@ local ok, err = pcall(function()
 			end
 			local snaps = store()
 			local prev = snaps[name]
-			if typeof(prev) == 'Instance' and prev:GetAttribute('SB2Snap') == true then
+			-- Re-snapshot on every leave (rejoin + leave = fresh items), unless this
+			-- copy has no Inventory and the previous one does.
+			if typeof(prev) == 'Instance'
+				and prev:FindFirstChild('Inventory')
+				and not profile:FindFirstChild('Inventory')
+			then
 				return
 			end
-			-- Copy each small child. Never Clone() the whole profile — Inventory
-			-- alone can be 10k+ instances and freezes the leave.
+			-- Copy each small child, then Inventory in one Clone(). The server destroys
+			-- every inventory item ~instantly after the profile leaves, so this has to
+			-- happen right inside ChildRemoved (moving the folder does not save them).
 			local clone = Instance.new('Folder')
 			clone.Name = name
 			pcall(function()
 				clone:SetAttribute('SB2Snap', true)
 			end)
+			local inv = profile:FindFirstChild('Inventory')
+			if inv then
+				local t0 = os.clock()
+				local okInv, invCopy = pcall(inv.Clone, inv)
+				if okInv and typeof(invCopy) == 'Instance' then
+					invCopy.Parent = clone
+					getgenv().SB2LastInvSnap = string.format('%s: %d items in %.0fms', name, #invCopy:GetChildren(), (os.clock() - t0) * 1000)
+				end
+			end
 			for _, child in ipairs(profile:GetChildren()) do
 				if child.Name ~= 'Inventory'
 					and not child:IsA('LocalScript')
@@ -8048,13 +8063,25 @@ local ok, err = pcall(function()
 	end
 	setupWeaponLengthTools()
 
-	if RequiredServices
-		and RequiredServices.InventoryUI
-		and RequiredServices.InventoryUI.GetInventoryData
-	then
+	-- Services can resolve a few seconds after load (late fallback above), so always
+	-- build the toggle and check for the inventory module when it is clicked.
+	do
 		PlayersBox:AddToggle('ViewPlayersInventory', { Text = 'Inventory' }):OnChanged(function(value)
 			if not value then
 				restoreOwnInventory()
+				return
+			end
+			local svc = RequiredServices or getgenv().SB2RequiredServices
+			if type(svc) == 'table' and type(svc.InventoryUI) ~= 'table' then
+				pcall(function()
+					svc.InventoryUI = require(game:GetService('ReplicatedStorage').CardinalClient.MainModule.Services.UI.Inventory)
+				end)
+			end
+			if not (type(svc) == 'table' and type(svc.InventoryUI) == 'table' and svc.InventoryUI.GetInventoryData) then
+				Library:Notify('Inventory viewing not ready yet — try again in a few seconds', 4)
+				if Toggles.ViewPlayersInventory then
+					Toggles.ViewPlayersInventory:SetValue(false)
+				end
 				return
 			end
 
@@ -8076,9 +8103,6 @@ local ok, err = pcall(function()
 				Library:Notify('Open your inventory in-game to view ' .. name .. "'s last items")
 			end
 		end)
-	else
-		PlayersBox:AddLabel('Inventory viewing unavailable')
-		PlayersBox:AddLabel('(executor missing getgc/debug.setupvalue?)')
 	end
 
 	PlayersBox:AddToggle('ViewPlayer', { Text = 'Spectate' }):OnChanged(function(value)
@@ -11850,11 +11874,33 @@ local ok, err = pcall(function()
 			return true
 		end
 
-		local markSkillUsed = function(skillName, cooldownSec)
+		-- Skill cooldown reduction (blessings like Curse of the Unstable). Read live from the
+		-- character's Entity.Buffs.SkillReduction on every cast, so it follows whatever weapon /
+		-- blessing is equipped right now: no buff = 0 = full cooldown. Same formula the game
+		-- uses: cooldown * (1 - SkillReduction). (Negative values from curses make it longer.)
+		local function currentSkillReduction()
+			local char = LocalPlayer.Character
+				or (workspace:FindFirstChild('Characters') and workspace.Characters:FindFirstChild(LocalPlayer.Name))
+			local entity = char and char:FindFirstChild('Entity')
+			local buffs = entity and entity:FindFirstChild('Buffs')
+			local v = buffs and buffs:FindFirstChild('SkillReduction')
+			local n = v and tonumber(v.Value) or 0
+			if n ~= n then
+				return 0
+			end
+			return math.clamp(n, -1, 0.9)
+		end
+		getgenv().SB2CurrentSkillReduction = currentSkillReduction
+
+		-- noReduce: caller already set the exact wait (pistol's fixed 4s floor).
+		local markSkillUsed = function(skillName, cooldownSec, noReduce)
 			if type(getgenv().SB2SkillCdUntil) ~= 'table' then
 				getgenv().SB2SkillCdUntil = {}
 			end
 			local cd = cooldownSec or 2
+			if noReduce ~= true then
+				cd = cd * (1 - currentSkillReduction())
+			end
 			if cd < 0.5 then
 				cd = 0.5
 			end
@@ -12755,9 +12801,10 @@ local ok, err = pcall(function()
 			lastAnySkillCastAt = nowCast
 			local cd = info.cooldown or 2
 			if FORCE_ATTACK_SKILLS[skillName] then
-				cd = math.max(cd, 4)
+				markSkillUsed(skillName, math.max(cd, 4), true)
+			else
+				markSkillUsed(skillName, cd)
 			end
-			markSkillUsed(skillName, cd)
 			getgenv().SB2CombatProbe = getgenv().SB2CombatProbe or {}
 			getgenv().SB2CombatProbe.lastSkill = skillName
 			getgenv().SB2CombatProbe.lastSkillAt = os.clock()
@@ -21908,6 +21955,111 @@ local ok, err = pcall(function()
 				resumeSoloCombat('button', true)
 			end)
 		end)
+
+		-- Angel's Grace swap: Auto attack (killaura) on -> Curse of the Unstable copy,
+		-- otherwise -> Curse of Bloodfrenzy copy. Only touches the Right hand while an
+		-- Angel's Grace (or nothing) is held, so other weapons you pick stay put.
+		do
+			local GRACE_NAME = "Angel's Grace"
+			local RSg = game:GetService('ReplicatedStorage')
+			local graceIds = { unstable = 25, bloodfrenzy = 24 }
+			pcall(function()
+				local B = require(RSg.Shared.Library.Blessings)
+				for i, e in pairs(B.Listed or {}) do
+					local nm = type(e) == 'table' and tostring(e.Name or e.DisplayName or '') or ''
+					local id = type(e) == 'table' and tonumber(e.ID or e.Id) or i
+					if nm:find('Unstable', 1, true) then
+						graceIds.unstable = id
+					elseif nm:find('Bloodfrenzy', 1, true) then
+						graceIds.bloodfrenzy = id
+					end
+				end
+			end)
+
+			local function graceCopy(blessingId)
+				local profile = RSg:FindFirstChild('Profiles') and RSg.Profiles:FindFirstChild(game:GetService('Players').LocalPlayer.Name)
+				local inv = profile and profile:FindFirstChild('Inventory')
+				if not inv then
+					return nil
+				end
+				for _, it in ipairs(inv:GetChildren()) do
+					if it.Name == GRACE_NAME and it:GetAttribute('BlessingID') == blessingId then
+						return it
+					end
+				end
+				return nil
+			end
+
+			local function rightItem()
+				local profile = RSg:FindFirstChild('Profiles') and RSg.Profiles:FindFirstChild(game:GetService('Players').LocalPlayer.Name)
+				local right = profile and profile:FindFirstChild('Equip') and profile.Equip:FindFirstChild('Right')
+				local id = right and right.Value or 0
+				if id == 0 then
+					return nil, 0
+				end
+				local ok, item = pcall(function()
+					local Inv = require(RSg.CardinalClient.MainModule.Services.UI.Inventory)
+					return Inv.GetItemById(id)
+				end)
+				return ok and item or nil, id
+			end
+
+			local function busy()
+				-- Shrine open (BlessReroll keys off the equipped weapon) or mid-skill.
+				local pg = game:GetService('Players').LocalPlayer:FindFirstChild('PlayerGui')
+				local shrine = pg and pg:FindFirstChild('Blessings')
+				if shrine and shrine:IsA('ScreenGui') and shrine.Enabled then
+					return true
+				end
+				local okS, using = pcall(function()
+					return require(RSg.CardinalClient.MainModule.Services.Skills).usingSkill
+				end)
+				return okS and using ~= nil and using ~= 'none'
+			end
+
+			local function graceSwapTick()
+				if not isToggleOn('AutoGraceSwap') then
+					return
+				end
+				local wantUnstable = isToggleOn('AutoAttack')
+				local want = graceCopy(wantUnstable and graceIds.unstable or graceIds.bloodfrenzy)
+				if not want then
+					return
+				end
+				local cur, curId = rightItem()
+				if curId ~= 0 and (not cur or cur.Name ~= GRACE_NAME) then
+					return -- holding something else on purpose
+				end
+				if cur == want or want.Value == curId then
+					return
+				end
+				if busy() then
+					return
+				end
+				local okEq = pcall(function()
+					RSg.Function:InvokeServer('Equipment', { 'EquipWeapon', want, 'Right' })
+				end)
+				if okEq then
+					getgenv().SB2GraceSwapLast = (wantUnstable and 'Unstable' or 'Bloodfrenzy') .. ' @' .. os.date('%X')
+				end
+			end
+			getgenv().SB2GraceSwapTick = graceSwapTick
+
+			SoloBox:AddToggle('AutoGraceSwap', {
+				Text = "Auto swap Angel's Grace",
+				Default = true,
+				Tooltip = "Auto attack on: equips the Curse of the Unstable Angel's Grace. Auto attack off: equips the Curse of Bloodfrenzy one. Only swaps while you're holding an Angel's Grace (or nothing), and waits while the blessing shrine is open.",
+			})
+
+			local gen = (tonumber(getgenv().SB2GraceSwapGen) or 0) + 1
+			getgenv().SB2GraceSwapGen = gen
+			task.spawn(function()
+				while getgenv()[CONFIG.GenvKey] and getgenv().SB2GraceSwapGen == gen do
+					pcall(graceSwapTick)
+					task.wait(1.5)
+				end
+			end)
+		end
 		SoloBox:AddToggle('AutoBlockJoin', {
 			Text = 'Auto block (IY plugin)',
 			Default = false,
@@ -28267,18 +28419,30 @@ local ok, err = pcall(function()
 		end
 
 		local function closeUpgradeUiHard()
-			local mod = findUpgradeModule()
-			if mod then
-				pcall(mod.Close, true)
-			end
+			-- Only close what is actually open: calling Upgrade.Close / InventoryMenu.Close
+			-- blindly re-opens/closes the inventory every call (visible flicker spam).
 			local upgradeGui = getUpgradeGui()
-			if upgradeGui then
+			local upgradeOpen = false
+			pcall(function()
+				upgradeOpen = upgradeGui ~= nil and upgradeGui.Visible == true
+			end)
+			if upgradeOpen then
+				local mod = findUpgradeModule()
+				if mod then
+					pcall(mod.Close, true)
+				end
 				pcall(function()
 					upgradeGui.Visible = false
 				end)
 			end
+			local playerUI = getPlayerUI()
+			local invGui = playerUI and playerUI:FindFirstChild('Inventory')
+			local invOpen = false
+			pcall(function()
+				invOpen = invGui ~= nil and invGui.Visible == true
+			end)
 			local ui = RequiredServices and RequiredServices.UI
-			if ui then
+			if ui and invOpen then
 				pcall(function()
 					if ui.InventoryMenu and type(ui.InventoryMenu.Close) == 'function' then
 						ui.InventoryMenu.Close()
@@ -28493,10 +28657,7 @@ local ok, err = pcall(function()
 
 				local changed = waitForUpgradeSettle(item, before, 2.8)
 				dismissUpgradeNotifications()
-				local mod = findUpgradeModule()
-				if mod then
-					pcall(mod.Close, true)
-				end
+				closeUpgradeUiHard()
 
 				if not changed then
 					stagnant += 1
@@ -33924,6 +34085,7 @@ local ok, err = pcall(function()
 			'FarmMendSkillName',
 			-- Own save files (between_follow.json / autoboost75): profile autoload must not flip them off.
 			'BetweenFollowFriend',
+			'BetweenAutoCreate',
 			'BetweenAutoDifficulty',
 			'BetweenEliteFirst',
 			'BetweenFollowNames',
@@ -36422,6 +36584,18 @@ end
 		end)
 	end)
 	getgenv().SB2PatchBlessingGear = patchBlessingGear
+
+	-- Auto reroll to a chosen blessing (panel inside the shrine menu; never accepts).
+	task.spawn(function()
+		pcall(function()
+			if isfile('PlayerTools/BlessReroll.lua') then
+				local fn = (loadstring or load)(readfile('PlayerTools/BlessReroll.lua'), '=BlessReroll')
+				if fn then
+					fn()
+				end
+			end
+		end)
+	end)
 
 	local function findShrineModel()
 		local shrine = workspace:FindFirstChild('Shrine')

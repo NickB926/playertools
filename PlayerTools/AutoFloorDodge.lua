@@ -1,7 +1,7 @@
 --[[
 	Split from PlayerTools_Obsidian.lua (Luau 200-local register cap).
 ]]
-	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v66-corrupted-nuke'
+	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v67-blackout-nolift'
 
 -- Per-account file names for the standalone AutoBetween (several accounts on one PC).
 -- Global, not a local: the factory below is at Luau's 200-local limit.
@@ -5307,6 +5307,28 @@ return function(env)
 			if not pct or (hpNow or 0) <= 0 then
 				getgenv().SB2LowHpActive = false
 				return false
+			end
+			-- v67: never lift on a Blackout wave. Up there you are out of the orb's light and it
+			-- drains 5% a tick (both accounts died on wave 99 within 2s of a low-hp-lift). Stay on
+			-- the ground in the light; the normal hold path clamps you inside it.
+			do
+				local blackout = workspace:GetAttribute('WaveDefenseEnvironment') == 'Blackout'
+				if not blackout then
+					local RLb = getgenv().SB2RedLaser
+					blackout = RLb and type(RLb.findBlackoutOrb) == 'function' and RLb.findBlackoutOrb() ~= nil
+				end
+				if blackout then
+					if getgenv().SB2LowHpActive == true then
+						getgenv().SB2LowHpActive = false
+						getgenv().SB2LowHpPos = nil
+						local modes = getgenv().SB2DodgeModes
+						if type(modes) == 'table' and type(modes.releaseHover) == 'function' then
+							pcall(modes.releaseHover, hrp)
+						end
+						getgenv().SB2DodgeLog('low-hp-skip', 'Blackout: staying in the light', hrp.Position)
+					end
+					return false
+				end
 			end
 			-- Lift below 80%, come back down at 95%.
 			local enter = tonumber(getgenv().SB2DodgeLowHpPct) or 0.80

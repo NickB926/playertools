@@ -1321,6 +1321,7 @@ return function(env)
 				if d.eliteFirst ~= nil then
 					followCfg.eliteFirst = d.eliteFirst == true
 				end
+				followCfg.autoCreate = d.autoCreate == true
 			end
 		end
 	end)
@@ -1947,6 +1948,177 @@ return function(env)
 		Default = false,
 		Tooltip = 'On: after wave 100 (and on wipe / Pay to revive) start the next run. Off: never auto-start — including death — so keys are not spent.',
 	})
+
+	-- Auto create party (same as AutoBetween's step 1): whenever you're in no party,
+	-- make the Between party (difficulty = chain mode, keeps Private toggle) without starting.
+	-- Follow friend's party still leaves it to join a friend's party.
+	do
+		local CREATE_COOLDOWN = 20
+		local createLastAt = -math.huge
+		local createBusy = false
+		local createGen = (getgenv().SB2BetweenAutoCreateGen or 0) + 1
+		getgenv().SB2BetweenAutoCreateGen = createGen
+
+		WdBox:AddToggle('BetweenAutoCreate', {
+			Text = 'Auto create party',
+			Default = followCfg.autoCreate == true,
+			Tooltip = "Makes the Between party right away whenever you're not in one (floors, lobby, mid-run). Doesn't start the run. Uses the chain difficulty (Auto difficulty / dropdown). Saved in PlayerTools/between_follow.json.",
+		}):OnChanged(function(v)
+			followCfg.autoCreate = v == true
+			createLastAt = -math.huge
+			saveFollowCfg()
+		end)
+
+		local publicAt = 0
+		-- Difficulty = "Follow: own-run difficulty" dropdown (Auto difficulty overrides when on).
+		local function createMode()
+			if autoDiffOn() then
+				return autoDiffMode()
+			end
+			local m = flattenOptionValue(Options and Options.BetweenFollowFallback and Options.BetweenFollowFallback.Value)
+			if type(m) ~= 'string' or m == '' then
+				m = followCfg.fallback
+			end
+			return (m == 'Hard' or m == 'Elite') and m or 'Normal'
+		end
+		local modeAt = 0
+		local kickedAt = {}
+		local START_WAIT = 60
+		local floorSince = nil
+		local startLastAt = -math.huge
+		local RUN_PLACES = { [540240728] = true, [78945654064532] = true, [580239979] = true }
+		local function inBetweenRun()
+			return workspace:FindFirstChild('WaveDefenseStuff') ~= nil and RUN_PLACES[tonumber(game.PlaceId)] == true
+		end
+		local acLabel = WdBox:AddLabel('Auto create: off')
+		local lastAcText
+		local function acStatus(text)
+			text = 'Auto create: ' .. tostring(text)
+			if text ~= lastAcText and acLabel and acLabel.SetText then
+				lastAcText = text
+				pcall(acLabel.SetText, acLabel, text)
+			end
+		end
+		task.spawn(function()
+			while getgenv().SB2BetweenAutoCreateGen == createGen do
+				task.wait(1)
+				local T = env.Toggles
+				local t = T and T.BetweenAutoCreate
+				if not (type(t) == 'table' and t.Value == true) then
+					floorSince = nil
+					acStatus('off')
+					continue
+				end
+				if createBusy then
+					continue
+				end
+				if LocalPlayer:GetAttribute('PartyID') ~= nil then
+					-- Host: keep it Public unless the Private party toggle is on (same as AutoBetween).
+					local priv = T and T.BetweenPrivate
+					if not (type(priv) == 'table' and priv.Value == true) and os.clock() - publicAt > 1.5 then
+						local st = readBetweenPartyState()
+						if st and st.leader and st.status ~= nil and tostring(st.status) ~= 'Public' then
+							publicAt = os.clock()
+							pcall(firePartiesEvent, 'ToggleStatus')
+						end
+					end
+					-- Host: kick anyone in the party who is not on the whitelist (same as AutoBetween).
+					local isWl = getgenv().SB2IsOwnAlt
+					local stK = readBetweenPartyState()
+					if stK and stK.leader and type(isWl) == 'function' then
+						pcall(function()
+							local party = ReplicatedStorage.LobbyParties:FindFirstChild(tostring(LocalPlayer:GetAttribute('PartyID')))
+							if not party then
+								return
+							end
+							local now = os.clock()
+							for key in pairs(party:GetAttributes()) do
+								local uid = tonumber(key)
+								if uid and uid ~= LocalPlayer.UserId then
+									local plr = Players:GetPlayerByUserId(uid)
+									if plr and not isWl(plr) and now - (kickedAt[uid] or 0) > 2 then
+										kickedAt[uid] = now
+										ReplicatedStorage.Event:FireServer('UniqueFloorTypes', { 'Parties', 'KickMember', plr })
+										Library:Notify('Kicked ' .. plr.Name .. ' from the party (not on whitelist)', 3)
+									end
+								end
+							end
+						end)
+					end
+					-- Host: keep the party on the chosen difficulty.
+					if os.clock() - modeAt > 3 then
+						local st = readBetweenPartyState()
+						local want = createMode()
+						if st and st.leader and st.mode ~= nil and tostring(st.mode) ~= want then
+							modeAt = os.clock()
+							createBusy = true
+							task.spawn(function()
+								pcall(applyBetweenMode, want)
+								createBusy = false
+							end)
+						end
+					end
+					-- Host, not in a run: start 60s after the party is up (same as AutoBetween).
+					-- In a run, Auto chain handles the next one.
+					local stS = readBetweenPartyState()
+					if not (stS and stS.leader) then
+						floorSince = nil
+						acStatus("in someone else's party")
+					elseif inBetweenRun() then
+						floorSince = nil
+						acStatus('in run — party ready')
+					elseif not createBusy then
+						local now = os.clock()
+						floorSince = floorSince or now
+						local wait = START_WAIT - (now - floorSince)
+						if wait > 0 then
+							acStatus(('party ready (%s) — starting in %ds'):format(tostring(stS.mode or '?'), math.ceil(wait)))
+						elseif now - startLastAt >= CREATE_COOLDOWN then
+							startLastAt = now
+							createBusy = true
+							local mode = createMode()
+							acStatus('starting ' .. mode .. ' run…')
+							task.spawn(function()
+								local startFn = getgenv().SB2BetweenStartRun or startBetweenRun
+								local pok, ok, err = pcall(startFn, { keepLobbySettings = false, mode = mode })
+								createBusy = false
+								local e = (not pok and ('error: ' .. tostring(ok))) or (not ok and tostring(err or 'failed')) or nil
+								if e then
+									warn('[BetweenParty] auto start ' .. e)
+									acStatus('start failed (' .. e .. ') — retry in 20s')
+								else
+									Library:Notify(('Starting %s Between run'):format(mode), 3)
+								end
+							end)
+						end
+					end
+					continue
+				end
+				floorSince = nil
+				acStatus('making party…')
+				if os.clock() - createLastAt < CREATE_COOLDOWN then
+					continue
+				end
+				local startFn = getgenv().SB2BetweenStartRun
+				if type(startFn) ~= 'function' then
+					continue
+				end
+				createBusy = true
+				createLastAt = os.clock()
+				local mode = createMode()
+				task.spawn(function()
+					local pok, ok, err = pcall(startFn, { keepLobbySettings = false, mode = mode, start = false })
+					createBusy = false
+					local e = (not pok and ('error: ' .. tostring(ok))) or (not ok and tostring(err or 'failed')) or nil
+					if e then
+						warn('[BetweenParty] auto create ' .. e)
+					else
+						Library:Notify(('Made %s Between party'):format(tostring(mode)), 3)
+					end
+				end)
+			end
+		end)
+	end
 
 	WdBox:AddToggle('BetweenFollowFriend', {
 		Text = "Follow friend's party",
