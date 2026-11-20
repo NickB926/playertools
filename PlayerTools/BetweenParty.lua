@@ -2,7 +2,7 @@
 	The Between (Wave Defense party lobby) — create party, set mode/status, start run.
 	Split from PlayerTools_Obsidian.lua (register / size).
 ]]
-getgenv().SB2BetweenPartyBuild = 'follow-friend-v26-walk-to-chest'
+getgenv().SB2BetweenPartyBuild = 'follow-friend-v27-rubchest-log'
 
 -- Keep the in-game party panel in sync with the real party (Status/Mode).
 -- One loop per client: newest loader wins via a token.
@@ -791,7 +791,27 @@ return function(env)
 			return true
 		end
 		local t = env.Toggles and env.Toggles.BetweenAutoChain
-		return type(t) == 'table' and t.Value == true
+		if type(t) == 'table' and t.Value == true then
+			return true
+		end
+		-- Auto create party is the AutoBetween-style mode: it also chains the next run
+		-- (wave 100 / wipe), not just the first start from the lobby.
+		local ac = env.Toggles and env.Toggles.BetweenAutoCreate
+		return type(ac) == 'table' and ac.Value == true
+	end
+
+	-- Chaining is on only because of Auto create (Auto chain and Follow own-runs both off).
+	-- Then lobby starts belong to Auto create's own 60s timer and its difficulty.
+	local function chainOnlyViaCreate()
+		if getgenv().SB2BetweenFollowActive == true and getgenv().SB2BetweenFollowOwnRuns == true then
+			return false
+		end
+		local t = env.Toggles and env.Toggles.BetweenAutoChain
+		if type(t) == 'table' and t.Value == true then
+			return false
+		end
+		local ac = env.Toggles and env.Toggles.BetweenAutoCreate
+		return type(ac) == 'table' and ac.Value == true
 	end
 
 	local function readWaveDefenseWave()
@@ -972,13 +992,20 @@ return function(env)
 		return false
 	end
 
-	local function findLivingRewardChest()
+	-- Reward chests already on the floor while Rubricatus is alive (e.g. the wave-99 chest)
+	-- are not his chest. Kept in getgenv so a reload mid-fight still skips them.
+	getgenv().SB2PreRubChests = getgenv().SB2PreRubChests or setmetatable({}, { __mode = 'k' })
+	local function findLivingRewardChest(rubOnly)
 		local mobs = workspace:FindFirstChild('Mobs')
 		if not mobs then
 			return nil
 		end
+		local pre = getgenv().SB2PreRubChests
 		for _, mob in ipairs(mobs:GetChildren()) do
 			if mob:GetAttribute('Died') == true then
+				continue
+			end
+			if rubOnly and pre[mob] then
 				continue
 			end
 			local lower = string.lower(tostring(mob.Name or ''))
@@ -1055,6 +1082,107 @@ return function(env)
 		end)
 	end
 	getgenv().SB2BetweenChainLog = chainLog
+
+	local function isRewardChestName(mob)
+		local lower = string.lower(tostring(mob.Name or ''))
+		return (string.find(lower, 'reward', 1, true) and string.find(lower, 'chest', 1, true)) ~= nil
+	end
+
+	local function markPreRubChests()
+		local mobs = workspace:FindFirstChild('Mobs')
+		if not mobs then
+			return
+		end
+		local pre = getgenv().SB2PreRubChests
+		for _, mob in ipairs(mobs:GetChildren()) do
+			if not pre[mob] and isRewardChestName(mob) then
+				pre[mob] = true
+			end
+		end
+	end
+
+	-- Watches the one chest Rubricatus drops: logs its HP, whether it actually died (vs just
+	-- vanishing), and the drops in chat right after it dies. Other chests are never logged.
+	local function watchRubChest(chest)
+		local g = getgenv()
+		if g.SB2RubChestWatched == chest then
+			return
+		end
+		g.SB2RubChestWatched = chest
+		g.SB2RubChestDied = false
+		local conns = {}
+		local function stop()
+			for _, c in ipairs(conns) do
+				pcall(function() c:Disconnect() end)
+			end
+			table.clear(conns)
+		end
+		local function myDist()
+			local lp = game:GetService('Players').LocalPlayer
+			local hrp = lp.Character and lp.Character:FindFirstChild('HumanoidRootPart')
+			local ok, pos = pcall(function() return chest:GetPivot().Position end)
+			if hrp and ok then
+				return ('%.0f'):format((pos - hrp.Position).Magnitude)
+			end
+			return '?'
+		end
+		local entity = chest:FindFirstChild('Entity')
+		local health = entity and entity:FindFirstChild('Health')
+		local maxHp = entity and entity:FindFirstChild('MaxHealth')
+		chainLog('rubricatus chest up hp', health and tostring(health.Value) or '?', '/',
+			maxHp and tostring(maxHp.Value) or '?', 'dist', myDist())
+		local dropsUntil = 0
+		local function onDied(how)
+			if g.SB2RubChestDied then
+				return
+			end
+			g.SB2RubChestDied = true
+			dropsUntil = os.clock() + 4
+			chainLog('rubricatus chest BROKEN (' .. how .. ') dist', myDist())
+		end
+		if health then
+			conns[#conns + 1] = health.Changed:Connect(function(v)
+				if g.SB2RubChestWatched ~= chest then return stop() end
+				chainLog('rubricatus chest hp ->', tostring(v), 'dist', myDist())
+				if type(v) == 'number' and v <= 0 then
+					onDied('hp 0')
+				end
+			end)
+		end
+		conns[#conns + 1] = chest:GetAttributeChangedSignal('Died'):Connect(function()
+			if chest:GetAttribute('Died') == true then onDied('Died attr') end
+		end)
+		if entity then
+			conns[#conns + 1] = entity:GetAttributeChangedSignal('Died'):Connect(function()
+				if entity:GetAttribute('Died') == true then onDied('entity Died attr') end
+			end)
+		end
+		conns[#conns + 1] = chest.AncestryChanged:Connect(function(_, parent)
+			if parent then return end
+			if not g.SB2RubChestDied then
+				chainLog('rubricatus chest REMOVED without breaking (despawned?)')
+			end
+			task.delay(4.5, stop)
+		end)
+		-- Drops: chat lines in the few seconds after the chest dies.
+		pcall(function()
+			local pg = game:GetService('Players').LocalPlayer:FindFirstChildOfClass('PlayerGui')
+			local chat = pg and pg:FindFirstChild('Chat', true)
+			local scroll = chat and chat:FindFirstChild('ScrollContent', true)
+			if scroll then
+				conns[#conns + 1] = scroll.DescendantAdded:Connect(function(d)
+					if os.clock() > dropsUntil or not d:IsA('TextLabel') then return end
+					task.defer(function()
+						local t = tostring(d.Text or '')
+						if t ~= '' and not t:find('teleport') then
+							chainLog('rubricatus chest drop:', t)
+						end
+					end)
+				end)
+			end
+		end)
+		task.delay(120, stop)
+	end
 	local BETWEEN_CHAIN_DELAY = 15
 	local chainWave100 = false
 	-- Kept in getgenv so a PlayerTools reload after Rubricatus dies doesn't forget he was seen.
@@ -1066,6 +1194,9 @@ return function(env)
 		chainSawRubricatus = false
 		getgenv().SB2BetweenChainSawRub = false
 		chainReadyAt = 0
+		getgenv().SB2PreRubChests = setmetatable({}, { __mode = 'k' })
+		getgenv().SB2RubChestWatched = nil
+		getgenv().SB2RubChestDied = false
 	end
 
 	local function betweenRunReadyToChain()
@@ -1087,13 +1218,15 @@ return function(env)
 			chainSawRubricatus = true
 			getgenv().SB2BetweenChainSawRub = true
 			chainReadyAt = 0
+			markPreRubChests()
 			return false
 		end
 		if not chainSawRubricatus then
 			return false
 		end
 		if chainReadyAt == 0 then
-			if not findLivingRewardChest() then
+			local rubChest = findLivingRewardChest(true)
+			if not rubChest then
 				local now = os.clock()
 				if now - (tonumber(getgenv().SB2ChainNoChestLogAt) or 0) > 10 then
 					getgenv().SB2ChainNoChestLogAt = now
@@ -1102,7 +1235,8 @@ return function(env)
 				return false
 			end
 			chainReadyAt = os.clock()
-			chainLog('reward chest seen, starting in', BETWEEN_CHAIN_DELAY, 's')
+			chainLog('rubricatus chest seen, starting in', BETWEEN_CHAIN_DELAY, 's')
+			watchRubChest(rubChest)
 		end
 		-- Wait for the chest to actually break (the dodge walks you over to it), so the next
 		-- run never starts with the reward unclaimed. 45s cap in case it can't be reached.
@@ -1110,8 +1244,19 @@ return function(env)
 		if age < BETWEEN_CHAIN_DELAY then
 			return false
 		end
-		if findLivingRewardChest() and age < (tonumber(getgenv().SB2BetweenChestWaitCap) or 45) then
+		local chestNow = findLivingRewardChest(true)
+		if chestNow and age < (tonumber(getgenv().SB2BetweenChestWaitCap) or 45) then
 			return false
+		end
+		if getgenv().SB2ChainChestOutcomeAt ~= chainReadyAt then
+			getgenv().SB2ChainChestOutcomeAt = chainReadyAt
+			if chestNow then
+				chainLog(('rubricatus chest NOT broken after %.0fs - starting anyway'):format(age))
+			elseif getgenv().SB2RubChestDied then
+				chainLog(('rubricatus chest outcome: broken (checked at %.0fs)'):format(age))
+			else
+				chainLog(('rubricatus chest outcome: gone but NOT seen breaking (checked at %.0fs)'):format(age))
+			end
 		end
 		return true
 	end
@@ -1267,6 +1412,9 @@ return function(env)
 			-- Always the difficulty you selected (Follow's own-run difficulty when Follow is on,
 			-- else Between difficulty) — never whatever the last run / lobby happened to be.
 			local modeFn = getgenv().SB2BetweenChainMode
+			if chainOnlyViaCreate() and type(getgenv().SB2BetweenCreateMode) == 'function' then
+				modeFn = getgenv().SB2BetweenCreateMode
+			end
 			local mode = type(modeFn) == 'function' and modeFn() or nil
 			if type(mode) ~= 'string' or mode == '' then
 				mode = tostring(flattenOptionValue(Options.BetweenDifficulty and Options.BetweenDifficulty.Value) or 'Normal')
@@ -1910,6 +2058,10 @@ return function(env)
 				end
 				tryAutoChainStart()
 			end
+		elseif chainOnlyViaCreate() then
+			-- Auto create only: no instant lobby start from a leftover run marker;
+			-- Auto create starts 60s after the party is up, on its own difficulty.
+			lobbyReadySince = nil
 		elseif isBetweenLobbyIdle() and (wipe or runFinishedPending()) then
 			lobbyReadySince = lobbyReadySince or os.clock()
 			local settle = wipe and 3 or BETWEEN_LOBBY_SETTLE
@@ -1962,7 +2114,7 @@ return function(env)
 		WdBox:AddToggle('BetweenAutoCreate', {
 			Text = 'Auto create party',
 			Default = followCfg.autoCreate == true,
-			Tooltip = "Makes the Between party right away whenever you're not in one (floors, lobby, mid-run). Doesn't start the run. Uses the chain difficulty (Auto difficulty / dropdown). Saved in PlayerTools/between_follow.json.",
+			Tooltip = "Makes the Between party right away whenever you're not in one (floors, lobby, mid-run). Starts the run 60s after the party is up, and chains the next run after wave 100 / wipe (like AutoBetween). Uses the chain difficulty (Auto difficulty / dropdown). Saved in PlayerTools/between_follow.json.",
 		}):OnChanged(function(v)
 			followCfg.autoCreate = v == true
 			createLastAt = -math.huge
@@ -1981,6 +2133,7 @@ return function(env)
 			end
 			return (m == 'Hard' or m == 'Elite') and m or 'Normal'
 		end
+		getgenv().SB2BetweenCreateMode = createMode
 		local modeAt = 0
 		local kickedAt = {}
 		local START_WAIT = 60
@@ -2059,7 +2212,7 @@ return function(env)
 						end
 					end
 					-- Host, not in a run: start 60s after the party is up (same as AutoBetween).
-					-- In a run, Auto chain handles the next one.
+					-- In a run, the chain logic handles the next one (Auto create counts as Auto chain).
 					local stS = readBetweenPartyState()
 					if not (stS and stS.leader) then
 						floorSince = nil

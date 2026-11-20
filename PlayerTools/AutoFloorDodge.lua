@@ -1,7 +1,256 @@
 --[[
 	Split from PlayerTools_Obsidian.lua (Luau 200-local register cap).
 ]]
-	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v67-blackout-nolift'
+	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v79-bolt-escape'
+
+-- Thunder wave recorder: the 8 big lightning bars (VFX parts 116.8 long) that appear on
+-- Tempest waves and tick 2% HP every 0.05s. Logs where they are / how they move and your HP
+-- every 0.1s for 20s, so the dodge can learn to avoid them. Lives here so it reloads every
+-- run (a one-off probe died on each server hop). Stops after 5 captures (file count).
+do
+	local G = getgenv()
+	if G.SB2ThunderRecConn then
+		pcall(function() G.SB2ThunderRecConn:Disconnect() end)
+	end
+	local OUT = 'PlayerTools/_thunder_probe.txt'
+	local NL = string.char(10)
+	local function fv(v) return ('(%.1f,%.1f,%.1f)'):format(v.X, v.Y, v.Z) end
+	local function isBar(ch)
+		return ch:IsA('BasePart') and ch.Name == 'VFX' and math.abs(ch.Size.X - 116.8) < 1.5
+	end
+	local function capture()
+		if G.SB2ThunderRecBusy then return end
+		local okR, body = pcall(readfile, OUT)
+		local n = 0
+		if okR and type(body) == 'string' then
+			for _ in body:gmatch('=== CAPTURE') do n += 1 end
+		end
+		if n >= 5 then return end
+		G.SB2ThunderRecBusy = true
+		task.spawn(function()
+			local lp = game:GetService('Players').LocalPlayer
+			local function L(x) pcall(appendfile, OUT, x .. NL) end
+			if not (okR and type(body) == 'string') then pcall(writefile, OUT, '') end
+			task.wait() -- let all 8 bars spawn
+			local t0 = os.clock()
+			L(('=== CAPTURE %d %s wave=%s env=%s mode=%s'):format(n + 1, os.date('%Y-%m-%d %H:%M:%S'),
+				tostring(workspace:GetAttribute('Wave')), tostring(workspace:GetAttribute('WaveDefenseEnvironment')),
+				tostring(workspace:GetAttribute('WaveDefenseDifficulty'))))
+			local first = true
+			local lastHp
+			local seenOther = {}
+			for _, ch in ipairs(workspace:GetChildren()) do seenOther[ch] = true end
+			while os.clock() - t0 < 20 do
+				local t = os.clock() - t0
+				local char = lp.Character
+				local hrp = char and char:FindFirstChild('HumanoidRootPart')
+				local hum = char and char:FindFirstChildOfClass('Humanoid')
+				local hp = hum and hum.Health
+				local line = ('%.2f me=%s hp=%s'):format(t, hrp and fv(hrp.Position) or '?', tostring(hp and math.floor(hp)))
+				if lastHp and hp and hp < lastHp then
+					line = line .. (' HIT %.1f%%'):format((lastHp - hp) / math.max(1, hum.MaxHealth) * 100)
+				end
+				lastHp = hp
+				local mobs = workspace:FindFirstChild('Mobs')
+				local tp = mobs and mobs:FindFirstChild('Tempest')
+				if tp then
+					local ok, p = pcall(function() return tp:GetPivot().Position end)
+					if ok then line = line .. ' tempest=' .. fv(p) end
+				end
+				local bars = {}
+				for _, ch in ipairs(workspace:GetChildren()) do
+					if isBar(ch) then
+						bars[#bars + 1] = ('%s rotY=%.0f tr=%.2f'):format(fv(ch.Position),
+							math.deg(math.atan2(ch.CFrame.LookVector.X, ch.CFrame.LookVector.Z)), ch.Transparency)
+						if first then
+							local kids = {}
+							for _, d in ipairs(ch:GetDescendants()) do kids[#kids + 1] = d.ClassName .. ':' .. d.Name end
+							L('  bar parts: size=' .. fv(ch.Size) .. ' kids=' .. table.concat(kids, ','))
+							first = false
+						end
+					elseif not seenOther[ch] then
+						seenOther[ch] = true
+						if ch:IsA('BasePart') then
+							L(('  NEW %s %s size=%s pos=%s rotY=%.0f'):format(ch.ClassName, ch.Name, fv(ch.Size), fv(ch.Position),
+								math.deg(math.atan2(ch.CFrame.LookVector.X, ch.CFrame.LookVector.Z))))
+						end
+					end
+				end
+				L(line .. ' | bars=' .. #bars .. ' ' .. table.concat(bars, ' ; '))
+				task.wait(0.1)
+			end
+			L('=== END')
+			G.SB2ThunderRecBusy = false
+		end)
+	end
+	G.SB2ThunderRecConn = workspace.ChildAdded:Connect(function(ch)
+		if ch.Name == 'VFX' then
+			task.defer(function()
+				if isBar(ch) then capture() end
+			end)
+		end
+	end)
+end
+
+-- Tempest bolt escape: each bolt drops a flat 50-wide EffectHitbox disc. The polled
+-- lightning goal reacted ~0.5s late (probe 19:52: still inside a 17.8-stud strike).
+-- This fires the instant the disc spawns and teleports you out, staying inside the
+-- Tempest leash and clear of every other live disc. Real HP (Entity.Health) hits on
+-- Tempest waves go to _bolt_log.txt with the nearest disc so we can see what hurts.
+do
+	local G = getgenv()
+	for _, k in ipairs({ 'SB2BoltEscConn', 'SB2BoltHpConn', 'SB2BoltCharConn' }) do
+		if G[k] then pcall(function() G[k]:Disconnect() end) G[k] = nil end
+	end
+	local OUT = 'PlayerTools/_bolt_log.txt'
+	local NL = string.char(10)
+	local lp = game:GetService('Players').LocalPlayer
+	local discs = {} -- part -> spawn clock
+	local B = { lastEsc = 0 }
+	G.SB2BoltEsc = B
+	local function L(s)
+		local line = os.date('%H:%M:%S') .. ' w' .. tostring(workspace:GetAttribute('Wave')) .. ' ' .. s .. NL
+		-- appendfile fails silently on a missing file: create it first
+		if not (pcall(isfile, OUT) and isfile(OUT)) then pcall(writefile, OUT, '') end
+		pcall(appendfile, OUT, line)
+	end
+	local function isTempest()
+		return workspace:GetAttribute('WaveDefenseEnvironment') == 'Tempest'
+	end
+	local function isDisc(ch)
+		return ch:IsA('BasePart') and ch.Name == 'EffectHitbox' and ch.Size.Y < 5
+			and math.max(ch.Size.X, ch.Size.Z) > 20 and math.max(ch.Size.X, ch.Size.Z) < 90
+	end
+	local function live()
+		local out = {}
+		local now = os.clock()
+		for p, t0 in pairs(discs) do
+			if p.Parent == nil or now - t0 > 4 then
+				discs[p] = nil
+			else
+				out[#out + 1] = { x = p.Position.X, z = p.Position.Z, r = math.max(p.Size.X, p.Size.Z) / 2, age = now - t0 }
+			end
+		end
+		return out
+	end
+	local function flatD(ax, az, bx, bz) return math.sqrt((ax - bx) ^ 2 + (az - bz) ^ 2) end
+	B.escape = function(disc)
+		if not isTempest() or not G.SB2AutoFloorDodgeOn then return end
+		local char = lp.Character
+		local hrp = char and char:FindFirstChild('HumanoidRootPart')
+		if not hrp then return end
+		local p = hrp.Position
+		local r = math.max(disc.Size.X, disc.Size.Z) / 2
+		local d0 = flatD(p.X, p.Z, disc.Position.X, disc.Position.Z)
+		if d0 > r + 6 then return end
+		local list = live()
+		local anchor, isMob
+		if type(G.SB2TempestAnchor) == 'function' then
+			local ok, a, m = pcall(G.SB2TempestAnchor)
+			if ok then anchor, isMob = a, m end
+		end
+		local leash = isMob and (tonumber(G.SB2TempestLeashR) or 33) or (tonumber(G.SB2TempestEdgeR) or 60)
+		local best, bestScore
+		for ring = 1, 4 do
+			local rad = 14 + ring * 12
+			for i = 0, 23 do
+				local a = i / 24 * math.pi * 2
+				local x, z = p.X + math.cos(a) * rad, p.Z + math.sin(a) * rad
+				local inLeash = true
+				if anchor and flatD(x, z, anchor.X, anchor.Z) > leash - 2 then inLeash = false end
+				local clear = 1e9
+				for _, c in ipairs(list) do
+					clear = math.min(clear, flatD(x, z, c.x, c.z) - c.r)
+				end
+				if inLeash and clear >= 6 then
+					-- shortest hop that clears everything; small bias toward the anchor
+					local score = rad + (anchor and 0.3 * flatD(x, z, anchor.X, anchor.Z) or 0) - math.min(clear, 20) * 0.5
+					if not bestScore or score < bestScore then best, bestScore = Vector3.new(x, p.Y, z), score end
+				end
+			end
+			if best then break end
+		end
+		if not best then
+			L(('bolt on me d=%.1f r=%.0f: no clear spot in leash (%d discs)'):format(d0, r, #list))
+			return
+		end
+		-- floor check: don't hop off the map
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		local excl = { char, workspace:FindFirstChild('Characters'), workspace:FindFirstChild('Mobs') }
+		for part in pairs(discs) do excl[#excl + 1] = part end
+		for _, ch in ipairs(workspace:GetChildren()) do
+			if ch.Name == 'Circle' or ch.Name == 'VFX' or ch.Name == 'EffectHitbox' then excl[#excl + 1] = ch end
+		end
+		rp.FilterDescendantsInstances = excl
+		local here = workspace:Raycast(p + Vector3.new(0, 2, 0), Vector3.new(0, -60, 0), rp)
+		-- hovering (Bob / rift / hover spots): bolts hit the ground, leave it alone
+		if not here or p.Y - here.Position.Y > 12 then return end
+		local hit = workspace:Raycast(best + Vector3.new(0, 20, 0), Vector3.new(0, -80, 0), rp)
+		if hit then
+			-- keep the same height above the floor you have now
+			local above = here and (p.Y - here.Position.Y) or 3
+			best = Vector3.new(best.X, hit.Position.Y + math.clamp(above, 2.5, 8), best.Z)
+		else
+			L(('bolt on me d=%.1f: best spot has no floor, skipped'):format(d0))
+			return
+		end
+		local now = os.clock()
+		B.lastEsc = now
+		local cf = CFrame.new(best) * (hrp.CFrame - hrp.Position)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.CFrame = cf
+		G.SB2FloorDodgeGoal = nil
+		G.SB2LightningHoldGoal = best
+		G.SB2LightningHoldUntil = now + 1.2
+		G.SB2LastDodgeMoveAt = now
+		if type(G.SB2PinTeleportCFrame) == 'function' then pcall(G.SB2PinTeleportCFrame, cf, 0.5) end
+		if type(G.SB2DodgeLog) == 'function' then
+			pcall(G.SB2DodgeLog, 'bolt-escape', ('disc %.0f studs away, hop %.0f'):format(d0, flatD(p.X, p.Z, best.X, best.Z)), best)
+		end
+		L(('ESCAPE disc d=%.1f r=%.0f -> hop %.0f to (%.0f,%.0f,%.0f) discs=%d'):format(d0, r,
+			flatD(p.X, p.Z, best.X, best.Z), best.X, best.Y, best.Z, #list))
+	end
+	G.SB2BoltEscConn = workspace.ChildAdded:Connect(function(ch)
+		if ch.Name ~= 'EffectHitbox' then return end
+		task.defer(function()
+			if not isTempest() or not isDisc(ch) then return end
+			discs[ch] = os.clock()
+			local ok, err = pcall(B.escape, ch)
+			if not ok then L('escape error: ' .. tostring(err)) end
+		end)
+	end)
+	-- real HP hits on Tempest waves, with the nearest live disc
+	local function hook(char)
+		if G.SB2BoltHpConn then pcall(function() G.SB2BoltHpConn:Disconnect() end) G.SB2BoltHpConn = nil end
+		task.spawn(function()
+			local ent = char and char:WaitForChild('Entity', 10)
+			local hv = ent and ent:WaitForChild('Health', 10)
+			if not hv then return end
+			local last = hv.Value
+			G.SB2BoltHpConn = hv.Changed:Connect(function(v)
+				if typeof(v) ~= 'number' then return end
+				if isTempest() and last and v < last then
+					local hrp = char:FindFirstChild('HumanoidRootPart')
+					local mx = tonumber(hv.MaxValue) or 0
+					local near, age = 1e9, -1
+					if hrp then
+						for _, c in ipairs(live()) do
+							local d = flatD(hrp.Position.X, hrp.Position.Z, c.x, c.z)
+							if d < near then near, age = d, c.age end
+						end
+					end
+					L(('HIT %.1f%% hp=%.0f%% nearestDisc=%s age=%.2f sinceEscape=%.2f'):format(
+						mx > 0 and (last - v) / mx * 100 or 0, mx > 0 and v / mx * 100 or 0,
+						near < 1e8 and ('%.1f'):format(near) or 'none', age, os.clock() - B.lastEsc))
+				end
+				last = v
+			end)
+		end)
+	end
+	G.SB2BoltCharConn = lp.CharacterAdded:Connect(hook)
+	if lp.Character then hook(lp.Character) end
+end
 
 -- Per-account file names for the standalone AutoBetween (several accounts on one PC).
 -- Global, not a local: the factory below is at Luau's 200-local limit.
@@ -2028,7 +2277,60 @@ return function(env)
 	end
 
 	-- Cover starts when NEW pillars rise. Hold through despawn: Hard's blast hits after they vanish.
+	-- Shield test: the egg shield lasts until it takes its hits, so cast it the moment
+	-- Rubricatus shows up (once per Rubricatus) while the test is armed.
+	getgenv().SB2RubShieldT = {}
+	getgenv().SB2RubShieldT.up = function()
+		local lp = game:GetService('Players').LocalPlayer
+		local chars = workspace:FindFirstChild('Characters')
+		local r = (chars and chars:FindFirstChild(lp.Name)) or lp.Character
+		local hrp = r and r:FindFirstChild('HumanoidRootPart')
+		if not hrp then
+			return false, r
+		end
+		for _, ch in ipairs(workspace:GetChildren()) do
+			if ch.Name == 'Egg' and ch:IsA('Model') then
+				local ok, p = pcall(function() return ch:GetPivot().Position end)
+				if ok and (p - hrp.Position).Magnitude < 8 then
+					return true, r
+				end
+			end
+		end
+		return false, r
+	end
+	getgenv().SB2MyEggShieldUp = getgenv().SB2RubShieldT.up
+	getgenv().SB2RubShieldT.cast = function(why)
+		local ok = pcall(function()
+			game:GetService('ReplicatedStorage').Event:FireServer('Skills', { 'UseSkill', 'Eggsellent Shield' })
+		end)
+		local logFn = getgenv().SB2DodgeLog
+		if type(logFn) == 'function' then
+			logFn('egg-shield', why .. ' ok=' .. tostring(ok), nil)
+		end
+		return ok
+	end
+	getgenv().SB2CastEggShield = getgenv().SB2RubShieldT.cast
+	getgenv().SB2RubShieldT.onSpawn = function()
+		local boss = findRubricatusMob()
+		if not boss or getgenv().SB2RubShieldCastFor == boss then
+			return
+		end
+		local okA, armed = pcall(isfile, 'PlayerTools/_rub_shield_test_armed.txt')
+		if not (okA and armed) then
+			return
+		end
+		getgenv().SB2RubShieldCastFor = boss
+		getgenv().SB2RubShieldT.cast('Rubricatus spawned')
+		task.delay(1.5, function()
+			local up, r = getgenv().SB2RubShieldT.up()
+			if not isfile('PlayerTools/_rub_shield_test.txt') then pcall(writefile, 'PlayerTools/_rub_shield_test.txt', '') end
+			pcall(appendfile, 'PlayerTools/_rub_shield_test.txt', ('%s spawn cast: shieldUp=%s hits=%s' .. string.char(10)):format(
+				os.date('%H:%M:%S'), tostring(up), tostring(r and r:GetAttribute('EggShieldHits'))))
+		end)
+	end
+
 	local function rubricatusInCoverWindow(nowPre, hrpPos)
+		pcall(getgenv().SB2RubShieldT.onSpawn)
 		local pillars = collectRubricatusPillars(hrpPos or Vector3.zero, 480)
 		local n = #pillars
 		-- The 7 pillars rise once and then stand for the whole fight, and boss attacks knock
@@ -2075,6 +2377,92 @@ return function(env)
 				if type(logFn) == 'function' then
 					logFn('rub-nuke-cast', nil, hrpPos)
 				end
+				-- One-shot test (armed by PlayerTools/_rub_shield_test_armed.txt): does Eggsellent
+				-- Shield block the nuke? Cast the shield, step into the open next to Rubricatus,
+				-- record shield hits + HP through the blast. Disarms itself after one try.
+				local armedOk, armed = pcall(isfile, 'PlayerTools/_rub_shield_test_armed.txt')
+				if armedOk and armed and getgenv().SB2RubShieldTestRunning ~= true then
+					getgenv().SB2RubShieldTestRunning = true
+					pcall(delfile, 'PlayerTools/_rub_shield_test_armed.txt')
+					task.spawn(function()
+						local OUT = 'PlayerTools/_rub_shield_test.txt'
+						local lp = game:GetService('Players').LocalPlayer
+						local NL = string.char(10)
+						local function L(s) if not (pcall(isfile, OUT) and isfile(OUT)) then pcall(writefile, OUT, '') end pcall(appendfile, OUT, s .. NL) end
+						L(('=== SHIELD TEST %s wave=%s mode=%s'):format(os.date('%Y-%m-%d %H:%M:%S'),
+							tostring(workspace:GetAttribute('Wave')), tostring(workspace:GetAttribute('WaveDefenseDifficulty'))) .. NL)
+						local function rig()
+							local chars = workspace:FindFirstChild('Characters')
+							return (chars and chars:FindFirstChild(lp.Name)) or lp.Character
+						end
+						local function hits()
+							local r = rig()
+							return r and r:GetAttribute('EggShieldHits')
+						end
+						local function hp()
+							local r = rig()
+							local h = r and r:FindFirstChildOfClass('Humanoid')
+							if h then return h.Health, h.MaxHealth end
+							local e = r and r:FindFirstChild('Entity')
+							local hv = e and e:FindFirstChild('Health')
+							return hv and hv.Value, nil
+						end
+						local t0 = os.clock()
+						local castAt, exposedAt = nil, nil
+						local lastH, lastHp = '?', nil
+						while os.clock() - t0 < 18 do
+							local t = os.clock() - t0
+							if not castAt then
+								castAt = t
+								local up, r = getgenv().SB2RubShieldT.up()
+								L(('%.2f at nuke cast: shieldUp=%s hits=%s'):format(t, tostring(up), tostring(r and r:GetAttribute('EggShieldHits'))))
+							end
+							-- Re-cast only if it broke before the nuke.
+							if not getgenv().SB2RubShieldRecast and t >= 6.5 and not getgenv().SB2RubShieldT.up() then
+								getgenv().SB2RubShieldRecast = true
+								L(('%.2f shield gone before the nuke - recast ok=%s'):format(t, tostring(getgenv().SB2RubShieldT.cast('recast before nuke'))))
+							end
+							if not exposedAt and t >= 7.5 then
+								exposedAt = t
+								getgenv().SB2RubShieldTestExposed = true
+								local boss = findRubricatusMob()
+								local r = rig()
+								local hrp = r and r:FindFirstChild('HumanoidRootPart')
+								if boss and hrp then
+									local bp = boss:GetPivot().Position
+									local dest = Vector3.new(bp.X + 12, hrp.Position.Y, bp.Z + 12)
+									pcall(function() writeHeldCF(hrp, dest, nil, 0, true, false) end)
+									if type(getgenv().SB2PinTeleportCFrame) == 'function' then
+										pcall(getgenv().SB2PinTeleportCFrame, CFrame.new(dest), 1.5)
+									end
+									L(('%.2f EXPOSED moved next to Rubricatus at (%.0f,%.0f,%.0f)'):format(t, dest.X, dest.Y, dest.Z))
+								else
+									L(('%.2f EXPOSED (no boss found=%s) staying put'):format(t, tostring(boss ~= nil)))
+								end
+							end
+							local h = tostring(hits())
+							local cur, mx = hp()
+							if h ~= lastH or (cur and lastHp and cur ~= lastHp) then
+								local r = rig()
+								local hrp = r and r:FindFirstChild('HumanoidRootPart')
+								L(('%.2f shieldHits=%s hp=%s/%s%s pos=%s boom=%s'):format(t, h, tostring(cur and math.floor(cur)), tostring(mx and math.floor(mx)),
+									(cur and lastHp and cur < lastHp) and (' HIT -' .. math.floor(lastHp - cur)) or '',
+									hrp and ('(%.0f,%.0f,%.0f)'):format(hrp.Position.X, hrp.Position.Y, hrp.Position.Z) or '?',
+									tostring((tonumber(getgenv().SB2RubNukeBoomAt) or -1e9) > t0)))
+							end
+							lastH, lastHp = h, cur
+							if cur and cur <= 0 then
+								L(('%.2f DIED'):format(t))
+								break
+							end
+							task.wait(0.03)
+						end
+						getgenv().SB2RubShieldTestExposed = false
+						getgenv().SB2RubShieldTestRunning = false
+						getgenv().SB2RubShieldRecast = nil
+						L('=== END')
+					end)
+				end
 			end
 			rubricatusNukeUntil = nowPre + RUBRICATUS_NUKE_HOLD
 			getgenv().SB2RubricatusNukeUntil = rubricatusNukeUntil
@@ -2099,6 +2487,9 @@ return function(env)
 	local function rubricatusSnapToCover(hrp, dest, lookAt)
 		if typeof(dest) ~= 'Vector3' then
 			return false
+		end
+		if getgenv().SB2RubShieldTestExposed == true then
+			return false -- shield test: stay out in the open for this one nuke
 		end
 		local flat = Vector3.new(dest.X - hrp.Position.X, 0, dest.Z - hrp.Position.Z)
 		local look = typeof(lookAt) == 'Vector3' and lookAt or nil
@@ -2721,6 +3112,9 @@ return function(env)
 	end
 
 	local function rubricatusPillarCoverGoal(hrpPos, fightY, bossMob)
+		if getgenv().SB2RubShieldTestExposed == true then
+			return nil
+		end
 		bossMob = bossMob or findRubricatusMob()
 		-- He can die with a nuke still charging: hide from where he last stood.
 		local deadFlat = (not bossMob) and typeof(lastRubricatusFlat) == 'Vector3' and lastRubricatusFlat or nil
@@ -3676,6 +4070,19 @@ return function(env)
 		return bestGoal
 	end
 
+	-- Tempest leash: the Tempest mob hits you 3% every 0.05s (60%/s) while you are far from it
+	-- (death logs: ticks at 50-79 studs from it, none within ~20). Anchor = the mob, else middle.
+	getgenv().SB2TempestAnchor = function()
+		local mobs = workspace:FindFirstChild('Mobs')
+		local t = mobs and mobs:FindFirstChild('Tempest')
+		if t then
+			local ok, p = pcall(function() return t:GetPivot().Position end)
+			if ok and typeof(p) == 'Vector3' then
+				return p, true
+			end
+		end
+		return waveDefenseRiftsCenterFlat(), false
+	end
 	local function tempestLightningDodgeGoal(hrpPos)
 		if typeof(hrpPos) ~= 'Vector3' then
 			return nil
@@ -3770,6 +4177,14 @@ return function(env)
 		end
 		if not near then
 			local untilT = tonumber(getgenv().SB2LightningHoldUntil) or 0
+			local mid0, isMob0 = getgenv().SB2TempestAnchor()
+			if typeof(held) == 'Vector3' and mid0 then
+				local edge0 = isMob0 and (tonumber(getgenv().SB2TempestLeashR) or 33) or (tonumber(getgenv().SB2TempestEdgeR) or 60)
+				if Vector3.new(held.X - mid0.X, 0, held.Z - mid0.Z).Magnitude > edge0 then
+					held = nil
+					getgenv().SB2LightningHoldGoal = nil
+				end
+			end
 			if typeof(held) == 'Vector3' and now < untilT then
 				getgenv().SB2LightningGoal = held
 				getgenv().SB2LightningOwnedChase = true
@@ -3780,7 +4195,17 @@ return function(env)
 			return nil
 		end
 		local best, bestClear, bestTravel = nil, -1e9, 1e9
+		-- Tempest edge: past ~70 studs from the middle you take 3% HP every 0.05s (60%/s).
+		-- Bolt dodge used to pick spots up to 94 out and held you at 74 until you died.
+		local anchor, isMob = getgenv().SB2TempestAnchor()
+		local edgeR = isMob and (tonumber(getgenv().SB2TempestLeashR) or 33) or (tonumber(getgenv().SB2TempestEdgeR) or 60)
 		local function tryAt(x, z)
+			if anchor then
+				local ex, ez = x - anchor.X, z - anchor.Z
+				if ex * ex + ez * ez > edgeR * edgeR then
+					return
+				end
+			end
 			if covered(x, z, 26) then
 				return
 			end
@@ -3794,8 +4219,9 @@ return function(env)
 			end
 			-- Max-clearance alone always picked the far edge and walked you away from mobs.
 			local score = math.min(clear, 45)
-			if mid then
-				local mx, mz = x - mid.X, z - mid.Z
+			local sref = anchor or mid
+			if sref then
+				local mx, mz = x - sref.X, z - sref.Z
 				score -= 0.6 * math.max(0, math.sqrt(mx * mx + mz * mz) - 20)
 			end
 			if score > bestClear + 2 or (math.abs(score - bestClear) <= 2 and travel < bestTravel) then
@@ -4060,6 +4486,19 @@ return function(env)
 				goal = Vector3.new(goal.X, hrp.Position.Y, goal.Z)
 			end
 		end
+		if typeof(goal) == 'Vector3' and getgenv().SB2DodgeWhy ~= 'tempest'
+			and tostring(workspace:GetAttribute('WaveDefenseEnvironment')) == 'Tempest'
+			and type(getgenv().SB2TempestAnchor) == 'function' then
+			local anc, isMobA = getgenv().SB2TempestAnchor()
+			if anc and isMobA then
+				local lr = tonumber(getgenv().SB2TempestLeashR) or 33
+				local off = Vector3.new(goal.X - anc.X, 0, goal.Z - anc.Z)
+				if off.Magnitude > lr then
+					goal = Vector3.new(anc.X + off.Unit.X * lr, goal.Y, anc.Z + off.Unit.Z * lr)
+					getgenv().SB2DodgeWhyDetail = 'kept inside Tempest leash'
+				end
+			end
+		end
 		if goal and sidestepOnGround(hrp, goal, nil, 1.6) then
 			local logFn = getgenv().SB2DodgeLog
 			if type(logFn) == 'function' then
@@ -4258,7 +4697,49 @@ return function(env)
 
 		function M.hurtEscape(hrp, now)
 			local st = M.watchHurt(hrp)
-			if not st or now - st.escAt < 1 then
+			if not st then
+				return false
+			end
+			-- Tempest edge damage: get back inside right away.
+			if tostring(workspace:GetAttribute('WaveDefenseEnvironment')) == 'Tempest' then
+				local midT, isMobT = getgenv().SB2TempestAnchor()
+				local hp = hrp.Position
+				local edgeR = isMobT and 30 or (tonumber(getgenv().SB2TempestEdgeR) or 60)
+				if midT then
+					local off = Vector3.new(hp.X - midT.X, 0, hp.Z - midT.Z)
+					local recent = 0
+					for i = #st.hits, 1, -1 do
+						if now - st.hits[i] > 0.4 then
+							break
+						end
+						recent += 1
+					end
+					if off.Magnitude > edgeR and recent >= 2 and now - (st.edgeAt or 0) > 0.25 then
+						local tgt = midT + off.Unit * math.min(isMobT and 15 or 35, off.Magnitude)
+						local stand = M.floorStandY(hrp, tgt.X, tgt.Z)
+						if stand then
+							getgenv().SB2LightningHoldGoal = nil
+							getgenv().SB2LightningHoldUntil = 0
+							M.releaseHover(hrp)
+							writeHeldCF(hrp, Vector3.new(tgt.X, stand, tgt.Z), nil, 0, true, true)
+							-- The last dodge step pinned you to its spot for 0.9s; without re-pinning
+							-- here the pin snapped you back out past the leash (death 18:15: three
+							-- pulls ignored, ~60% HP lost to leash ticks).
+							getgenv().SB2FloorDodgeGoal = nil
+							if type(getgenv().SB2PinTeleportCFrame) == 'function' then
+								pcall(getgenv().SB2PinTeleportCFrame, CFrame.new(Vector3.new(tgt.X, stand, tgt.Z)), 0.6)
+							end
+							st.edgeAt = now
+							st.escAt = now
+							table.clear(st.hits)
+							getgenv().SB2LastDodgeMoveAt = now
+							getgenv().SB2DodgeLog('tempest-edge', ('%.0f studs from %s, pulled in'):format(off.Magnitude, isMobT and 'Tempest' or 'middle'), Vector3.new(tgt.X, stand, tgt.Z))
+							return true
+						end
+					end
+				end
+			end
+			if now - st.escAt < 1 then
 				return false
 			end
 			local n = 0
@@ -5034,7 +5515,24 @@ return function(env)
 				return false
 			end
 			local mob = M.wendigoMob(hrp)
-			if not mob or (type(M.wendigoSpecialWave) == 'function' and M.wendigoSpecialWave(mob)) then
+			if not mob then
+				-- Its charged slam still goes off after it dies (killed you 2.7s after it vanished:
+				-- dodge dropped you to the middle, slam landed there). Stay up/away a while.
+				local lastAt = tonumber(getgenv().SB2WendigoLastAt) or -1e9
+				local after = tonumber(getgenv().SB2DodgeWendigoAfter) or 5
+				if os.clock() - lastAt < after and typeof(getgenv().SB2WendigoLastPos) == 'Vector3'
+					and not (type(M.wendigoSpecialWave) == 'function' and M.wendigoSpecialWave(nil))
+				then
+					if not getgenv().SB2WendigoAfterLogged then
+						getgenv().SB2WendigoAfterLogged = true
+						pcall(getgenv().SB2DodgeLog, 'wendigo-afterslam', ('hold %.0fs after it vanished'):format(after), hrp.Position)
+					end
+					return true
+				end
+				return false
+			end
+			getgenv().SB2WendigoAfterLogged = nil
+			if type(M.wendigoSpecialWave) == 'function' and M.wendigoSpecialWave(mob) then
 				return false
 			end
 			local now = os.clock()
@@ -5053,10 +5551,12 @@ return function(env)
 				return nil
 			end
 			local mob = M.wendigoMob(hrp)
-			if not mob then
-				return nil
+			local ok, piv
+			if mob then
+				ok, piv = pcall(function() return mob:GetPivot().Position end)
+			else
+				ok, piv = true, getgenv().SB2WendigoLastPos
 			end
-			local ok, piv = pcall(function() return mob:GetPivot().Position end)
 			if not ok or typeof(piv) ~= 'Vector3' then
 				return nil
 			end
@@ -5330,8 +5830,29 @@ return function(env)
 					return false
 				end
 			end
-			-- Lift below 80%, come back down at 95%.
-			local enter = tonumber(getgenv().SB2DodgeLowHpPct) or 0.80
+			-- v68: never lift to the middle while Bob (or his leftover rock grid) is up. The lift
+			-- parks over the arena center, right under his falling rocks (they hit the whole column,
+			-- 20% max HP each): it pulled you off his perch and you died at Y161 on Elite wave 12.
+			-- Bob's perch (high + 280 out) is the safe spot, so let the Bob path keep you there.
+			if os.clock() < (tonumber(bobSeenUntil) or 0) or getgenv().SB2BobEscapeActive == true then
+				if getgenv().SB2LowHpActive == true then
+					getgenv().SB2LowHpActive = false
+					getgenv().SB2LowHpPos = nil
+					getgenv().SB2DodgeLog('low-hp-skip', 'Bob: staying on the perch', hrp.Position)
+				end
+				return false
+			end
+			-- v69: OFF by default. Every Elite death (waves 12 / 12 / 21) came ~1s after a
+			-- low-hp-lift parked you over the arena center at Y161: 70-80% -> 0 in under a second,
+			-- while the ground had taken ~1 hit in 14s. Set getgenv().SB2DodgeLowHpPct (0-1) to re-enable.
+			local enter = tonumber(getgenv().SB2DodgeLowHpPct) or 0
+			if enter <= 0 then
+				if getgenv().SB2LowHpActive == true then
+					getgenv().SB2LowHpActive = false
+					getgenv().SB2LowHpPos = nil
+				end
+				return false
+			end
 			local exit = math.max(enter + 0.05, tonumber(getgenv().SB2DodgeLowHpExitPct) or 0.95)
 			local active = getgenv().SB2LowHpActive == true
 			if not active and pct < enter then
@@ -5432,6 +5953,11 @@ return function(env)
 			end
 			if best then
 				getgenv().SB2WendigoSeenUntil = os.clock() + 1.5
+				local okp, piv = pcall(function() return best:GetPivot().Position end)
+				if okp and typeof(piv) == 'Vector3' then
+					getgenv().SB2WendigoLastPos = piv
+					getgenv().SB2WendigoLastAt = os.clock()
+				end
 			end
 			return best
 		end
@@ -5570,6 +6096,15 @@ return function(env)
 			local center = waveDefenseRiftsCenterFlat()
 			if not center then
 				return false
+			end
+			-- Tempest wave: walk back to the Tempest mob, not the middle (it hits you when far).
+			if tostring(workspace:GetAttribute('WaveDefenseEnvironment')) == 'Tempest'
+				and type(getgenv().SB2TempestAnchor) == 'function'
+			then
+				local ap, isMob = getgenv().SB2TempestAnchor()
+				if isMob and typeof(ap) == 'Vector3' then
+					center = Vector3.new(ap.X, center.Y, ap.Z)
+				end
 			end
 			local chestSpot = chestStandFlat(center)
 			if chestSpot then
@@ -5862,6 +6397,76 @@ return function(env)
 					pcall(getgenv().SB2DiveResetHold or function() end, out)
 					lastStep = nowPre
 					return
+				end
+			end
+			-- Track the last time a real (non-chest) mob was alive, every tick. The chest-ground rule
+			-- waits 12s after this, but it used to be stamped only inside wantsHover160's chest block,
+			-- which the Bob perch skips: wave-58 death 06:44 came down 1.5s after Bob died, straight
+			-- into his leftover Tide attack (50% + 10% + 21.5% + 20% + 18%).
+			do
+				local mobsF = workspace:FindFirstChild('Mobs')
+				local real = false
+				if mobsF then
+					for _, m in ipairs(mobsF:GetChildren()) do
+						local n = string.lower(m.Name)
+						if not (string.find(n, 'chest', 1, true) or string.find(n, 'reward', 1, true)) then
+							real = true
+							break
+						end
+					end
+				end
+				if real or getgenv().SB2DodgeLastRealMobAt == nil then
+					getgenv().SB2DodgeLastRealMobAt = os.clock()
+				end
+			end
+			-- Steady damage with no mobs alive (13:19 death: 26 flat 5.4% ticks over 6.6s standing
+			-- in the middle after the wave's last mob died; dodge stayed idle). Go up to the hover;
+			-- if it keeps hitting you up there too, come back down and don't lift again for 10s.
+			do
+				local M2 = getgenv().SB2DodgeModes
+				local st = M2.watchHurt and M2.watchHurt(hrp)
+				local U = getgenv().SB2UnkDmg
+				if type(U) ~= 'table' then
+					U = {}
+					getgenv().SB2UnkDmg = U
+				end
+				if st and workspace:FindFirstChild('WaveDefenseStuff') and getgenv().SB2DodgeNoMobLift ~= false then
+					local live = false
+					local mobsF = workspace:FindFirstChild('Mobs')
+					if mobsF then
+						for _, m in ipairs(mobsF:GetChildren()) do
+							local nm = string.lower(m.Name)
+							if not (string.find(nm, 'chest', 1, true) or string.find(nm, 'reward', 1, true)) then
+								live = true
+								break
+							end
+						end
+					end
+					local n = 0
+					for i = #st.hits, 1, -1 do
+						if nowPre - st.hits[i] > 1.3 then
+							break
+						end
+						n += 1
+					end
+					if not live and n >= 4 then
+						if not U.mode and nowPre > (U.coolUntil or 0) then
+							U.mode, U.since = 'up', nowPre
+							getgenv().SB2DodgeLog('nomob-dmg', n .. ' hits in 1.3s, no mobs: going up', hrp.Position)
+						elseif U.mode == 'up' and nowPre - U.since > 1.5 then
+							U.mode = nil
+							U.coolUntil = nowPre + 10
+							getgenv().SB2DodgeLog('nomob-dmg', 'still hit up there: back down', hrp.Position)
+						end
+					end
+					if U.mode == 'up' and (live or nowPre - U.since > 8) then
+						U.mode = nil
+					end
+					if U.mode == 'up' and M2.hover160 then
+						M2.hover160(hrp, nowPre)
+						lastStep = nowPre
+						return
+					end
 				end
 			end
 			-- Rubricatus final phase: high above the map, ahead of everything else (low HP included).

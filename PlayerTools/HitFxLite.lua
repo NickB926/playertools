@@ -13,7 +13,7 @@
 	Nothing is destroyed; the game keeps running its code. SB2HitFxLiteStop() undoes both.
 ]]
 
-local BUILD = 'hitfxlite-v1'
+local BUILD = 'hitfxlite-v2'
 local g = getgenv()
 if type(g.SB2HitFxLiteStop) == 'function' then
 	pcall(g.SB2HitFxLiteStop)
@@ -69,6 +69,43 @@ local function watchHitFolder(folder)
 	end)
 end
 
+-- The Blackout wave's giant white soul orb (workspace.DarknerOrb): hide the glow, keep the
+-- 'Souls: N' bar and its light so you can still read it.
+local function isOrb(m)
+	return m.Name == 'DarknerOrb' or m:GetAttribute('LightDuration') ~= nil
+end
+local function hideOrbBit(d)
+	pcall(function()
+		if d:IsA('ParticleEmitter') then
+			if d:GetAttribute('_HFOrb') == nil then d:SetAttribute('_HFOrb', d.Enabled) end
+			d.Enabled = false
+			d:Clear()
+		elseif d:IsA('Beam') or d:IsA('Trail') then
+			if d:GetAttribute('_HFOrb') == nil then d:SetAttribute('_HFOrb', d.Enabled) end
+			d.Enabled = false
+		elseif d:IsA('BasePart') then
+			d.LocalTransparencyModifier = 1
+		end
+	end)
+end
+local function watchOrb(m)
+	if H.orbs[m] then return end
+	H.orbs[m] = true
+	for _, d in ipairs(m:GetDescendants()) do hideOrbBit(d) end
+	H.conns[#H.conns + 1] = m.DescendantAdded:Connect(function(d)
+		if H.on then hideOrbBit(d) end
+	end)
+end
+local function showOrb(m)
+	for _, d in ipairs(m:GetDescendants()) do
+		pcall(function()
+			local was = d:GetAttribute('_HFOrb')
+			if was ~= nil then d.Enabled = was; d:SetAttribute('_HFOrb', nil) end
+			if d:IsA('BasePart') then d.LocalTransparencyModifier = 0 end
+		end)
+	end
+end
+
 local function hitStart()
 	if H.on then
 		return
@@ -90,9 +127,21 @@ local function hitStart()
 	if he then
 		watchHitFolder(he)
 	end
+	H.orbs = {}
+	for _, ch in ipairs(workspace:GetChildren()) do
+		if isOrb(ch) then watchOrb(ch) end
+	end
 	H.conns[#H.conns + 1] = workspace.ChildAdded:Connect(function(ch)
-		if H.on and ch.Name == 'HitEffects' then
+		if not H.on then return end
+		if ch.Name == 'HitEffects' then
 			watchHitFolder(ch)
+		elseif isOrb(ch) then
+			watchOrb(ch)
+		else
+			-- the LightDuration attribute can land a moment after the orb is parented
+			task.delay(0.1, function()
+				if H.on and ch.Parent and isOrb(ch) then watchOrb(ch) end
+			end)
 		end
 	end)
 end
@@ -116,6 +165,10 @@ local function hitStop()
 		end)
 	end
 	H.dmgWas = nil
+	for m in pairs(H.orbs or {}) do
+		if m.Parent then showOrb(m) end
+	end
+	H.orbs = {}
 	-- Sparks already hidden fade out on their own.
 end
 

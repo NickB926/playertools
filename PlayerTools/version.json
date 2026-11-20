@@ -1,6 +1,6 @@
 {
-    "version":  "1.0.44",
-    "message":  "Wave Defense panel loads WD highlight module at UI build (wd-panel-fix-v1)",
+    "version":  "1.0.45",
+    "message":  "MeshForge custom weapons + per-type combos, AutoFloorDodge/BetweenParty/HitFx updates",
     "files":  [
                   "PlayerTools/Ataraxia.iy",
                   "PlayerTools/AtaraxiaLibrary.lua",
@@ -28,6 +28,17 @@
                   "PlayerTools/KeepPlayerTools.iy",
                   "PlayerTools/KeepServerHop.iy",
                   "PlayerTools/launch.lua",
+                  "PlayerTools/MeshForge.lua",
+                  "PlayerTools/MeshForge_Customs.lua",
+                  "PlayerTools/MeshForge_Load.lua",
+                  "PlayerTools/MeshForge_M1.lua",
+                  "PlayerTools/MeshForge_M1_Chronos.lua",
+                  "PlayerTools/MeshForge_M1_Grounded.lua",
+                  "PlayerTools/MeshForge_Orrery.lua",
+                  "PlayerTools/MeshForge_Pet.lua",
+                  "PlayerTools/MeshForge_Swings.lua",
+                  "PlayerTools/MeshForge_UI.lua",
+                  "PlayerTools/MeshForge_Unload.lua",
                   "PlayerTools/NoPlayerCollide.lua",
                   "PlayerTools/OriginInfo.lua",
                   "PlayerTools/PillDock.lua",
@@ -49,5 +60,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261115151141"
+    "build":  "20261120044717"
 }

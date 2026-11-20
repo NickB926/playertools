@@ -16,6 +16,7 @@
       Staff    = auto if they own the Community Staff tag (purple, wins over tester)
       Admin    = names in ADMINS below (wins over everything)
       PvP on   = green (overrides the role color)
+      Whitelisted = white (PlayerTools whitelist; overrides everything, PvP included)
     Name tags stack for everything that applies: [A] admin, [S] staff, [T] tester, [P] pvp
 ]]
 
@@ -43,6 +44,7 @@ local TESTER_COLOR = Color3.fromRGB(90, 200, 255)
 local ADMIN_COLOR = Color3.fromRGB(255, 210, 45)
 local STAFF_COLOR = Color3.fromRGB(190, 110, 255) -- Community Staff (purple)
 local PVP_COLOR = Color3.fromRGB(60, 230, 90) -- PvP enabled (green, overrides role color)
+local WHITELIST_COLOR = Color3.fromRGB(255, 255, 255) -- PlayerTools whitelist (white, wins over everything)
 local TESTER_ITEM = 'Astral Abyss'
 local MAX_DIST_LABEL = 50000
 
@@ -203,13 +205,20 @@ local function classifyPlayer(plr)
 		return cached.role, cached.flags
 	end
 	-- Every role that applies (for the [A][S][T] tags); color uses the top one.
+	local wlFn = rawget(getgenv(), 'SB2IsOwnAlt')
+	local okWl, wl = pcall(function()
+		return type(wlFn) == 'function' and wlFn(plr) == true
+	end)
 	local flags = {
+		whitelisted = okWl and wl == true,
 		admin = isAdmin(plr),
 		staff = isCommunityStaff(plr),
 		tester = hasAstralAbyss(plr),
 	}
 	local role = 'Regular'
-	if flags.admin then
+	if flags.whitelisted then
+		role = 'Whitelisted'
+	elseif flags.admin then
 		role = 'Admin'
 	elseif flags.staff then
 		role = 'Staff'
@@ -227,6 +236,9 @@ local function classifyPlayer(plr)
 end
 
 local function roleColor(role)
+	if role == 'Whitelisted' then
+		return WHITELIST_COLOR
+	end
 	if role == 'Admin' then
 		return ADMIN_COLOR
 	end
@@ -715,7 +727,7 @@ local function updateOne(plr, myRoot)
 	local e = ensureEntry(plr)
 	local role, flags = classifyPlayer(plr)
 	local pvp = hasPvpOn(plr)
-	local color = pvp and PVP_COLOR or roleColor(role)
+	local color = (role == 'Whitelisted' and WHITELIST_COLOR) or (pvp and PVP_COLOR) or roleColor(role)
 	ensureHighlight(plr, char, color)
 
 	local dist = (theirRoot.Position - myRoot.Position).Magnitude

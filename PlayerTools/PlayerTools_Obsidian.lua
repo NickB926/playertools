@@ -6044,6 +6044,11 @@ local ok, err = pcall(function()
 				return total
 			end)(),
 			skills = skillNames,
+			-- Profile.LeaderboardBanned IntValue: 0 = not banned, anything else = banned.
+			leaderboardBanned = (function()
+				local v = profile:FindFirstChild('LeaderboardBanned')
+				return v and v:IsA('ValueBase') and tonumber(v.Value) or nil
+			end)(),
 		}
 	end
 
@@ -7455,6 +7460,25 @@ local ok, err = pcall(function()
 			end)(),
 			'Total items: ' .. formatNumber(info.itemEntries or 0)
 				.. ' (' .. formatNumber(info.itemTotal or 0) .. ' incl. stacks)',
+			(function()
+				local v = info.leaderboardBanned
+				if v == nil then
+					return 'LB banned: unknown'
+				end
+				if v == 0 then
+					return 'LB banned: No'
+				end
+				-- Value is the unban unix time (ban start + duration, e.g. +10^13 s = permanent).
+				local left = v - os.time()
+				if left <= 0 then
+					return 'LB banned: expired'
+				end
+				local years = left / 31556952
+				if years >= 100 then
+					return ('LB banned: YES (permanent, %s years left)'):format(formatNumber(math.floor(years)))
+				end
+				return ('LB banned: YES (%dd %02dh left)'):format(left // 86400, (left % 86400) // 3600)
+			end)(),
 			'Stamina regen: ' .. fmt(info.staminaRegen),
 			'Health regen: ' .. fmt(info.healthRegen),
 			'Speed buff: ' .. fmt(info.speedBuff),
@@ -12752,6 +12776,43 @@ local ok, err = pcall(function()
 
 		local fireUseSkill = function(skillName, info, opts)
 			opts = opts or {}
+			-- Combat heal: low HP on the Unstable grace -> only heals may cast (each cast costs 10%).
+			if getgenv().SB2LowHpSkillHold == true and opts.allowHeal ~= true
+				and skillName ~= 'Heal' and skillName ~= 'Mending Spirit'
+			then
+				return false
+			end
+			-- Revive double death: right after a revive you have ~14% HP, and the support loop cast
+			-- Cursed Enhancement instantly (-11.5% curse, -10% more on the Unstable grace = 21.5%),
+			-- killing you again 0.5s after reviving. Never cast a self-damage skill that would drop
+			-- you under 15%, and no damage skills for 2.5s after a respawn.
+			if skillName ~= 'Heal' and skillName ~= 'Mending Spirit' and opts.allowHeal ~= true then
+				if os.clock() < (tonumber(getgenv().SB2ReviveGraceUntil) or 0) then
+					return false
+				end
+				local hpFn, unFn = getgenv().SB2HpFrac, getgenv().SB2UnstableEquipped
+				local hp = type(hpFn) == 'function' and hpFn() or nil
+				if hp then
+					local cost = 0
+					if CURSE_SELF_DAMAGE_SKILLS[skillName] and skillName == 'Cursed Enhancement' then
+						cost += 0.115
+					end
+					if type(unFn) == 'function' and unFn() then
+						cost += 0.10
+					end
+					if cost > 0 and hp - cost < 0.15 then
+						return false
+					end
+				end
+			end
+			-- CE double-send: the support loop re-fired Cursed Enhancement every ~0.12s until the
+			-- server-side cooldown landed (probe: 4 sends in 0.26s, two -20% HP hits). Hard lock.
+			if skillName == 'Cursed Enhancement' then
+				local sent = getgenv().SB2CeSentAt or 0
+				if os.clock() - sent < 1.5 then
+					return false
+				end
+			end
 			if not opts.ignoreCombatGate then
 				local skillOn = isToggleOn('AutoSkill')
 				local supportOn = isToggleOn('SupportSkill')
@@ -12798,6 +12859,9 @@ local ok, err = pcall(function()
 			local flat = Vector3.new(look.X, 0, look.Z)
 			local dir = flat.Magnitude > 0.05 and flat.Unit or Vector3.new(0, 0, -1)
 
+			if skillName == 'Cursed Enhancement' then
+				getgenv().SB2CeSentAt = os.clock()
+			end
 			lastAnySkillCastAt = nowCast
 			local cd = info.cooldown or 2
 			if FORCE_ATTACK_SKILLS[skillName] then
@@ -12948,6 +13012,122 @@ local ok, err = pcall(function()
 				getgenv().SB2LastSupportCast = { skill = skillName, at = os.clock() }
 			end
 			return ok
+		end
+
+		-- Combat heal (any fight, not just Event dive): Heal under 60% HP, Mending Spirit under 85%.
+		-- With the Curse of the Unstable grace (10% max HP self-damage per skill cast) damage
+		-- skills are held under 40% so killaura's skill spam can't finish you off; heals still go.
+		do
+			local HEAL_AT, MEND_AT, HOLD_AT, HOLD_EXIT = 0.60, 0.85, 0.40, 0.70
+			local gen = (getgenv().SB2CombatHealGen or 0) + 1
+			getgenv().SB2CombatHealGen = gen
+			local lastTry = {}
+			local function hpFrac()
+				local ch = LocalPlayer.Character
+				local ent = ch and ch:FindFirstChild('Entity')
+				local h = ent and ent:FindFirstChild('Health')
+				if not h then
+					return nil
+				end
+				local mx = tonumber(h.MaxValue) or 0
+				if mx <= 0 then
+					return nil
+				end
+				return (tonumber(h.Value) or 0) / mx
+			end
+			local function unstableEquipped()
+				local prof = getLiveProfile()
+				local right = prof and prof:FindFirstChild('Equip') and prof.Equip:FindFirstChild('Right')
+				local inv = prof and prof:FindFirstChild('Inventory')
+				if not (right and inv) then
+					return false
+				end
+				for _, it in ipairs(inv:GetChildren()) do
+					if it.Value == right.Value then
+						return it:GetAttribute('BlessingID') == 25
+					end
+				end
+				return false
+			end
+			local function owned(name)
+				local prof = getLiveProfile()
+				local sk = prof and prof:FindFirstChild('Skills')
+				return sk ~= nil and sk:FindFirstChild(name) ~= nil
+			end
+			local function castHeal(name)
+				if not owned(name) then
+					return false
+				end
+				local now = os.clock()
+				if now - (lastTry[name] or 0) < 0.5 then
+					return false
+				end
+				lastTry[name] = now
+				pcall(syncSkillCdFromGame, name)
+				if gameSkillCanCast(name) == false or not isSkillReady(name) then
+					return false
+				end
+				local info = getSkillInfo(name)
+				if getPlayerStamina() < (info.cost or 0) then
+					return false
+				end
+				local ok = fireUseSkill(name, info, {
+					ignoreCombatGate = true,
+					ignoreMobsGate = true,
+					ignoreGap = true,
+					allowHeal = true,
+					silentFail = true,
+					muteFor = 1.0,
+				}) == true
+				if not ok then
+					local skills = getGameSkillsService()
+					if skills and type(skills.UseSkill) == 'function' and pcall(skills.UseSkill, name) then
+						markSkillUsed(name, info.cooldown or 2)
+						ok = true
+					end
+				end
+				if ok then
+					getgenv().SB2LastCombatHeal = string.format('%s @%s (%.0f%% hp)', name, os.date('%H:%M:%S'), (hpFrac() or 0) * 100)
+				end
+				return ok
+			end
+			getgenv().SB2HpFrac = hpFrac
+			getgenv().SB2UnstableEquipped = unstableEquipped
+			do
+				local prevConn = getgenv().SB2ReviveGraceConn
+				if prevConn then
+					pcall(function() prevConn:Disconnect() end)
+				end
+				getgenv().SB2ReviveGraceConn = LocalPlayer.CharacterAdded:Connect(function()
+					getgenv().SB2ReviveGraceUntil = os.clock() + 2.5
+				end)
+			end
+			task.spawn(function()
+				while getgenv().SB2CombatHealGen == gen and getgenv()[CONFIG.GenvKey] ~= false do
+					task.wait(0.15)
+					local on = isToggleOn('AutoCombatHeal')
+					local hp = on and hpFrac() or nil
+					if not hp or hp <= 0 then
+						getgenv().SB2LowHpSkillHold = false
+						continue
+					end
+					-- Hold damage skills while low on the Unstable grace.
+					local hold = getgenv().SB2LowHpSkillHold == true
+					if not hold and hp < HOLD_AT and unstableEquipped() then
+						hold = true
+					elseif hold and (hp >= HOLD_EXIT or not unstableEquipped()) then
+						hold = false
+					end
+					getgenv().SB2LowHpSkillHold = hold
+					if hp < HEAL_AT then
+						castHeal('Heal')
+					end
+					if hp < MEND_AT then
+						castHeal('Mending Spirit')
+					end
+				end
+				getgenv().SB2LowHpSkillHold = false
+			end)
 		end
 
 		local ensureSkillWindow = function()
@@ -14479,10 +14659,62 @@ local ok, err = pcall(function()
 					pcall(fn, 'REVIVE ' .. msg)
 				end
 			end
+			-- Stuck-death failsafe: sometimes the game takes your character out of workspace.Characters and
+			-- shows the revive screen, but leaves a body with full health behind. Health-based checks then
+			-- say "alive", nothing presses Revive, and the run sits there for hours. The revive screen being
+			-- up with no live character in workspace.Characters counts as dead.
+			local function reviveScreen()
+				local f = nil
+				pcall(function()
+					f = LocalPlayer.PlayerGui.CardinalUI.PlayerUI.Popups.WaveDefense.ReviveFrame
+				end)
+				return f
+			end
+			local function stuckDead()
+				local f = reviveScreen()
+				if not (f and f.Visible) then
+					return false
+				end
+				local chars = workspace:FindFirstChild('Characters')
+				local m = chars and chars:FindFirstChild(LocalPlayer.Name)
+				local ent = m and m:FindFirstChild('Entity')
+				local hp = ent and ent:FindFirstChild('Health')
+				return not (hp and typeof(hp.Value) == 'number' and hp.Value > 0)
+			end
+			local screenSince = nil
+			local lobbyClickedAt = -1e9
 			while getgenv()[CONFIG.GenvKey] and getgenv().SB2PlayerToolsGen == CONFIG.InstanceGen do
 				task.wait(0.5)
 				local now = os.clock()
-				if isLocalAlive() then
+				local stuck = stuckDead()
+				if stuck then
+					screenSince = screenSince or now
+				else
+					screenSince = nil
+				end
+				-- Last resort: revive screen up for 75s and nothing brought you back (no hearts left, the
+				-- server refused, or the toggle is off) — Return to Lobby so the farm can start a new run.
+				-- Never the paid revive.
+				if screenSince and now - screenSince > 75 and now - lobbyClickedAt > 30
+					and isToggleOn('AutoReviveHearts') then
+					local f = reviveScreen()
+					local ret = f and f:FindFirstChild('Return')
+					if ret and ret:IsA('GuiButton') and ret.Visible then
+						lobbyClickedAt = now
+						note('stuck on revive screen ' .. math.floor(now - screenSince) .. 's, Return to Lobby')
+						warn('[PlayerTools] stuck on the revive screen, returning to lobby')
+						pcall(function()
+							if firesignal then
+								firesignal(ret.MouseButton1Click)
+								firesignal(ret.Activated)
+							elseif getconnections then
+								for _, c in ipairs(getconnections(ret.MouseButton1Click)) do c:Fire() end
+								for _, c in ipairs(getconnections(ret.Activated)) do c:Fire() end
+							end
+						end)
+					end
+				end
+				if isLocalAlive() and not stuck then
 					revivedThisDeath = false
 					deadSince = nil
 					continue
@@ -22045,10 +22277,15 @@ local ok, err = pcall(function()
 			end
 			getgenv().SB2GraceSwapTick = graceSwapTick
 
+			SoloBox:AddToggle('AutoCombatHeal', {
+				Text = 'Auto heal (Heal / Mending Spirit)',
+				Default = true,
+				Tooltip = 'Any fight: Heal under 60% HP, Mending Spirit under 85%. On the Unstable grace, damage skills pause under 40% HP (each cast costs 10%) until you are back to 70%.',
+			})
 			SoloBox:AddToggle('AutoGraceSwap', {
 				Text = "Auto swap Angel's Grace",
-				Default = true,
-				Tooltip = "Auto attack on: equips the Curse of the Unstable Angel's Grace. Auto attack off: equips the Curse of Bloodfrenzy one. Only swaps while you're holding an Angel's Grace (or nothing), and waits while the blessing shrine is open.",
+				Default = false,
+				Tooltip = "WARNING: Unstable's curse deals 10% max HP to you on every skill cast (killed you 4x on Elite). Auto attack on: equips the Curse of the Unstable Angel's Grace. Auto attack off: equips the Curse of Bloodfrenzy one. Only swaps while you're holding an Angel's Grace (or nothing), and waits while the blessing shrine is open.",
 			})
 
 			local gen = (tonumber(getgenv().SB2GraceSwapGen) or 0) + 1
@@ -23400,6 +23637,16 @@ local ok, err = pcall(function()
 			if gameSkillCanCast(skillName) == false then
 				return false, dur
 			end
+			if (getgenv().SB2LowHpSkillHold == true or os.clock() < (tonumber(getgenv().SB2ReviveGraceUntil) or 0))
+				and skillName ~= 'Heal' and skillName ~= 'Mending Spirit'
+			then
+				return false, dur
+			end
+			if skillName == 'Cursed Enhancement' then
+				if os.clock() - (getgenv().SB2CeSentAt or 0) < 1.5 then
+					return false, dur
+				end
+			end
 			getgenv().SB2SkillActiveName = skillName
 			getgenv().SB2SkillActiveUntil = time() + math.max(0.8, dur)
 
@@ -23410,6 +23657,9 @@ local ok, err = pcall(function()
 			local via = 'none'
 			if skills and type(skills.UseSkill) == 'function' then
 				pcall(skills.UseSkill, skillName)
+				if skillName == 'Cursed Enhancement' and skills.usingSkill == skillName then
+					getgenv().SB2CeSentAt = os.clock()
+				end
 				local cdAfter = comboGameCooldown(skillName)
 				if cdAfter and cdAfter < 0 and (not cdBefore or cdBefore >= 0) then
 					ok = true
@@ -23433,6 +23683,9 @@ local ok, err = pcall(function()
 				end
 			end
 			if ok then
+				if skillName == 'Cursed Enhancement' then
+					getgenv().SB2CeSentAt = os.clock()
+				end
 				local cd = info.cooldown or 2
 				markSkillUsed(skillName, cd)
 				lastAnySkillCastAt = os.clock()
@@ -33422,6 +33675,38 @@ local ok, err = pcall(function()
 		end
 	end)
 
+	-- MeshForge (custom swords, swings, Tachyon pet, picker). One button: loads it, press again to unload.
+	do
+		local mfBusy = false
+		local function mfLoaded()
+			local g = getgenv()
+			return g.MeshForge ~= nil and g.MeshForgeLoaded ~= false
+		end
+		local mfBtn
+		local function mfLabel()
+			if mfBtn then mfBtn.Text = mfLoaded() and 'Unload MeshForge' or 'Load MeshForge' end
+		end
+		mfBtn = HomeBox:AddButton('Load MeshForge', function()
+			if mfBusy then return end
+			mfBusy = true
+			local unloading = mfLoaded()
+			local file = unloading and 'PlayerTools/MeshForge_Unload.lua' or 'PlayerTools/MeshForge_Load.lua'
+			if mfBtn then mfBtn.Text = unloading and 'Unloading MeshForge...' or 'Loading MeshForge...' end
+			local ok, err = pcall(function()
+				assert(type(isfile) ~= 'function' or isfile(file), 'missing ' .. file)
+				local fn, perr = (loadstring or load)(readfile(file), '=' .. file)
+				assert(fn, perr)
+				fn()
+			end)
+			mfBusy = false
+			mfLabel()
+			pcall(function()
+				Library:Notify(ok and (unloading and 'MeshForge unloaded' or 'MeshForge loaded') or ('MeshForge: ' .. tostring(err)), 4)
+			end)
+		end)
+		mfLabel()
+	end
+
 	local function antiafkStatusText()
 		if getgenv().SB2AntiAfkOn ~= true then
 			return 'Anti-AFK: off'
@@ -33782,7 +34067,7 @@ local ok, err = pcall(function()
 		HomeBox:AddToggle('HitFxLite', {
 			Text = 'Hide hit effects + damage numbers',
 			Default = fileOn('hitfxlite'),
-			Tooltip = 'Hides hit sparks and turns the game damage numbers off (only on your screen). Off puts them back. Saved in PlayerTools/hitfxlite.',
+			Tooltip = 'Hides hit sparks and the big white Blackout soul orb (its Souls bar stays), and turns the game damage numbers off (only on your screen). Off puts them back. Saved in PlayerTools/hitfxlite.',
 		}):OnChanged(function(value)
 			writeFlag('hitfxlite', value == true)
 			if ensureLoaded() then
@@ -33821,96 +34106,7 @@ local ok, err = pcall(function()
 			end
 		end)
 	end)()
-	-- Inventory themes: re-skin the game's inventory window (only on your screen).
-	-- Lives in PlayerTools/InventoryThemes.lua; choice saved in PlayerTools/inv_theme.
-	;(function()
-		local path = joinPath(CONFIG.ConfigFolder, 'inv_theme')
-		-- Full list comes from the module (more themes get added there); this is only a fallback.
-		local names = { 'Default', 'Midnight', 'Crimson', 'Glass', 'Mono', 'Gold', 'Sakura' }
-		local function saved()
-			if type(isfile) == 'function' and type(readfile) == 'function' then
-				local ok, exists = pcall(isfile, path)
-				if ok and exists then
-					local okRead, body = pcall(readfile, path)
-					if okRead then
-						local v = tostring(body):match('^%s*(.-)%s*$') -- keep inner spaces ('Frosted Glass')
-						for _, n in ipairs(names) do
-							if n == v then
-								return v
-							end
-						end
-					end
-				end
-			end
-			return 'Default'
-		end
-		local function save(name)
-			if type(makefolder) ~= 'function' or type(writefile) ~= 'function' then
-				return
-			end
-			local folder = CONFIG.ConfigFolder
-			if folder ~= '' and folder ~= '.' and type(isfolder) == 'function' and not isfolder(folder) then
-				makefolder(folder)
-			end
-			pcall(writefile, path, tostring(name))
-		end
-		local function ensureLoaded()
-			if type(getgenv().SB2SetInventoryTheme) == 'function' then
-				return true
-			end
-			for _, modPath in ipairs({ 'PlayerTools/InventoryThemes.lua', 'InventoryThemes.lua' }) do
-				if type(isfile) == 'function' and isfile(modPath) then
-					local ok, err = pcall(function()
-						local fn, cerr = (loadstring or load)(readfile(modPath), '=InventoryThemes')
-						assert(fn, cerr)
-						fn()
-					end)
-					if ok then
-						return true
-					end
-					warn('[InventoryThemes] load failed: ' .. tostring(err))
-				end
-			end
-			return false
-		end
-		local function apply(name)
-			if name == 'Default' and type(getgenv().SB2SetInventoryTheme) ~= 'function' then
-				return true
-			end
-			if not ensureLoaded() then
-				return false
-			end
-			return (pcall(getgenv().SB2SetInventoryTheme, name))
-		end
-		if ensureLoaded() and type(getgenv().SB2InventoryThemeNames) == 'table' then
-			names = getgenv().SB2InventoryThemeNames
-		end
-		local themeDropdown = Menu:AddDropdown('InventoryTheme', {
-			Text = 'Inventory theme',
-			Values = names,
-			Default = saved(),
-			AllowNull = false,
-			Tooltip = 'Re-skin the in-game inventory (only you see it). Also switchable from the Theme button on the inventory itself.',
-		})
-		local themeOpt = themeDropdown or (Options and Options.InventoryTheme)
-		if themeOpt and themeOpt.OnChanged then
-			themeOpt:OnChanged(function(value)
-				value = tostring(value or 'Default')
-				save(value)
-				if not apply(value) then
-					Library:Notify('Missing PlayerTools/InventoryThemes.lua', 5)
-				end
-			end)
-		end
-		task.defer(function()
-			-- Always load it so the Theme button shows inside the game's inventory.
-			ensureLoaded()
-			local name = saved()
-			if name ~= 'Default' then
-				apply(name)
-			end
-		end)
-	end)()
+	-- Inventory themes removed (PlayerTools/InventoryThemes.lua is no longer loaded).
 	Menu:AddButton('Rejoin stuck loading now', function()
 		if LoadSkip.overlayUp() then
 			LoadSkip.rejoin('settings')
