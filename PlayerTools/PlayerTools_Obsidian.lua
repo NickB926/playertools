@@ -3,7 +3,6 @@
     Spectate + stream-spectate + view other players' inventories.
     Remote upgrade / remote dismantle (no NPC / no dismantle GUI).
     Items / Wiki tab: snapshot Database.Items, wiki dumps (stats/buffs/icon/flags), aura chests, titling.
-    HiveMind — pick a commanding client; others TP / follow / stack via Hive tab.
     Combat tab: auto skill + auto attack (same stack as AutoFarm).
     Self tab: walkspeed, character size, and fly (noclip stays on with fly).
     Also launches Infinite Yield on start.
@@ -497,16 +496,30 @@ pcall(function()
 end)
 
 -- Infinite Yield — load before PlayerTools UI (skip if already running).
+-- Pinned: always runs the saved copy in PlayerTools/iy_pinned.lua (IY FE v6.5, updated by
+-- hand 2026-11-29; never auto-updates). GitHub is only used if that file is missing.
 pcall(function()
 	if getgenv().IY_LOADED or getgenv().IYLoaded or getgenv().loadedIY or IY_LOADED then
 		return
 	end
-	local okGet, src = pcall(function()
-		return game:HttpGet('https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source')
-	end)
-	if not okGet or type(src) ~= 'string' or src == '' then
-		warn('[PlayerTools] Infinite Yield download failed')
-		return
+	local PINNED = 'PlayerTools/iy_pinned.lua'
+	local src
+	if type(isfile) == 'function' and isfile(PINNED) and type(readfile) == 'function' then
+		local okR, body = pcall(readfile, PINNED)
+		if okR and type(body) == 'string' and #body > 1000 then
+			src = body
+		end
+	end
+	if not src then
+		local okGet, body = pcall(function()
+			return game:HttpGet('https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source')
+		end)
+		if not okGet or type(body) ~= 'string' or body == '' then
+			warn('[PlayerTools] Infinite Yield: no pinned copy and download failed')
+			return
+		end
+		src = body:gsub([[DESC = '%(Partially%) disables antilag"}]], [[DESC = '(Partially) disables antilag'}]])
+		warn('[PlayerTools] Infinite Yield: pinned copy missing, used GitHub')
 	end
 	local fn, iyErr = (loadstring or load)(src)
 	if not fn then
@@ -1875,7 +1888,7 @@ local ok, err = pcall(function()
 	end
 
 	-- Session loader (PlayerGui.Gui) can hang. Stuck-load rejoin is owned by
-	-- Infinite Yield plugin StuckLoadRejoin.iy (same checks, 15s default).
+	-- Infinite Yield plugin StuckLoadRejoin.iy (same checks, 30s default).
 	-- PlayerTools only syncs the toggle / sidecar + forwards manual rejoin.
 	local LoadSkip = (function()
 		local PATH = joinPath(CONFIG.ConfigFolder, 'autoskip_load')
@@ -1885,12 +1898,12 @@ local ok, err = pcall(function()
 				local ok, exists = pcall(isfile, PATH)
 				if ok and exists then
 					local okRead, body = pcall(readfile, PATH)
-					if okRead and tostring(body):lower():gsub('%s+', '') == 'true' then
-						return true
+					if okRead and tostring(body):lower():gsub('%s+', '') == 'false' then
+						return false
 					end
 				end
 			end
-			return false
+			return true -- on unless you switched it off
 		end
 
 		local function writeFile(on)
@@ -1940,7 +1953,23 @@ local ok, err = pcall(function()
 		end
 
 		getgenv().SB2AutoSkipLoad = fileOn()
-		-- Do not start a PlayerTools watcher — StuckLoadRejoin.iy owns it.
+		-- StuckLoadRejoin.iy owns the watcher. It isn't in IY's plugin list, so load it here
+		-- on every join (it runs fine without IY).
+		if getgenv().SB2StuckLoadIyOwner ~= true and type(isfile) == 'function' then
+			for _, p in ipairs({ 'PlayerTools/StuckLoadRejoin.iy', 'StuckLoadRejoin.iy' }) do
+				if isfile(p) then
+					local ok, err = pcall(function()
+						local fn, cerr = (loadstring or load)(readfile(p), '=StuckLoadRejoin')
+						assert(fn, cerr)
+						fn()
+					end)
+					if not ok then
+						warn('[PlayerTools] StuckLoadRejoin load failed: ' .. tostring(err))
+					end
+					break
+				end
+			end
+		end
 		if getgenv().SB2StuckLoadIyOwner ~= true and fileOn() then
 			task.defer(function()
 				if getgenv().SB2StuckLoadIyOwner ~= true then
@@ -2438,8 +2467,8 @@ local ok, err = pcall(function()
 		end
 
 		local function ensureDamageIndicatorsOn(reason)
-			if getgenv().SB2HitFxLiteOn == true then
-				return -- 'Hide hit effects' wants them off
+			if getgenv().SB2DmgNumbersOff == true then
+				return -- 'Hide damage numbers' wants them off
 			end
 			local flag = getDamageIndicatorsSetting()
 			if flag and flag:IsA('BoolValue') and flag.Value ~= true then
@@ -2485,9 +2514,13 @@ local ok, err = pcall(function()
 		-- CCI used to push fog out. Farm FPS used to PIN FogEnd=400 (close fog).
 		local function clearFog()
 			pcall(function()
-				if Lighting.FogEnd < 1e8 or Lighting.FogStart < 1e8 then
+				-- 100k+ studs is already no fog. Fullbright loops (IY, Ataraxia) set 100000 every frame, and
+				-- fighting them flipped fog every frame (start past end for a moment = the screen flickered).
+				if Lighting.FogEnd < 1e5 then
 					Lighting.FogEnd = 9e9
-					Lighting.FogStart = 9e9
+				end
+				if Lighting.FogStart > Lighting.FogEnd then
+					Lighting.FogStart = 0
 				end
 			end)
 			pcall(function()
@@ -2960,6 +2993,11 @@ local ok, err = pcall(function()
 			return cf
 		end
 		local p = cf.Position
+		-- Gun bursts (MeteorAim): keep the pitched aim so Rifle/Minigun shoot down at the mob.
+		local gunDir = getgenv().SB2GunAimHoldDir
+		if typeof(gunDir) == 'Vector3' and gunDir.Magnitude > 0.5 then
+			return CFrame.lookAt(p, p + gunDir.Unit)
+		end
 		local look = cf.LookVector
 		local flat = Vector3.new(look.X, 0, look.Z)
 		if flat.Magnitude < 0.05 then
@@ -5782,9 +5820,17 @@ local ok, err = pcall(function()
 		if typeof(profile) ~= 'Instance' or not profile:FindFirstChild('Inventory') then
 			return false
 		end
-		pcall(debug.setupvalue, invUI.GetInventoryData, 2, profile)
+		-- InventoryLagFix replaces GetInventoryData; the profile upvalue lives on the game's
+		-- original (SB2InvFixOrig), which the fix reads from. Never setupvalue the fix's functions.
+		local fixO = getgenv().SB2InvFixOrig
+		local stockGet = fixO and fixO.GetInventoryData
+		if type(stockGet) == 'function' then
+			pcall(debug.setupvalue, stockGet, 2, profile)
+		else
+			pcall(debug.setupvalue, invUI.GetInventoryData, 2, profile)
+		end
 		local orig = getgenv().SB2OrigGetInventoryData
-		if type(orig) == 'function' then
+		if type(orig) == 'function' and orig ~= getgenv().SB2InvFixGet and orig ~= stockGet then
 			pcall(debug.setupvalue, orig, 2, profile)
 		end
 		return true
@@ -6043,7 +6089,36 @@ local ok, err = pcall(function()
 				end
 				return total
 			end)(),
+			-- OMLs: copies of these 7 weapons in the inventory.
+			omls = (function()
+				local OML = {
+					["Life's Limit"] = true, Hellreaver = true, Orenmir = true, Requiem = true,
+					Oblivion = true, Cataclysm = true, Suspension = true,
+				}
+				local inv = profile:FindFirstChild('Inventory')
+				local n = 0
+				for _, it in ipairs(inv and inv:GetChildren() or {}) do
+					if OML[it.Name] then
+						local c = it:FindFirstChild('Count')
+						n += (c and tonumber(c.Value)) or 1
+					end
+				end
+				return n
+			end)(),
 			skills = skillNames,
+			-- Profile.Gamepasses: what SB2 unlocks for them (bought or granted). Hide Armor is stored as CustomClothing.
+			gamepasses = (function()
+				local g = profile:FindFirstChild('Gamepasses')
+				local GP_NAMES = { CustomClothing = 'Hide Armor', ExtraDungeonDrop = 'Extra Dungeon Drop', SwissSabre = 'Swiss Sabre' }
+				local out = {}
+				for _, c in ipairs(g and g:GetChildren() or {}) do
+					if c.Name ~= 'ExtraDungeonDrop' then -- not counted (out of 8)
+						out[#out + 1] = GP_NAMES[c.Name] or c.Name
+					end
+				end
+				table.sort(out)
+				return out
+			end)(),
 			-- Profile.LeaderboardBanned IntValue: 0 = not banned, anything else = banned.
 			leaderboardBanned = (function()
 				local v = profile:FindFirstChild('LeaderboardBanned')
@@ -6943,52 +7018,81 @@ local ok, err = pcall(function()
 		return total, rows, name
 	end
 
-	-- https://swordburst2.fandom.com/wiki/Category:Boss (+ name aliases for profile matching)
+	-- From https://swordburst2.fandom.com/wiki/Mobs/Drops: any skull icon = boss (both lists count).
+	-- Red skull (BossIcon) / orange skull (MinibossIcon), plus newer bosses, ones you confirmed
+	-- (Rekindled Unborn, Wa) and name aliases. No skull = regular mob (Floor 10 Minion/Grunt/Guard
+	-- Hound..., the Ramseis food mobs). Matching is exact: Werewolf / Ghost / Wingless Hippogriff don't count.
 	local BOSS_KILL_NAME_LIST = {
 	'Aeganatos, The Sunken Sovereign',
-	'Alpha Icewhal',
+	'Aegor, Warden of the Deep',
 	'Alpha Killer Bunny',
-	'Alpha Werewolf',
 	'Atheon',
 	'Azeis, Spirit of the Blossom',
-	'Baal, The Tormentor',
+	'Azeis, Spirit of the Eternal Blossom',
 	'Basileus YanSafe',
-	'Berserk Spiderworm',
-	'BOB',
+	'Bob',
 	'Borik the BeeKeeper',
+	'Corrupted Atheon',
+	'Egg Mimic',
+	'Formaug the Jungle Giant',
+	'Gorilla Berserker',
+	'Gorrock the Grove Protector',
+	'Grim the Overseer',
+	'Grim, The Overseer',
+	'Headless Horseman',
+	'Irath the Lion',
+	'Jolrock the Snow Protecter',
+	'Mortis the Flaming Sear',
+	'Nythrane, the Hollow Flame',
+	'Orc',
+	'Orc King',
+	"Ra'thae the Ice King",
+	'Rahjin the Thief King',
+	'Ramseis, Chef of Souls',
+	'Rekindled Unborn',
+	'Routes',
+	'Rubricatus, The Sentinel of Order',
+	"Sa'jun",
+	"Sa'jun (Catacombs)",
+	"Sa'jun the Centurian Chieftain",
+	'Saurus the All-Seeing',
+	'Saurus, the All-Seeing',
+	'Smashroom the Mushroom Behemoth',
+	'Suspended Unborn',
+	'Terror Incarnate',
+	'Terror Incarnatus, The Eldritch Unbound',
+	'Terror Incarnātus, The Eldritch Unbound',
+	'Vaelith, the Riftborn',
+	'Vyroth, The Frostflame',
+	'Wintula the Punisher',
+	}
+	local MINIBOSS_KILL_NAME_LIST = {
+	'Alpha Icewhal',
+	'Alpha Werewolf',
+	'Baal, The Tormentor',
+	'Berserk Spiderworm',
 	'Broken Bearus',
 	'Bulswick, the Elkwood Behemoth',
 	'C-618 Uriotol, The Forgotten Hunter',
-	'Clay Giant',
-	'Corrupted Atheon',
 	'Count Dracula, Vlad Tepes',
 	'Da, the Demeanor',
 	'Dire Wolf',
 	'Duality Reaper',
-	'Egg Mimic',
 	'Egnor, the Undead King',
 	'Enraged Wendigo',
 	'Fire Scorpion',
-	'Formaug the Jungle Giant',
 	'Frogazoid',
 	'Gargoyle Reaper',
 	'Ghost of the Future',
 	'Ghost of the Past',
 	'Ghost of the Present',
-	'Gorilla Berserker',
-	'Gorrock the Grove Protector',
-	'Grim the Overseer',
-	'Grunt',
-	'Guard Hound',
 	"Guardian's Vessel",
 	"Guardian's Vessel (Dungeon)",
-	'Headless Horseman',
 	'Hippogriff',
 	'Hunter',
-	'Irath the Lion',
-	'Jolrock the Snow Protecter',
 	'Ka, the Mischief',
 	'Killer Bunny',
+	'King of Rats',
 	'Kloff, Marauder of the Frost',
 	'Kobold Lord',
 	'Kraken',
@@ -6997,49 +7101,26 @@ local ok, err = pcall(function()
 	'Limor the Devourer',
 	'Magnor, the Necromancer',
 	'Meatball Abomination',
-	'Minion',
-	'Mortis the Flaming Sear',
-	'Orc',
 	'Orc Chief',
-	'Orc King',
 	'Pan Ku',
 	'Pan Ku, Chaos-born',
 	'Panku',
 	'Pearl Guardian',
 	'Polyserpant',
-	'Qerach the Forgotten Golem',
-	"Ra'thae the Ice King",
+	'Qerach The Forgotten Golem',
 	'Ra, the Enlightener',
 	'Radioactive Experiment',
-	'Rahjin the Thief King',
-	'Ramseis, Chef of Souls',
 	'Rat',
 	'Redthorn Tortoise',
-	'Rekindled Unborn',
 	'Rotling',
 	'Ruined Kobold Lord',
-	"Sa'jun (Catacombs)",
-	"Sa'jun the Centurian Chieftain",
-	'Saurus the All-Seeing',
-	'Saurus, the All-Seeing',
-	'Shady Villager',
 	'Skeletal Mage',
-	'Smashroom the Mushroom Behemoth',
-	'Suspended Unborn',
-	'Terror Incarnate',
-	'Terror Incarnatus, The Eldritch Unbound',
-	'Terror Incarnātus, The Eldritch Unbound',
 	'The Cucurbita',
 	'The Evil Chicken',
 	'The Waiter',
 	'Tworz, The Ancient',
-	'Undead Servant',
-	'Vyroth, The Frostflame',
 	'Wa, the Curious',
 	'Warlord',
-	'Wendigo',
-	'Winged Minion',
-	'Wintula the Punisher',
 	'Withered Wintula',
 	'Yang Incarnate',
 	'Yin Incarnate',
@@ -7050,38 +7131,16 @@ local ok, err = pcall(function()
 		s = string.gsub(s, '[%p%s]+', '')
 		return s
 	end
-	local BOSS_KILL_KEYS = {}
-	for _, bossName in ipairs(BOSS_KILL_NAME_LIST) do
-		local key = normBossKillKey(bossName)
-		if #key >= 5 then
-			BOSS_KILL_KEYS[key] = true
-		end
+	local BOSS_KILL_KEYS = {} -- key -> 'boss' | 'mini'
+	for _, n in ipairs(MINIBOSS_KILL_NAME_LIST) do
+		BOSS_KILL_KEYS[normBossKillKey(n)] = 'mini'
 	end
-	local function isBossKillName(mobName)
-		local key = normBossKillKey(mobName)
-		if key == '' then
-			return false
-		end
-		if BOSS_KILL_KEYS[key] then
-			return true
-		end
-		-- Profile names sometimes omit commas / titles; match long substrings only.
-		if #key >= 5 then
-			for bossKey in pairs(BOSS_KILL_KEYS) do
-				if #bossKey > #key and string.sub(bossKey, 1, #key) == key then
-					return true
-				end
-			end
-		end
-		for bossKey in pairs(BOSS_KILL_KEYS) do
-			if #bossKey >= 8 and string.find(key, bossKey, 1, true) then
-				return true
-			end
-			if #key >= 8 and string.find(bossKey, key, 1, true) then
-				return true
-			end
-		end
-		return false
+	for _, n in ipairs(BOSS_KILL_NAME_LIST) do
+		BOSS_KILL_KEYS[normBossKillKey(n)] = 'boss'
+	end
+	BOSS_KILL_KEYS[''] = nil
+	local function bossKillKind(mobName)
+		return BOSS_KILL_KEYS[normBossKillKey(mobName)]
 	end
 
 	local readPlayerBossKills = function(playerOrName)
@@ -7089,10 +7148,11 @@ local ok, err = pcall(function()
 		if total == nil then
 			return nil
 		end
+		-- Any skull = boss: red and orange both count.
 		local bossRows = {}
 		local bossTotal = 0
 		for _, row in ipairs(rows) do
-			if isBossKillName(row.name) then
+			if bossKillKind(row.name) then
 				bossTotal += row.count
 				bossRows[#bossRows + 1] = row
 			end
@@ -7314,19 +7374,20 @@ local ok, err = pcall(function()
 			Library:Notify(name .. ' — boss kills unavailable', 8, true)
 			return
 		end
-		local lines = {
-			('BOSS TOTAL(%d)'):format(total),
-		}
-		local limit = math.min(15, #rows)
-		for i = 1, limit do
-			local row = rows[i]
-			lines[#lines + 1] = ('%s(%d)'):format(row.name, row.count)
+		local lines = {}
+		local function section(title, sum, list, limit)
+			lines[#lines + 1] = ('%s(%d)'):format(title, sum)
+			local n = math.min(limit, #list)
+			for i = 1, n do
+				lines[#lines + 1] = ('%s(%d)'):format(list[i].name, list[i].count)
+			end
+			if #list == 0 then
+				lines[#lines + 1] = '(none yet)'
+			elseif #list > n then
+				lines[#lines + 1] = ('… +%d more'):format(#list - n)
+			end
 		end
-		if #rows == 0 then
-			lines[#lines + 1] = '(no boss kills yet)'
-		elseif #rows > limit then
-			lines[#lines + 1] = ('… +%d more'):format(#rows - limit)
-		end
+		section('BOSS TOTAL', total, rows, 15)
 		local text = table.concat(lines, '\n')
 		local copied = copyTextToClipboard(text)
 		Library:Notify(name .. ' — boss kills\n' .. text, 14, true)
@@ -7460,6 +7521,7 @@ local ok, err = pcall(function()
 			end)(),
 			'Total items: ' .. formatNumber(info.itemEntries or 0)
 				.. ' (' .. formatNumber(info.itemTotal or 0) .. ' incl. stacks)',
+			'OMLs: ' .. formatNumber(info.omls or 0),
 			(function()
 				local v = info.leaderboardBanned
 				if v == nil then
@@ -7479,6 +7541,16 @@ local ok, err = pcall(function()
 				end
 				return ('LB banned: YES (%dd %02dh left)'):format(left // 86400, (left % 86400) // 3600)
 			end)(),
+			(function()
+				local gp = info.gamepasses
+				if type(gp) ~= 'table' then
+					return 'Gamepasses: unknown'
+				end
+				if #gp == 0 then
+					return 'Gamepasses: No'
+				end
+				return ('Gamepasses: Yes (%d/8)'):format(#gp)
+			end)(),
 			'Stamina regen: ' .. fmt(info.staminaRegen),
 			'Health regen: ' .. fmt(info.healthRegen),
 			'Speed buff: ' .. fmt(info.speedBuff),
@@ -7497,9 +7569,16 @@ local ok, err = pcall(function()
 			'Floor Remnants: ' .. formatNumber(info.floorRemnants or 0),
 			'Elite Keys: ' .. formatNumber(info.eliteKeys or 0),
 			'Rune Catalyst: ' .. formatNumber(info.runeCatalyst or 0),
-			'',
-			'— skills —',
 		}
+		if type(info.gamepasses) == 'table' and #info.gamepasses > 0 then
+			lines[#lines + 1] = ''
+			lines[#lines + 1] = '— gamepasses —'
+			for i = 1, #info.gamepasses, 3 do
+				lines[#lines + 1] = table.concat(info.gamepasses, ', ', i, math.min(i + 2, #info.gamepasses))
+			end
+		end
+		lines[#lines + 1] = ''
+		lines[#lines + 1] = '— skills —'
 		local function wrapSkillBlock(text, width)
 			width = width or 44
 			local out, line = {}, ''
@@ -8880,9 +8959,22 @@ local ok, err = pcall(function()
 			local ver = tonumber(getgenv().SB2ServerHopUiVer) or 0
 			local hasBrowse = type(getgenv().SB2ServerHopBrowseFloor) == 'function'
 			local hasOpen = type(getgenv().SB2ServerHopOpenGui) == 'function'
-			if ver >= expected and hasBrowse and hasOpen then
+			-- Also reload when ServerHop.iy changed on disk since it was loaded.
+			local diskSrc = nil
+			for _, path in ipairs(SERVER_HOP_PATHS) do
+				if type(isfile) == 'function' and isfile(path) then
+					local okR, s = pcall(readfile, path)
+					if okR and type(s) == 'string' and #s > 200 then
+						diskSrc = s
+						break
+					end
+				end
+			end
+			local unchanged = diskSrc == nil or getgenv().SB2ServerHopLoadedSrc == diskSrc
+			if ver >= expected and hasBrowse and hasOpen and unchanged then
 				return true
 			end
+			getgenv().SB2ServerHopLoadedSrc = diskSrc
 			-- Old IY-only hop UI often registers ToggleGui without server browse — reload from disk.
 			teardownServerHopUi()
 			for _, path in ipairs(SERVER_HOP_PATHS) do
@@ -8944,6 +9036,14 @@ local ok, err = pcall(function()
 							end
 							return
 						end
+					end
+				end
+			end)
+			pcall(function()
+				if type(isfile) == 'function' and isfile('PlayerTools/GorillaTracer.lua') then
+					local fn = (loadstring or load)(readfile('PlayerTools/GorillaTracer.lua'), 'GorillaTracer')
+					if fn then
+						pcall(fn)
 					end
 				end
 			end)
@@ -9708,7 +9808,7 @@ local ok, err = pcall(function()
 		FlyBox:AddToggle('SelfFly', {
 			Text = 'Fly',
 			Default = false,
-			Tooltip = 'Infinite Yield fly. Noclip stays on with it. WASD to move, E or Space up, Q or Ctrl down. Turns off if someone not on whitelist.txt is in the server.',
+			Tooltip = 'Infinite Yield fly. Noclip stays on with it. WASD to move, E or Space up, Q or Ctrl down. Works with other players in the server. Always off after you join or rejoin a server.',
 		}):OnChanged(function(on)
 			if on and (getgenv().SB2DiveFarmOn == true or getgenv().SB2DiveFlyOn == true) then
 				Library:Notify('Turn off Event dive before flying', 4, true)
@@ -9721,25 +9821,30 @@ local ok, err = pcall(function()
 				return
 			end
 			if on then
-				local strangers = type(getgenv().SB2OtherPlayersPresent) == 'function'
-						and getgenv().SB2OtherPlayersPresent()
-					or getgenv().SB2StrangerCombatLock == true
-				if strangers then
-					task.defer(function()
-						local toggle = Toggles.SelfFly
-						if toggle and toggle.Value and type(toggle.SetValue) == 'function' then
-							toggle:SetValue(false)
-						end
-					end)
-					Library:Notify('Fly blocked — non-whitelist player in server', 5)
-					return
-				end
 				startSelfFly()
 				Library:Notify('Fly on — WASD, E/Space up, Q/Ctrl down', 4)
 			else
 				stopSelfFly()
 			end
 		end)
+		-- Fly starts off on every join / rejoin, even if the saved profile had it on.
+		-- getgenv is wiped by a server change, so this runs once per server (a PlayerTools
+		-- reload in the same server keeps fly as it was).
+		if getgenv().SB2FlyJoinResetDone ~= true then
+			getgenv().SB2FlyJoinResetDone = true
+			task.spawn(function()
+				local t0 = os.clock()
+				while getgenv().SB2SoloBlockProfileReady ~= true and os.clock() - t0 < 90 do
+					task.wait(0.5)
+				end
+				task.wait(1.5) -- let the profile finish applying its toggles
+				local toggle = Toggles.SelfFly
+				if toggle and toggle.Value == true and type(toggle.SetValue) == 'function' then
+					toggle:SetValue(false)
+					pcall(stopSelfFly)
+				end
+			end)
+		end
 		FlyBox:AddSlider('SelfFlySpeed', {
 			Text = 'Fly speed',
 			Default = 1,
@@ -10799,6 +10904,14 @@ local ok, err = pcall(function()
 			if string.find(name, 'gorilla berserker', 1, true) then
 				return true
 			end
+			-- Live per-mob skip rules from other modules (e.g. SpookyFloat's Terror rules).
+			local hook = getgenv().SB2MobSkipHook
+			if type(hook) == 'function' then
+				local okHook, skip = pcall(hook, mob)
+				if okHook and skip == true then
+					return true
+				end
+			end
 			return false
 		end
 
@@ -11314,6 +11427,17 @@ local ok, err = pcall(function()
 			['Summon Rifle'] = true,
 			['Summon Minigun'] = true,
 		}
+		-- Anytime skills (no weapon class) that belong in "Skills (held weapon)", not support.
+		-- They work with any held weapon and get a normal skill tag window.
+		-- Summons (Pistol / Rifle / Minigun / Tree / Undead / Void) live in the support list.
+		-- Pistol also stays in the weapon list for pistol mode.
+		local function isSummonSupportSkill(skillName)
+			return type(skillName) == 'string' and string.sub(skillName, 1, 7) == 'Summon '
+		end
+		getgenv().SB2IsSummonSupportSkill = isSummonSupportSkill
+		local ANYTIME_WEAPON_SKILLS = {
+			['Wind Blast'] = true,
+		}
 		local SUMMON_NO_DIR_SKILLS = {
 			['Summon Rifle'] = true,
 			['Summon Minigun'] = true,
@@ -11380,9 +11504,23 @@ local ok, err = pcall(function()
 				if seen[skillName] or SKIP_UTILITY_SKILLS[skillName] then
 					return
 				end
+				if isSummonSupportSkill(skillName) and skillName ~= 'Summon Pistol' then
+					return
+				end
 				local entry = skillsDb and skillsDb:FindFirstChild(skillName)
 				if FORCE_ATTACK_SKILLS[skillName] then
 					if mySkills and not mySkills:FindFirstChild(skillName) then
+						return
+					end
+					if not skillPassesUnlock(skillName, entry, mySkills, level) then
+						return
+					end
+					seen[skillName] = true
+					names[#names + 1] = skillName
+					return
+				end
+				if ANYTIME_WEAPON_SKILLS[skillName] then
+					if not (mySkills and mySkills:FindFirstChild(skillName)) then
 						return
 					end
 					if not skillPassesUnlock(skillName, entry, mySkills, level) then
@@ -11508,6 +11646,7 @@ local ok, err = pcall(function()
 		local SUPPORT_FORCE_INCLUDE = {
 			['Cursed Enhancement'] = true,
 			['Realm Judgement'] = true,
+			['Meteor Shot'] = true, -- listed in Support skills; casts aim via MeteorAim
 		}
 		local getAvailableSupportSkills = function()
 			-- Multi-select: empty selection = none (no '(none)' row).
@@ -11518,10 +11657,11 @@ local ok, err = pcall(function()
 			local skillsDb = getSkillDatabase()
 
 			local tryAdd = function(skillName)
-				if not skillName or seen[skillName] or FORCE_ATTACK_SKILLS[skillName] then
+				local summon = isSummonSupportSkill(skillName)
+				if not skillName or seen[skillName] or (FORCE_ATTACK_SKILLS[skillName] and not summon) or ANYTIME_WEAPON_SKILLS[skillName] then
 					return
 				end
-				local forced = SUPPORT_FORCE_INCLUDE[skillName] == true
+				local forced = SUPPORT_FORCE_INCLUDE[skillName] == true or summon
 				if SKIP_UTILITY_SKILLS[skillName] and not forced then
 					return
 				end
@@ -11658,13 +11798,7 @@ local ok, err = pcall(function()
 						keepMap = collectMultiSkillMap(getgenv().SB2LastCombatOptions.FarmSupportSkillName)
 					end
 				end
-				-- Empty combat support means Cursed Enhancement, unless the user cleared it.
-				if option == Options.SupportSkillName
-					and not next(keepMap)
-					and getgenv().SB2SupportSkillUserCleared ~= true
-				then
-					keepMap = { ['Cursed Enhancement'] = true }
-				end
+				-- Empty support stays empty: never re-add Cursed Enhancement the user took out.
 				for name in pairs(keepMap) do
 					if name and name ~= '(none)' and not seen[name] then
 						seen[name] = true
@@ -11953,11 +12087,34 @@ local ok, err = pcall(function()
 			if not ok then
 				return nil
 			end
-			local value = flattenOptionValue(raw)
-			if value == nil or value == '' or value == '(none)' or value == '(none for held weapon)' then
+			-- Several picked: combination. Keep the skill whose window is open; otherwise the
+			-- first ready one in pick order (1st pick preferred); none ready -> 1st pick.
+			local map = collectMultiSkillMap(raw)
+			map['(none)'] = nil
+			map['(none for held weapon)'] = nil
+			local order = syncMultiSkillOrder('SB2WeaponSkillOrder', map)
+			if #order == 0 then
 				return nil
 			end
-			return value
+			if #order == 1 then
+				return order[1]
+			end
+			local activeName = getgenv().SB2SkillActiveName
+			local activeUntil = getgenv().SB2SkillActiveUntil
+			if type(activeName) == 'string'
+				and table.find(order, activeName)
+				and type(activeUntil) == 'number'
+				and activeUntil > time()
+			then
+				return activeName
+			end
+			for _, name in ipairs(order) do
+				local okReady, ready = pcall(isSkillReady, name)
+				if okReady and ready then
+					return name
+				end
+			end
+			return order[1]
 		end
 
 		local getSelectedSupportSkillName = function()
@@ -12714,6 +12871,8 @@ local ok, err = pcall(function()
 
 		-- Default ON if toggle missing (old session) — do not burn CE on trash mobs.
 		local wantSupportBossOnly = function()
+			-- "Support only on bosses" was removed from the menu: support casts whenever Auto support is on.
+			do return false end
 			local toggle = Toggles.SupportBossOnly
 			if type(toggle) ~= 'table' then
 				return true
@@ -12738,6 +12897,13 @@ local ok, err = pcall(function()
 		end
 
 		local function faceNearestMobForSummon()
+			-- Gun aim loaded: it picks bosses first and turns you to them.
+			if type(getgenv().SB2GunAimDirection) == 'function' then
+				local okA, d = pcall(getgenv().SB2GunAimDirection)
+				if okA and d then
+					return true
+				end
+			end
 			local mobsRoot = workspace:FindFirstChild('Mobs')
 			local hrp = getMyBringPart()
 				or (LocalPlayer.Character and LocalPlayer.Character:FindFirstChild('HumanoidRootPart'))
@@ -12858,6 +13024,33 @@ local ok, err = pcall(function()
 			local look = (hrp and hrp.CFrame.LookVector) or Vector3.new(0, 0, -1)
 			local flat = Vector3.new(look.X, 0, look.Z)
 			local dir = flat.Magnitude > 0.05 and flat.Unit or Vector3.new(0, 0, -1)
+			if skillName == 'Meteor Shot' and type(getgenv().SB2MeteorAimDirection) == 'function' then
+				pcall(function()
+					local aimed, _, aimHrp = getgenv().SB2MeteorAimDirection()
+					if aimed then
+						dir = aimed
+						if aimHrp then
+							local f = Vector3.new(aimed.X, 0, aimed.Z) -- aim can point down; face flat
+							if f.Magnitude > 0.01 then
+								aimHrp.CFrame = CFrame.lookAt(aimHrp.Position, aimHrp.Position + f.Unit)
+							end
+						end
+					end
+				end)
+			end
+
+			-- Gun skills: aim at the boss / nearest mob (MeteorAim.lua's gun aim).
+			if (skillName == 'Summon Pistol' or channelSec) and type(getgenv().SB2GunAimDirection) == 'function' then
+				pcall(function()
+					local aimed, gunT = getgenv().SB2GunAimDirection()
+					if aimed then
+						dir = aimed
+						if channelSec and gunT and type(getgenv().SB2GunAimHold) == 'function' then
+							getgenv().SB2GunAimHold(gunT, channelSec + 0.2)
+						end
+					end
+				end)
+			end
 
 			if skillName == 'Cursed Enhancement' then
 				getgenv().SB2CeSentAt = os.clock()
@@ -12939,7 +13132,7 @@ local ok, err = pcall(function()
 				if not skillName or skillName == '(none)' then
 					return nil
 				end
-				local forced = SUPPORT_FORCE_INCLUDE[skillName] == true
+				local forced = SUPPORT_FORCE_INCLUDE[skillName] == true or isSummonSupportSkill(skillName)
 				if SKIP_UTILITY_SKILLS[skillName] and not forced then
 					return nil
 				end
@@ -12959,16 +13152,27 @@ local ok, err = pcall(function()
 				if stam < (info.cost or 0) then
 					return nil
 				end
+				-- Guns shoot along your facing: hold them (like Meteor) until a mob is in gun range,
+				-- instead of firing while you're still flying in from hundreds of studs away.
+				if (skillName == 'Summon Pistol' or skillName == 'Summon Rifle' or skillName == 'Summon Minigun')
+					and type(getgenv().SB2GunAimTarget) == 'function'
+				then
+					local okT, tgt = pcall(getgenv().SB2GunAimTarget)
+					if not okT or not tgt then
+						return nil
+					end
+				end
 				return info
 			end
 
-			-- Always: Cursed Enhancement outranks every other support when ready.
-			local ceInfo = canCast('Cursed Enhancement')
-			if ceInfo then
-				return 'Cursed Enhancement', ceInfo
-			end
-
+			-- Cursed Enhancement outranks other supports only when it is actually selected.
 			local list = getActiveSupportSkillList()
+			if table.find(list, 'Cursed Enhancement') then
+				local ceInfo = canCast('Cursed Enhancement')
+				if ceInfo then
+					return 'Cursed Enhancement', ceInfo
+				end
+			end
 			for _, skillName in ipairs(list) do
 				if skillName ~= 'Cursed Enhancement' then
 					local info = canCast(skillName)
@@ -13007,6 +13211,7 @@ local ok, err = pcall(function()
 				muteFor = 2.0,
 				silentFail = true,
 				ignoreGap = true,
+				allowPistol = isSummonSupportSkill(skillName),
 			}) == true
 			if ok then
 				getgenv().SB2LastSupportCast = { skill = skillName, at = os.clock() }
@@ -13195,8 +13400,8 @@ local ok, err = pcall(function()
 			local info = getSkillInfo(skillName)
 			local forced = FORCE_ATTACK_SKILLS[skillName] == true
 			-- Class gate: skip when Event dive owns the farm skill, or when the
-			-- selected combat skill matches held weapons.
-			if not forced then
+			-- selected combat skill matches held weapons. Anytime weapon skills skip it.
+			if not forced and not ANYTIME_WEAPON_SKILLS[skillName] then
 				if not info.class then
 					return nil
 				end
@@ -13274,6 +13479,27 @@ local ok, err = pcall(function()
 			local hit = false
 			local tag = (type(attackName) == 'string' and attackName ~= '') and attackName or nil
 
+			-- Split Killaura: far mobs get only the skill-tagged hit (CTS reach, a melee hit would
+			-- miss anyway); close mobs get plain melee hits (Cursed Enhancement boosts those) unless
+			-- closeMode is 'both'. Settings live in getgenv().SB2SplitKA.
+			local skillOnly = false
+			if tag and isToggleOn('SplitKillaura') then
+				local cfg = getgenv().SB2SplitKA or {}
+				local me = getMyBringPart()
+				local mr = mob:FindFirstChild('HumanoidRootPart') or (mob:IsA('Model') and mob.PrimaryPart)
+				if me and mr then
+					local d = (mr.Position - me.Position).Magnitude
+					if d > (tonumber(cfg.melee) or 14) then
+						if d > (tonumber(cfg.skillRange) or 65) then
+							return false
+						end
+						skillOnly = true
+					elseif (cfg.closeMode or 'melee') == 'melee' then
+						tag = nil
+					end
+				end
+			end
+
 			-- WD *hub* only — event instances (SB2WaveDefensePlace) need Attack remotes for CTF/skill reach.
 			if isWdHubKillauraCap() then
 				if RequiredServices
@@ -13300,9 +13526,11 @@ local ok, err = pcall(function()
 						hit = true
 					end
 				end
-				local okBasic = pcall(RequiredServices.Combat.DealDamage, mob, nil)
-				if okBasic then
-					hit = true
+				if not skillOnly then
+					local okBasic = pcall(RequiredServices.Combat.DealDamage, mob, nil)
+					if okBasic then
+						hit = true
+					end
 				end
 			end
 
@@ -13566,218 +13794,29 @@ local ok, err = pcall(function()
 			warn('[BetweenParty] UI not loaded — see Farm → Wave Defense label')
 		end
 
-		-- Auto Wave Skip Token: in a Between run, use one token on each regular wave as soon as
-		-- it starts. Special waves (Tempest, Lava, Blackout, Bob…) and boss waves can't be
-		-- skipped, so they're left alone and no token is wasted. Saved in PlayerTools/autowaveskip.
-		;(function()
-			local FLAG = 'PlayerTools/autowaveskip'
-			local KEEP = 'PlayerTools/autowaveskip_keep'
-			local BETWEEN = 78945654064532
-			local function readFlag(path, default)
-				local ok, v = pcall(function()
-					return isfile(path) and readfile(path) or nil
-				end)
-				if ok and type(v) == 'string' and v ~= '' then
-					return v
-				end
-				return default
-			end
-			local S = getgenv().SB2AutoWaveSkip or {}
-			getgenv().SB2AutoWaveSkip = S
-			S.on = readFlag(FLAG, 'false') == 'true'
-			S.keep = tonumber(readFlag(KEEP, '0')) or 0
-			S.used = S.used or 0
-			local cfg
-			local function waveCfg()
-				if cfg == nil then
-					local ok, c = pcall(function()
-						return require(game:GetService('ReplicatedStorage').WaveDefenseConfig)
-					end)
-					cfg = ok and type(c) == 'table' and c or false
-				end
-				return cfg or nil
-			end
-			local function isRegularWave(wave)
-				local env = workspace:GetAttribute('WaveDefenseEnvironment')
-				if type(env) ~= 'string' or env == '' then
-					return false
-				end
-				local c = waveCfg()
-				if c then
-					if (c.SpecialWaves and c.SpecialWaves[env]) or (c.BossWaves and c.BossWaves[env]) then
-						return false
-					end
-					local w = c.Waves and c.Waves[wave]
-					if type(w) == 'table' and type(w.Environment) == 'string' and w.Environment ~= env then
-						return false
-					end
-				end
-				-- Never on a boss: a visible boss health bar means hands off.
-				local ok, boss = pcall(function()
-					local pg = LocalPlayer:FindFirstChild('PlayerGui')
-					local bars = pg and pg:FindFirstChild('BossHealthBars', true)
-					if bars then
-						for _, b in ipairs(bars:GetChildren()) do
-							if b:IsA('GuiObject') and b.Visible then
-								return true
-							end
+		-- New run when the revive screen is stuck for 20s (PlayerTools/ReviveStuckRestart.lua).
+		pcall(function()
+			local compile = loadstring or load
+			for _, modPath in ipairs({ 'PlayerTools/ReviveStuckRestart.lua', 'ReviveStuckRestart.lua' }) do
+				if isfile and isfile(modPath) then
+					local fn, err = compile(readfile(modPath), modPath)
+					if fn then
+						local ok, result = pcall(fn)
+						if ok and type(result) == 'function' then
+							ok, result = pcall(result, { WdBox = WdBox, Library = Library, Options = Options, Toggles = Toggles })
 						end
-					end
-					return false
-				end)
-				return not (ok and boss)
-			end
-			local function tokenItem()
-				local rs = game:GetService('ReplicatedStorage')
-				local prof = rs:FindFirstChild('Profiles') and rs.Profiles:FindFirstChild(LocalPlayer.Name)
-				local inv = prof and prof:FindFirstChild('Inventory')
-				return inv and inv:FindFirstChild('Wave Skip Token')
-			end
-			local function tokenCount(tok)
-				if not tok then
-					return 0
-				end
-				local c = tok:FindFirstChild('Count')
-				return c and c.Value or 1
-			end
-			if S.loop then
-				pcall(task.cancel, S.loop)
-			end
-			S.lastWave = nil
-			S.loop = task.spawn(function()
-				while true do
-					task.wait(0.4)
-					if S.on and game.PlaceId == BETWEEN then
-						local wave = tonumber(workspace:GetAttribute('Wave'))
-						local mobsFolder = workspace:FindFirstChild('Mobs')
-						local mobs = mobsFolder and #mobsFolder:GetChildren() or 0
-						if wave and wave ~= S.lastWave and mobs > 0 then
-							if isRegularWave(wave) then
-								local tok = tokenItem()
-								local have = tokenCount(tok)
-								if tok and have > (S.keep or 0) then
-									S.lastWave = wave
-									local ok = pcall(function()
-										game:GetService('ReplicatedStorage').Function:InvokeServer('Equipment', { 'UseItem', tok, 1 })
-									end)
-									if ok then
-										S.used += 1
-									end
-								end
-							else
-								S.lastWave = wave -- special / boss wave: skip trying this wave
-							end
+						if not ok then
+							warn('[ReviveStuckRestart] init failed: ', result)
 						end
+					else
+						warn('[ReviveStuckRestart] compile failed: ', err)
 					end
+					break
 				end
-			end)
-			WdBox:AddToggle('AutoWaveSkip', {
-				Text = 'Auto use Wave Skip Token',
-				Default = S.on,
-				Tooltip = 'In a Between run, uses one Wave Skip Token on every regular wave as soon as it starts. Special and boss waves are left alone (they cannot be skipped).',
-			}):OnChanged(function(value)
-				S.on = value == true
-				S.lastWave = nil
-				pcall(writefile, FLAG, S.on and 'true' or 'false')
-			end)
-			WdBox:AddInput('AutoWaveSkipKeep', {
-				Text = 'Keep at least (tokens)',
-				Default = tostring(S.keep or 0),
-				Numeric = true,
-				Finished = true,
-				ClearTextOnFocus = false,
-				AllowEmpty = true,
-				Callback = function(v)
-					S.keep = tonumber(v) or 0
-					pcall(writefile, KEEP, tostring(S.keep))
-				end,
-			})
-		end)()
+			end
+		end)
 
-		-- Auto 10m Boost Token: one at the start of wave 75 (Nythrane) and one when Rubricatus
-		-- (wave 100) dies. Once each per run. Saved in PlayerTools/autoboost75.
-		;(function()
-			local FLAG = 'PlayerTools/autoboost75'
-			local BETWEEN = 78945654064532
-			local TOKEN = '10m Boost Token'
-			local S = getgenv().SB2AutoBoost or {}
-			getgenv().SB2AutoBoost = S
-			local okF, flag = pcall(function()
-				return isfile(FLAG) and readfile(FLAG) or 'false'
-			end)
-			S.on = okF and flag == 'true'
-			local RS = game:GetService('ReplicatedStorage')
-			local function useToken(why)
-				local prof = RS:FindFirstChild('Profiles') and RS.Profiles:FindFirstChild(LocalPlayer.Name)
-				local inv = prof and prof:FindFirstChild('Inventory')
-				local tok = inv and inv:FindFirstChild(TOKEN)
-				if not tok then
-					Library:Notify('Auto boost: no ' .. TOKEN .. ' left (' .. why .. ')', 5)
-					return false
-				end
-				local ok, err = pcall(function()
-					RS.Function:InvokeServer('Equipment', { 'UseItem', tok, 1 })
-				end)
-				Library:Notify(ok and ('Auto boost: used ' .. TOKEN .. ' (' .. why .. ')') or ('Auto boost failed: ' .. tostring(err)), 5)
-				return ok
-			end
-			local function rubricatus()
-				local mobs = workspace:FindFirstChild('Mobs')
-				if not mobs then
-					return nil
-				end
-				for _, m in ipairs(mobs:GetChildren()) do
-					if string.find(string.lower(m.Name), 'rubricatus', 1, true) then
-						return m
-					end
-				end
-				return nil
-			end
-			local function dead(m)
-				if not m or not m.Parent then
-					return true
-				end
-				local ent = m:FindFirstChild('Entity')
-				local hp = ent and ent:FindFirstChild('Health')
-				return hp ~= nil and tonumber(hp.Value) ~= nil and hp.Value <= 0
-			end
-			if S.loop then
-				pcall(task.cancel, S.loop)
-			end
-			S.did75, S.didRub, S.rub = false, false, nil
-			S.loop = task.spawn(function()
-				while true do
-					task.wait(0.5)
-					if S.on and game.PlaceId == BETWEEN then
-						local wave = tonumber(workspace:GetAttribute('Wave')) or 0
-						if wave < 75 then
-							S.did75, S.didRub, S.rub = false, false, nil
-						end
-						if wave == 75 and not S.did75 then
-							S.did75 = true
-							useToken('wave ' .. wave)
-						end
-						if wave >= 100 and not S.didRub then
-							local m = rubricatus()
-							if m and not dead(m) then
-								S.rub = m
-							elseif S.rub and dead(S.rub) then
-								S.didRub, S.rub = true, nil
-								useToken('Rubricatus died')
-							end
-						end
-					end
-				end
-			end)
-			WdBox:AddToggle('AutoBoost75', {
-				Text = 'Auto 10m boost (wave 75 + Rubricatus)',
-				Default = S.on,
-				Tooltip = 'In a Between run: uses a 10m Boost Token when wave 75 starts and another when Rubricatus dies. Once each per run.',
-			}):OnChanged(function(value)
-				S.on = value == true
-				pcall(writefile, FLAG, S.on and 'true' or 'false')
-			end)
-		end)()
+		-- Auto Wave Skip Token / Keep at least / Auto 10m boost were removed from the menu.
 
 		local function tryLoadBetweenCycle()
 			if getgenv().SB2BetweenCycleBuild == 'swing-v4' then
@@ -14490,6 +14529,46 @@ local ok, err = pcall(function()
 			end
 		end)
 
+		-- Hellfire Chains as extra damage (PlayerTools/HellfireAura.lua): server-side swipes + kick
+		-- on the best mob within ~12 studs, every 5s. No hook / no movement.
+		;(function()
+			local function hfApi()
+				local h = getgenv().SB2HellfireAura
+				if type(h) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/HellfireAura.lua') then
+					pcall(function()
+						local fn = (loadstring or load)(readfile('PlayerTools/HellfireAura.lua'), '=HellfireAura')
+						if fn then fn() end
+					end)
+					h = getgenv().SB2HellfireAura
+				end
+				return type(h) == 'table' and h or nil
+			end
+			local hfSaved = false
+			pcall(function()
+				hfSaved = isfile('PlayerTools/hellfire_aura.txt')
+					and tostring(readfile('PlayerTools/hellfire_aura.txt')):gsub('%s+', '') == 'true'
+			end)
+			CombatBox:AddToggle('HellfireAura', {
+				Text = 'Auto Hellfire Chains',
+				Default = hfSaved,
+				Tooltip = 'Each time Hellfire Chains comes off cooldown, it hooks the best mob within 300 studs (bosses first) with the normal cast and animation: 6 swipes at 100% + an 800% kick. No click needed; hops you closer if it is past hook range. Needs the skill owned.',
+			}):OnChanged(function(on)
+				local h = hfApi()
+				if h then
+					h.set(on == true, getgenv().SB2ConfigLoading == true)
+				elseif on then
+					Library:Notify('HellfireAura.lua not found in PlayerTools.', 4)
+				end
+			end)
+		end)()
+
+		getgenv().SB2SplitKA = getgenv().SB2SplitKA or { melee = 14, skillRange = 65, closeMode = 'melee' }
+		CombatBox:AddToggle('SplitKillaura', {
+			Text = 'Split Killaura by distance',
+			Default = false,
+			Tooltip = 'Far mobs (past melee, within 65 studs): skill-tagged hits only (CTS). Close mobs: plain melee hits, which Cursed Enhancement boosts.',
+		})
+
 		CombatBox:AddSlider('KillauraSpeed', {
 			Text = 'Killaura speed',
 			Default = 0.18,
@@ -14500,143 +14579,9 @@ local ok, err = pcall(function()
 			Tooltip = 'Seconds before killaura can attack the next enemy. Lower is faster.',
 		})
 
-		CombatBox:AddToggle('AutoWalk', {
-			Text = 'Auto walk',
-			Default = false,
-			Tooltip = 'Walk toward the nearest living enemy. Stops a few studs short. Does not attack.',
-		}):OnChanged(function(value)
-			getgenv().SB2AutoWalkOn = value == true
-			local prev = getgenv().SB2AutoWalkConn
-			if prev then
-				pcall(function()
-					prev:Disconnect()
-				end)
-				getgenv().SB2AutoWalkConn = nil
-			end
-			local function haltWalk()
-				local model = getMyCharacterModel() or LocalPlayer.Character
-				local hum = model and model:FindFirstChildOfClass('Humanoid')
-				local hrp = model and model:FindFirstChild('HumanoidRootPart')
-				if hum and hrp then
-					pcall(function()
-						hum:MoveTo(hrp.Position)
-					end)
-				end
-			end
-			if not value then
-				haltWalk()
-				return
-			end
-			local lastStep = 0
-			getgenv().SB2AutoWalkConn = RunService.Heartbeat:Connect(function()
-				if getgenv().SB2AutoWalkOn ~= true or not isToggleOn('AutoWalk') then
-					return
-				end
-				local now = os.clock()
-				if now - lastStep < 0.2 then
-					return
-				end
-				lastStep = now
-				if getgenv().SB2LavaEscapeActive == true or getgenv().SB2BobEscapeActive == true
-					or getgenv().SB2RubricatusSurviveActive == true
-					or typeof(getgenv().SB2RubricatusCoverPos) == 'Vector3'
-				then
-					return
-				end
-				if not isLocalAlive() then
-					return
-				end
-				local model = getMyCharacterModel() or LocalPlayer.Character
-				local hum = model and model:FindFirstChildOfClass('Humanoid')
-				local hrp = model and model:FindFirstChild('HumanoidRootPart')
-				local mobs = workspace:FindFirstChild('Mobs')
-				if not hum or not hrp or not mobs then
-					return
-				end
-				local origin = hrp.Position
-				local best, bestD = nil, nil
-				for _, mob in ipairs(mobs:GetChildren()) do
-					if isDeadMob(mob) or shouldSkipMob(mob) or isRewardChestMob(mob) then
-						continue
-					end
-					local part = mob:FindFirstChild('HumanoidRootPart') or mob.PrimaryPart
-					if not (part and part:IsA('BasePart')) then
-						part = mob:FindFirstChildWhichIsA('BasePart')
-					end
-					if part and part:IsA('BasePart') then
-						local dx = part.Position.X - origin.X
-						local dz = part.Position.Z - origin.Z
-						local d = dx * dx + dz * dz
-						if not bestD or d < bestD then
-							bestD = d
-							best = part.Position
-						end
-					end
-				end
-				if not best or not bestD then
-					return
-				end
-				if math.sqrt(bestD) <= 8 then
-					pcall(function()
-						hum:MoveTo(origin)
-					end)
-					return
-				end
-				local flat = Vector3.new(best.X - origin.X, 0, best.Z - origin.Z)
-				local dir = flat.Magnitude > 0.1 and flat.Unit or Vector3.zAxis
-				local dest = Vector3.new(best.X, origin.Y, best.Z) - dir * 6
-				pcall(function()
-					hum:MoveTo(dest)
-				end)
-			end)
-		end)
+		-- Auto walk and Killaura off at wave 75 were removed from the menu.
 
-		local KILLAURA_OFF_WAVE = 75
-		CombatBox:AddToggle('KillauraOffWave75', {
-			Text = 'Killaura off at wave 75',
-			Default = false,
-			Tooltip = 'Wave Defense: turns Killaura off for wave 75 only and back on when wave 76 starts.',
-		})
-		task.spawn(function()
-			-- Once per run, so a manual change during wave 75 sticks.
-			local firedThisRun = false
-			local turnedOffByUs = false
-			while getgenv()[CONFIG.GenvKey] and getgenv().SB2PlayerToolsGen == CONFIG.InstanceGen do
-				local wave = workspace:GetAttribute('Wave')
-				local t = Toggles.AutoAttack
-				local canSet = type(t) == 'table' and type(t.SetValue) == 'function'
-				if typeof(wave) ~= 'number' or wave < KILLAURA_OFF_WAVE then
-					firedThisRun = false
-					turnedOffByUs = false
-				elseif wave == KILLAURA_OFF_WAVE then
-					if not firedThisRun and isToggleOn('KillauraOffWave75') then
-						firedThisRun = true
-						if canSet and t.Value == true then
-							t:SetValue(false)
-							turnedOffByUs = true
-							pcall(function()
-								Library:Notify(('Killaura off — wave %d'):format(wave), 5)
-							end)
-						end
-					end
-				elseif turnedOffByUs then
-					turnedOffByUs = false
-					if canSet and t.Value ~= true then
-						t:SetValue(true)
-						pcall(function()
-							Library:Notify(('Killaura back on — wave %d'):format(wave), 5)
-						end)
-					end
-				end
-				task.wait(1)
-			end
-		end)
-
-		CombatBox:AddToggle('AutoReviveHearts', {
-			Text = 'Auto revive (hearts)',
-			Default = getgenv().SB2FriendDefaultsOff ~= true,
-			Tooltip = 'Wave Defense: presses the red Revive button when you die, spending 1 heart. Never presses it at 0 hearts (that is the paid revive).',
-		})
+		-- Auto revive (hearts) has no toggle of its own: it follows "Auto dodge floor circles".
 		task.spawn(function()
 			-- One heart per death. It used to press again every 2s while the death screen was
 			-- up, and reviving straight back into the attack that killed you chained deaths
@@ -14696,7 +14641,35 @@ local ok, err = pcall(function()
 				-- server refused, or the toggle is off) — Return to Lobby so the farm can start a new run.
 				-- Never the paid revive.
 				if screenSince and now - screenSince > 75 and now - lobbyClickedAt > 30
-					and isToggleOn('AutoReviveHearts') then
+					and isToggleOn('AutoFloorDodge') and game.PlaceId == 78945654064532 then
+					-- The Between: Return to Lobby drops you in the Between overworld and the farm stops.
+					-- Start the next run straight from the death screen instead (same as a wipe restart).
+					lobbyClickedAt = now
+					local startFn = getgenv().SB2BetweenStartRun
+					local modeFn = getgenv().SB2BetweenChainMode
+					local mode = type(modeFn) == 'function' and modeFn() or 'Normal'
+					if type(mode) ~= 'string' or mode == '' then
+						mode = 'Normal'
+					end
+					note('stuck on revive screen ' .. math.floor(now - screenSince) .. 's, starting a new ' .. mode .. ' run')
+					if type(startFn) == 'function' then
+						getgenv().SB2BetweenWipeRestart = true
+						task.spawn(function()
+							local ok, res, err = pcall(startFn, { keepLobbySettings = false, mode = mode })
+							if ok and res then
+								pcall(function()
+									Library:Notify('Out of revives — starting a new ' .. mode .. ' run', 5)
+								end)
+							else
+								warn('[PlayerTools] new run from death screen failed: ', tostring(ok and err or res))
+								note('new run failed: ' .. tostring(ok and err or res))
+							end
+						end)
+					else
+						note('new run: BetweenParty not loaded')
+					end
+				elseif screenSince and now - screenSince > 75 and now - lobbyClickedAt > 30
+					and isToggleOn('AutoFloorDodge') then
 					local f = reviveScreen()
 					local ret = f and f:FindFirstChild('Return')
 					if ret and ret:IsA('GuiButton') and ret.Visible then
@@ -14723,7 +14696,7 @@ local ok, err = pcall(function()
 				if revivedThisDeath then
 					continue
 				end
-				if not isToggleOn('AutoReviveHearts') then
+				if not isToggleOn('AutoFloorDodge') then
 					note('skip: toggle off')
 					continue
 				end
@@ -14770,6 +14743,83 @@ local ok, err = pcall(function()
 						note('server said no: ' .. (ok and tostring(res) or tostring(res)))
 					end
 				end)
+			end
+		end)
+
+		-- The Between: Auto dodge floor circles and Auto revive turn on by themselves. If you switch
+		-- one off yourself it stays off until the next server. Resume also re-arms Auto attack /
+		-- Auto skill if they're still off once the profile has loaded (they could stay off after a
+		-- chain hop, leaving you standing in the run doing nothing).
+		task.spawn(function()
+			local BETWEEN = 78945654064532
+			if game.PlaceId ~= BETWEEN then
+				return
+			end
+			local bootAt = os.clock()
+			local userOff, lastVal, ourSetAt = {}, {}, {}
+			local resumeTries, lastResumeAt = 0, -1e9
+			while getgenv()[CONFIG.GenvKey] and getgenv().SB2PlayerToolsGen == CONFIG.InstanceGen do
+				task.wait(2)
+				local now = os.clock()
+				local loading = getgenv().SB2ConfigLoading == true
+				for _, name in ipairs({ 'AutoFloorDodge' }) do
+					local t = Toggles[name]
+					if type(t) == 'table' and type(t.SetValue) == 'function' and not userOff[name] then
+						local v = t.Value == true
+						-- On -> off that wasn't us, a profile load, or the first 45s of boot = you did it.
+						if lastVal[name] == true and not v and not loading and now - bootAt > 45
+							and now - (ourSetAt[name] or -1e9) > 3 then
+							userOff[name] = true
+						elseif not v then
+							ourSetAt[name] = now
+							pcall(function()
+								t:SetValue(true)
+							end)
+							if name == 'AutoFloorDodge' then
+								getgenv().SB2AutoFloorDodgeOn = true
+							end
+						end
+						lastVal[name] = t.Value == true
+					end
+				end
+				-- Resume re-arm: only after the profile settled, solo, alive, not the wave-75 killaura pause.
+				if not loading and now - bootAt > 25 and resumeTries < 6 and now - lastResumeAt > 20
+					and isToggleOn('SoloCombatResume') and not otherPlayersPresent() and isLocalAlive()
+					and not (isToggleOn('AutoAttack') and isToggleOn('AutoSkill'))
+					and not (workspace:GetAttribute('Wave') == 75 and isToggleOn('KillauraOffWave75'))
+				then
+					local fn = getgenv().SB2ResumeSoloCombat
+					if type(fn) == 'function' then
+						resumeTries += 1
+						lastResumeAt = now
+						pcall(fn, 'between', true)
+					end
+				end
+			end
+		end)
+
+		-- Auto dodge floor circles only works inside a Wave Defense run. Anywhere else (story
+		-- floors, events, lobby) the dodge engine stays off even if the toggle is on and you're alone.
+		task.spawn(function()
+			local function inWaveDefense()
+				return workspace:FindFirstChild('WaveDefenseStuff') ~= nil
+					or getgenv().SB2WaveDefensePlace == true
+					or (type(workspace:GetAttribute('WaveDefenseMode')) == 'string' and workspace:GetAttribute('WaveDefenseMode') ~= '')
+					or workspace:GetAttribute('WaveDefenseEnvironment') ~= nil
+			end
+			while getgenv()[CONFIG.GenvKey] and getgenv().SB2PlayerToolsGen == CONFIG.InstanceGen do
+				local want = isToggleOn('AutoFloorDodge') and inWaveDefense()
+				getgenv().SB2FloorDodgeWdOnly = true
+				if not want and getgenv().SB2AutoFloorDodgeOn == true then
+					getgenv().SB2AutoFloorDodgeOn = false
+					getgenv().SB2FloorDodgeGoal = nil
+					if type(getgenv().SB2ClearWdDodgeHoverState) == 'function' then
+						pcall(getgenv().SB2ClearWdDodgeHoverState)
+					end
+				elseif want and getgenv().SB2AutoFloorDodgeOn ~= true then
+					getgenv().SB2AutoFloorDodgeOn = true
+				end
+				task.wait(0.5)
 			end
 		end)
 
@@ -20736,7 +20786,7 @@ local ok, err = pcall(function()
 				Multi = true,
 				AllowNull = true,
 				Searchable = true,
-				Tooltip = 'Multi-select. Cast order = pick order. Cursed Enhancement always first when ready. Under map: heals first.',
+				Tooltip = 'Multi-select. Cast order = pick order. Cursed Enhancement goes first only if selected. Under map: heals first.',
 			})
 			pcall(function()
 				Options.FarmSupportSkillName:OnChanged(function(value)
@@ -20843,11 +20893,13 @@ local ok, err = pcall(function()
 			DiveAutoHeight = true,
 			AutoFloorDodge = true,
 			BossWaypointRoute = true,
-			BossComboEnable = true,
-			SelfFly = true,
-			-- AutoSwing left out on purpose: it can stay on with strangers around.
+			-- BossComboEnable left out on purpose: the boss combo keeps running with other players around.
+			-- AutoSwing and SelfFly left out on purpose: they can stay on with strangers around
+			-- (Fly is turned off once per join instead).
 			AutoWalk = true,
 			HiveBossRouteAll = true,
+			SpookyFloat = true,
+			TrickOrTreat = true,
 		}
 
 		-- Remember which combat toggles the whitelist rule switched off, so they come back
@@ -20992,17 +21044,7 @@ local ok, err = pcall(function()
 					getgenv().SB2SetBossWaypointRoute(false)
 				end
 			end)
-			pcall(function()
-				if getgenv().SB2SelfFlyOn == true
-					or getgenv().SB2SelfFlyConn ~= nil
-					or (getgenv().SB2SelfFlyVel and getgenv().SB2SelfFlyVel.Parent)
-				then
-					local stopFly = getgenv().SB2SelfFlyStop
-					if type(stopFly) == 'function' then
-						stopFly()
-					end
-				end
-			end)
+			-- Fly is allowed with strangers now; it is not stopped here.
 			stopCombatRuntime(true)
 			if notifyJoiner and anyToggle then
 				pcall(function()
@@ -21299,7 +21341,7 @@ local ok, err = pcall(function()
 				Multi = true,
 				AllowNull = true,
 				Searchable = true,
-				Tooltip = 'Multi-select. Ready skills all FireServer UseSkill the same tick. Summon Rifle/Minigun skip the game 3s lock.',
+				Tooltip = 'Multi-select = combination: uses one at a time. 1st pick fires when ready; while it is on cooldown the next ready pick fires. Summon Rifle/Minigun skip the game 3s lock.',
 			})
 			CombatBox:AddDropdown('SupportSkillName', {
 				Text = 'Support skills (buffs)',
@@ -21308,7 +21350,7 @@ local ok, err = pcall(function()
 				Multi = true,
 				AllowNull = true,
 				Searchable = true,
-				Tooltip = 'Multi-select anytime buffs. Order = selection order. Cursed Enhancement always first when ready. Under map: heals first.',
+				Tooltip = 'Multi-select anytime buffs. Order = selection order. Cursed Enhancement goes first only if selected. Under map: heals first.',
 			})
 			local function rememberPickedSkills(skill, support)
 				local last = getgenv().SB2LastCombatOptions
@@ -21373,11 +21415,6 @@ local ok, err = pcall(function()
 				Text = 'Auto support skill',
 				Default = false,
 				Tooltip = 'Cast the support buff (CE etc.) on its cooldown while Auto skill is on. Saved with your autoload profile.',
-			})
-			CombatBox:AddToggle('SupportBossOnly', {
-				Text = 'Support only on bosses',
-				Default = false,
-				Tooltip = 'Only cast support near bosses / event elites (Aeganatos, Saurus, Meta Figure, DJ Reaper). Off = cast whenever Auto support is on. Saved with your autoload profile.',
 			})
 			CombatBox:AddButton('Refresh skills', function()
 				refreshSkillDropdown(true)
@@ -22016,6 +22053,193 @@ local ok, err = pcall(function()
 			}
 		end)()
 
+		-- Spooky Dungeon float (PlayerTools/SpookyFloat.lua): hover above the mob group,
+		-- teleport to the next group as it spawns.
+		;(function()
+			local SpookyBox = FarmTab:AddRightGroupbox('Spooky Dungeon')
+			if not SpookyBox then
+				return
+			end
+			local function api()
+				local s = getgenv().SB2SpookyFloat
+				if type(s) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/SpookyFloat.lua') then
+					pcall(function()
+						local fn = (loadstring or load)(readfile('PlayerTools/SpookyFloat.lua'), '=SpookyFloat')
+						if fn then
+							fn()
+						end
+					end)
+					s = getgenv().SB2SpookyFloat
+				end
+				return type(s) == 'table' and s or nil
+			end
+			SpookyBox:AddToggle('SpookyFloat', {
+				Text = 'Float above mobs',
+				Default = false,
+				Tooltip = 'Spooky Dungeon only: hover above the current mob group and teleport to the next group as it spawns.',
+			}):OnChanged(function(on)
+				-- Whitelist rule: won't turn on while a non-whitelisted player is in the server.
+				if on then
+					local strangers = getgenv().SB2StrangerCombatLock == true
+						or (type(getgenv().SB2OtherPlayersPresent) == 'function' and getgenv().SB2OtherPlayersPresent())
+					if strangers then
+						Library:Notify('Spooky float blocked — non-whitelist player in server', 5)
+						task.defer(function()
+							if Toggles.SpookyFloat and Toggles.SpookyFloat.Value then
+								Toggles.SpookyFloat:SetValue(false)
+							end
+						end)
+						local s0 = getgenv().SB2SpookyFloat
+						if type(s0) == 'table' then
+							s0.set(false)
+						end
+						return
+					end
+				end
+				local s = api()
+				if s then
+					if Options and Options.SpookyFloatHeight then
+						s.height = tonumber(Options.SpookyFloatHeight.Value) or s.height
+					end
+					s.set(on == true)
+				elseif on then
+					Library:Notify('SpookyFloat.lua not found in PlayerTools.', 4)
+				end
+			end)
+			SpookyBox:AddSlider('SpookyFloatHeight', {
+				Text = 'Height above mobs',
+				Default = 150,
+				Min = 20,
+				Max = 300,
+				Rounding = 0,
+				Tooltip = 'Studs above the mob group.',
+			}):OnChanged(function(v)
+				local s = getgenv().SB2SpookyFloat
+				if type(s) == 'table' then
+					s.height = tonumber(v) or s.height
+				end
+			end)
+			-- Auto retry lives in PlayerTools/DungeonEndGround.lua (also drops you to the ground).
+			local RETRY_FILE = 'PlayerTools/spooky_autoretry.txt'
+			local retrySaved = false
+			pcall(function()
+				retrySaved = isfile(RETRY_FILE) and tostring(readfile(RETRY_FILE)):gsub('%s+', '') == 'true'
+			end)
+			SpookyBox:AddToggle('SpookyAutoRetry', {
+				Text = 'Auto retry',
+				Default = retrySaved,
+				Tooltip = 'Spooky Dungeon: 3s after the rewards screen, press Retry and Start the next run. Paused while a non-whitelisted player is in the server.',
+			}):OnChanged(function(on)
+				local d = getgenv().SB2DungeonEndGround
+				if type(d) == 'table' and type(d.setAutoRetry) == 'function' then
+					d.setAutoRetry(on == true)
+				else
+					-- Module loads after the UI; it reads this file when it starts.
+					pcall(writefile, RETRY_FILE, on and 'true' or 'false')
+				end
+			end)
+			-- Auto party (PlayerTools/SpookyParty.lua): make a Spooky Dungeon party when you have
+			-- none, and keep it Public.
+			local function partyApi()
+				local sp = getgenv().SB2SpookyParty
+				if type(sp) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/SpookyParty.lua') then
+					pcall(function()
+						local fn = (loadstring or load)(readfile('PlayerTools/SpookyParty.lua'), '=SpookyParty')
+						if fn then
+							fn()
+						end
+					end)
+					sp = getgenv().SB2SpookyParty
+				end
+				return type(sp) == 'table' and sp or nil
+			end
+			local partySaved = false
+			pcall(function()
+				partySaved = isfile('PlayerTools/spooky_autoparty.txt')
+					and tostring(readfile('PlayerTools/spooky_autoparty.txt')):gsub('%s+', '') == 'true'
+			end)
+			SpookyBox:AddToggle('SpookyAutoParty', {
+				Text = 'Auto party (Public)',
+				Default = partySaved,
+				Tooltip = 'When you are not in a party, create a Spooky Dungeon party, and keep your Spooky party set to Public. Leaves parties for other places alone.',
+			}):OnChanged(function(on)
+				local sp = partyApi()
+				if sp then
+					-- a profile load / UI rebuild flipping it isn't your choice: don't save that
+					sp.set(on == true, getgenv().SB2ConfigLoading == true)
+				elseif on then
+					Library:Notify('SpookyParty.lua not found in PlayerTools.', 4)
+				end
+			end)
+			local ignSaved = true
+			pcall(function()
+				ignSaved = not (isfile('PlayerTools/spooky_ignitusstart.txt')
+					and tostring(readfile('PlayerTools/spooky_ignitusstart.txt')):gsub('%s+', '') == 'false')
+			end)
+			SpookyBox:AddToggle('SpookyIgnitusStart', {
+				Text = 'Start next run when Ignitus dies',
+				Default = ignSaved,
+				Tooltip = 'With Auto party on: the moment Ignitus, The Headless Horseman is dead, start the next party run (party leader only). Never before he dies.',
+			}):OnChanged(function(on)
+				local sp = partyApi()
+				if sp and type(sp.setIgnitusStart) == 'function' then
+					sp.setIgnitusStart(on == true, getgenv().SB2ConfigLoading == true)
+				end
+			end)
+		end)()
+
+		-- Arcadia Trick or Treat (PlayerTools/TrickOrTreat.lua): teleport to the door with the
+		-- Knock prompt, knock, repeat; keeps away from the Mimic.
+		;(function()
+			local TotBox = FarmTab:AddRightGroupbox('Trick or Treat')
+			if not TotBox then
+				return
+			end
+			local function api()
+				local s = getgenv().SB2TrickOrTreat
+				if type(s) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/TrickOrTreat.lua') then
+					pcall(function()
+						local fn = (loadstring or load)(readfile('PlayerTools/TrickOrTreat.lua'), '=TrickOrTreat')
+						if fn then
+							fn()
+						end
+					end)
+					s = getgenv().SB2TrickOrTreat
+				end
+				return type(s) == 'table' and s or nil
+			end
+			TotBox:AddToggle('TrickOrTreat', {
+				Text = 'Auto trick or treat',
+				Default = false,
+				Tooltip = 'Arcadia event: teleport to the door with the Knock prompt and knock, door after door. Stays away from the Mimic.',
+			}):OnChanged(function(on)
+				-- Whitelist rule: won't turn on while a non-whitelisted player is in the server.
+				if on then
+					local strangers = getgenv().SB2StrangerCombatLock == true
+						or (type(getgenv().SB2OtherPlayersPresent) == 'function' and getgenv().SB2OtherPlayersPresent())
+					if strangers then
+						Library:Notify('Trick or treat blocked — non-whitelist player in server', 5)
+						task.defer(function()
+							if Toggles.TrickOrTreat and Toggles.TrickOrTreat.Value then
+								Toggles.TrickOrTreat:SetValue(false)
+							end
+						end)
+						local s0 = getgenv().SB2TrickOrTreat
+						if type(s0) == 'table' then
+							s0.set(false)
+						end
+						return
+					end
+				end
+				local s = api()
+				if s then
+					s.set(on == true)
+				elseif on then
+					Library:Notify('TrickOrTreat.lua not found in PlayerTools.', 4)
+				end
+			end)
+		end)()
+
 		local SoloBox = FarmTab:AddRightGroupbox('Solo resume')
 		assert(SoloBox, 'Solo resume groupbox nil')
 		SoloBox:AddToggle('SoloCombatResume', {
@@ -22241,6 +22465,10 @@ local ok, err = pcall(function()
 				local pg = game:GetService('Players').LocalPlayer:FindFirstChild('PlayerGui')
 				local shrine = pg and pg:FindFirstChild('Blessings')
 				if shrine and shrine:IsA('ScreenGui') and shrine.Enabled then
+					return true
+				end
+				-- BlessReroll can now roll with the shrine menu closed.
+				if getgenv().SB2BlessRerollRunning then
 					return true
 				end
 				local okS, using = pcall(function()
@@ -23353,6 +23581,7 @@ local ok, err = pcall(function()
 
 		-- Nested IIFE: Combat chunk is at Luau's 200-local limit; boss combo needs its own budget.
 		;(function()
+		local COMBO_SKIP = { Block = true, Roll = true, Sprint = true, PackageLink = true }
 		local function listComboSkills()
 			local names = {}
 			local seen = {}
@@ -23363,7 +23592,9 @@ local ok, err = pcall(function()
 				if skillName == '(none)' or skillName == '(none for held weapon)' then
 					return
 				end
-				if SKIP_UTILITY_SKILLS[skillName] then
+				-- Combo list shows every castable skill (utility ones like Meteor Shot / Shadow Step
+				-- included); only movement basics and non-skills are left out.
+				if COMBO_SKIP[skillName] then
 					return
 				end
 				seen[skillName] = true
@@ -23375,6 +23606,29 @@ local ok, err = pcall(function()
 					add(owned.Name)
 				end
 			end
+			-- Database skills you qualify for: every weapon class's skills (any held weapon, so
+			-- switching weapons doesn't need a refresh) and level skills like Heal. Unlock-only
+			-- skills appear only when owned (above).
+			pcall(function()
+				local db = game:GetService('ReplicatedStorage'):FindFirstChild('Database')
+				local skillsDb = db and db:FindFirstChild('Skills')
+				if not skillsDb then
+					return
+				end
+				local level = 0
+				pcall(function()
+					level = tonumber(getPlayerLevel()) or 0
+				end)
+				for _, entry in ipairs(skillsDb:GetChildren()) do
+					if not entry:FindFirstChild('Unlock') then
+						local lv = entry:FindFirstChild('Level')
+						local need = lv and tonumber(lv.Value) or 0
+						if level <= 0 or need <= level then
+							add(entry.Name)
+						end
+					end
+				end
+			end)
 			for _, name in ipairs(getAvailableSkills()) do
 				add(name)
 			end
@@ -23429,6 +23683,29 @@ local ok, err = pcall(function()
 				return true
 			end
 			if #key >= 5 and string.find(want, key, 1, true) then
+				return true
+			end
+			-- Word match: every word of the picked name is in the mob's name, so
+			-- "Azeis, Spirit of the Blossom" matches "Azeis, Spirit of the Eternal Blossom".
+			local STOP = { ['the'] = true, ['of'] = true, ['a'] = true, ['an'] = true }
+			local function words(s)
+				local set, list = {}, {}
+				for w in string.gmatch(string.lower(tostring(s)), '%w+') do
+					if not STOP[w] then
+						set[w] = true
+						list[#list + 1] = w
+					end
+				end
+				return set, list
+			end
+			local mobSet = words(mob.Name)
+			local _, wantList = words(bossName)
+			if #wantList >= 2 then
+				for _, w in ipairs(wantList) do
+					if not mobSet[w] then
+						return false
+					end
+				end
 				return true
 			end
 			return false
@@ -23504,6 +23781,31 @@ local ok, err = pcall(function()
 		local comboSeen = {}
 		local comboToken = 0
 
+		-- Live status shown in the Boss combo box (and getgenv().SB2BossComboStatus).
+		local comboStatusLabel = nil
+		local comboState, comboLast = 'Off', ''
+		local function comboStatus(state, last)
+			if state then
+				comboState = tostring(state)
+			end
+			if last then
+				comboLast = tostring(last) .. ' (' .. os.date('%H:%M:%S') .. ')'
+			end
+			local text = 'Status: ' .. comboState
+			if comboLast ~= '' then
+				text = text .. '\nLast: ' .. comboLast
+			end
+			getgenv().SB2BossComboStatus = text
+			if comboStatusLabel and comboStatusLabel.Text ~= text then
+				pcall(function()
+					comboStatusLabel:SetText(text)
+				end)
+			end
+		end
+		local function comboSkillSet(name)
+			return type(name) == 'string' and name ~= '' and name ~= '(none)'
+		end
+
 		local function resolveSkillsService()
 			local skills = getGameSkillsService()
 			if skills then
@@ -23568,19 +23870,32 @@ local ok, err = pcall(function()
 
 		-- Wait out the freeze TIMER (hold length), not just until Stunned flickers off.
 		-- Also waits if the boss is still tagged after the expected end.
-		local function waitWhileBossFrozen(mob, token, holdSec, fromClock)
+		-- exact = true (opening stack): return at holdSec, or the moment the freeze drops early.
+		-- Never stretched to the shared window, so the stacking cast lands before the freeze ends.
+		local function waitWhileBossFrozen(mob, token, holdSec, fromClock, exact)
 			local expectedEnd = (type(fromClock) == 'number' and fromClock or os.clock())
 				+ math.max(1, holdSec or 7)
 			-- Prefer shared stack window if it ends later (WB+ES overlap).
-			if freezeState.untilClock > expectedEnd then
+			if not exact and freezeState.untilClock > expectedEnd then
 				expectedEnd = freezeState.untilClock
 			end
+			local sawTag = false
 			while token == comboToken and isToggleOn('BossComboEnable') do
 				if not mob or not mob.Parent or isDeadMob(mob) then
 					return false
 				end
 				local now = os.clock()
 				local stillTagged = isMobFrozen(mob)
+				if exact then
+					if stillTagged then
+						sawTag = true
+					end
+					if now >= expectedEnd or (sawTag and not stillTagged) then
+						return true
+					end
+					task.wait(0.08)
+					continue
+				end
 				if now >= expectedEnd and not stillTagged then
 					return true
 				end
@@ -23609,7 +23924,8 @@ local ok, err = pcall(function()
 			return false
 		end
 
-		local function fireComboSkill(skillName)
+		local function fireComboSkill(skillName, opts)
+			opts = opts or {}
 			if type(skillName) ~= 'string' or skillName == '' then
 				return false, 1.5
 			end
@@ -23621,8 +23937,9 @@ local ok, err = pcall(function()
 				dur = math.max(dur, 2.0)
 				-- Do not cast a freeze while the global freeze GCD is still cooling
 				-- (except the initial stack: skill2 is allowed while freeze window is active).
+				-- opts.stack: the opening second freeze — it is the stack, not a new freeze.
 				local now = os.clock()
-				if freezeState.gcdUntil > now and now >= freezeState.untilClock then
+				if not opts.stack and freezeState.gcdUntil > now and now >= freezeState.untilClock then
 					return false, dur
 				end
 			end
@@ -23633,6 +23950,9 @@ local ok, err = pcall(function()
 			end
 			if not isSkillReady(skillName) then
 				return false, dur
+			end
+			if getPlayerStamina() < (info.cost or 0) then
+				return false, dur, 'stamina'
 			end
 			if gameSkillCanCast(skillName) == false then
 				return false, dur
@@ -23696,11 +24016,73 @@ local ok, err = pcall(function()
 			if not ok then
 				getgenv().SB2SkillActiveUntil = 0
 				getgenv().SB2SkillActiveName = nil
+			else
+				comboStatus(nil, skillName .. ' cast (' .. via .. ')')
 			end
 			return ok == true, dur
 		end
 
-		local function maintainBossFreeze(mob, skill2, token)
+		local function comboCost(name)
+			local ok, info = pcall(getSkillInfo, name)
+			return (ok and type(info) == 'table' and tonumber(info.cost)) or 0
+		end
+		-- Wait until stamina covers the skill's cost. false if maxWait runs out or the combo stops.
+		local function waitComboStamina(name, token, maxWait, mob)
+			local cost = comboCost(name)
+			if cost <= 0 or getPlayerStamina() >= cost then
+				return true
+			end
+			local deadline = os.clock() + (maxWait or 30)
+			comboStatus(nil, ('%s waiting for stamina (%d/%d)'):format(name, math.floor(getPlayerStamina()), cost))
+			while os.clock() < deadline and token == comboToken and isToggleOn('BossComboEnable') do
+				if mob and (not mob.Parent or isDeadMob(mob)) then
+					return false
+				end
+				if getPlayerStamina() >= cost then
+					return true
+				end
+				task.wait(0.1)
+			end
+			return getPlayerStamina() >= cost
+		end
+
+		-- Skills 3-5: cast in order. Skips one that's on cooldown instead of waiting on it;
+		-- otherwise retries for up to 2.5s while the previous skill's animation finishes.
+		local function castComboExtras(mob, token, names)
+			for _, name in ipairs(names) do
+				if token ~= comboToken or not isToggleOn('BossComboEnable') then
+					return
+				end
+				if not mob or not mob.Parent or isDeadMob(mob) then
+					return
+				end
+				if comboSkillSet(name) then
+					syncSkillCdFromGame(name)
+					local cd = comboGameCooldown(name)
+					local freezeLeft = freezeState.untilClock - os.clock()
+					local stamWait = math.clamp(freezeLeft > 0 and freezeLeft or 6, 1, 8)
+					if (cd and cd < 0) or not isSkillReady(name) then
+						comboStatus(nil, name .. ' skipped (on cooldown)')
+					elseif not waitComboStamina(name, token, stamWait, mob) then
+						comboStatus(nil, ('%s skipped (stamina %d/%d)'):format(name, math.floor(getPlayerStamina()), comboCost(name)))
+					else
+						local deadline = os.clock() + 2.5
+						local ok = false
+						while not ok and os.clock() < deadline and token == comboToken do
+							ok = fireComboSkill(name)
+							if not ok then
+								task.wait(0.15)
+							end
+						end
+						if not ok then
+							comboStatus(nil, name .. ' failed to cast')
+						end
+					end
+				end
+			end
+		end
+
+		local function maintainBossFreeze(mob, skill2, token, extras)
 			-- After the opening WB+ES stack:
 			-- 1) wait out the remaining freeze timer (ES ~10s),
 			-- 2) wait the 30s global freeze GCD,
@@ -23714,6 +24096,7 @@ local ok, err = pcall(function()
 				-- Still inside an active freeze window — wait the timer out fully.
 				if now < freezeState.untilClock or isMobFrozen(mob) then
 					local remain = math.max(0.5, freezeState.untilClock - now)
+					comboStatus(('%s frozen, ~%ds left'):format(tostring(mob.Name), math.ceil(remain)))
 					waitWhileBossFrozen(mob, token, remain, now)
 					-- Ensure we don't leave early while still tagged.
 					while token == comboToken
@@ -23726,6 +24109,7 @@ local ok, err = pcall(function()
 				else
 					-- Freeze ended — honor global 30s freeze CD before next freeze.
 					if freezeState.gcdUntil > os.clock() then
+						comboStatus(('Freeze cooldown, re-freeze in ~%ds'):format(math.ceil(freezeState.gcdUntil - os.clock())))
 						waitFreezeGcd(token)
 					end
 					if token ~= comboToken or not isToggleOn('BossComboEnable') then
@@ -23736,11 +24120,17 @@ local ok, err = pcall(function()
 					if gameCd and gameCd < 0 then
 						task.wait(math.clamp(-gameCd, 0.2, 1.0))
 					elseif isSkillReady(skill2) and gameSkillCanCast(skill2) ~= false then
+						waitComboStamina(skill2, token, 30, mob)
 						local castAt = os.clock()
 						local ok = fireComboSkill(skill2)
 						if ok then
 							-- noteFreezeCast already set untilClock = castAt+hold and new GCD.
-							waitForBossStun(mob, token, 2.5)
+							local stunned = waitForBossStun(mob, token, 2.5)
+							comboStatus(stunned and ('%s frozen (re-freeze)'):format(tostring(mob.Name))
+								or ('%s did not freeze'):format(tostring(mob.Name)))
+							if extras then
+								castComboExtras(mob, token, extras)
+							end
 							waitWhileBossFrozen(mob, token, hold, castAt)
 						else
 							task.wait(0.35)
@@ -23762,6 +24152,9 @@ local ok, err = pcall(function()
 			local skill1 = Options.BossComboSkill1 and Options.BossComboSkill1.Value
 			local skill2 = Options.BossComboSkill2 and Options.BossComboSkill2.Value
 			local skill3 = Options.BossComboSkill3 and Options.BossComboSkill3.Value
+			local skill4 = Options.BossComboSkill4 and Options.BossComboSkill4.Value
+			local skill5 = Options.BossComboSkill5 and Options.BossComboSkill5.Value
+			local extras = { skill3, skill4, skill5 }
 			comboBusy = true
 			getgenv().SB2BossComboLock = true
 			comboToken += 1
@@ -23770,90 +24163,175 @@ local ok, err = pcall(function()
 			freezeState.gcdUntil = 0
 			freezeState.lastSkill = nil
 			Library:Notify(('Boss combo — %s'):format(tostring(mob.Name)), 8, true)
+			comboStatus(('Running on %s'):format(tostring(mob.Name)), 'combo started')
 			task.spawn(function()
 				local okRun, errRun = pcall(function()
-					local deadline = os.clock() + 3.5
-					local ok1, dur1 = false, 1.5
-					local cast1At = nil
-					while os.clock() < deadline and token == comboToken do
-						ok1, dur1 = fireComboSkill(skill1)
-						if ok1 then
-							cast1At = os.clock()
-							break
+					-- Strict order 1 -> 5, repeated while the boss lives. Each skill waits for its
+					-- cooldown and for enough stamina, then casts; the next one waits for that cast
+					-- to finish. Freeze -> freeze: the second lands ~1.5s before the first ends.
+					local list = {}
+					for _, n in ipairs({ skill1, skill2, skill3, skill4, skill5 }) do
+						if comboSkillSet(n) then
+							list[#list + 1] = tostring(n)
 						end
-						task.wait(0.12)
 					end
-					if not ok1 then
-						Library:Notify('Boss combo: ' .. tostring(skill1) .. ' failed', 8, true)
+					if #list == 0 then
+						comboStatus('Stopped: no skills picked')
 						return
 					end
-					local hold1 = comboFreezeHold(tostring(skill1))
-					if hold1 then
-						-- Wait for stun, then hold most of WB (~7s) before stacking ES.
-						waitForBossStun(mob, token, math.max(1.5, tonumber(dur1) or 2))
-						waitWhileBossFrozen(mob, token, math.max(1, hold1 - 1.5), cast1At)
-					else
-						task.wait(math.max(1.2, tonumber(dur1) or 1.5))
+					local function bossUp()
+						return token == comboToken
+							and isToggleOn('BossComboEnable')
+							and mob
+							and mob.Parent
+							and not isDeadMob(mob)
 					end
-					if token ~= comboToken or not isToggleOn('BossComboEnable') then
-						return
-					end
-					local cast2At = os.clock()
-					local ok2, dur2 = fireComboSkill(skill2)
-					if not ok2 then
-						task.wait(0.35)
-						ok2, dur2 = fireComboSkill(skill2)
-						cast2At = os.clock()
-					end
-					local hold2 = comboFreezeHold(tostring(skill2))
-					if ok2 and hold2 then
-						waitForBossStun(mob, token, math.max(1.5, tonumber(dur2) or 2))
-						-- Skill 3 during ES freeze, then wait out the FULL ES timer (~10s).
-						if token == comboToken and isToggleOn('BossComboEnable') then
-							local ok3 = fireComboSkill(skill3)
-							if not ok3 then
-								task.wait(0.35)
-								fireComboSkill(skill3)
+					local function castInOrder(name, nextName, idx)
+						-- 1) cooldown
+						while bossUp() do
+							syncSkillCdFromGame(name)
+							local cd = comboGameCooldown(name)
+							local left = (cd and cd < 0) and -cd or ((not isSkillReady(name)) and 0.3 or 0)
+							if left <= 0 then
+								break
+							end
+							comboStatus(('%d/%d %s — cooldown %ds'):format(idx, #list, name, math.ceil(left)))
+							task.wait(math.clamp(left, 0.1, 0.5))
+						end
+						-- 2) freeze cooldown (a new freeze after the last one ended)
+						if bossUp() and isComboFreezeSkill(name) then
+							local now = os.clock()
+							if freezeState.gcdUntil > now and now >= freezeState.untilClock then
+								comboStatus(('%d/%d %s — freeze cooldown %ds'):format(idx, #list, name, math.ceil(freezeState.gcdUntil - now)))
+								waitFreezeGcd(token)
 							end
 						end
-						waitWhileBossFrozen(mob, token, hold2, cast2At)
-					else
-						task.wait(math.max(0.8, (tonumber(dur2) or 1.5) * 0.65))
-						if token == comboToken and isToggleOn('BossComboEnable') then
-							local ok3 = fireComboSkill(skill3)
-							if not ok3 then
-								task.wait(0.35)
-								fireComboSkill(skill3)
-							end
+						-- 3) stamina
+						if bossUp() and getPlayerStamina() < comboCost(name) then
+							comboStatus(('%d/%d %s — waiting for stamina'):format(idx, #list, name))
+							waitComboStamina(name, token, 120, mob)
 						end
+						if not bossUp() then
+							return false
+						end
+						-- 4) cast (retry briefly while the previous animation finishes)
+						-- Freezes go where you face: turn to the boss first and hold it through the cast.
+						if isComboFreezeSkill(name) then
+							pcall(function()
+								local char = LocalPlayer.Character
+								local hrp = char and char:FindFirstChild('HumanoidRootPart')
+								local root = mob:FindFirstChild('HumanoidRootPart') or mob.PrimaryPart
+									or mob:FindFirstChildWhichIsA('BasePart')
+								if hrp and root then
+									local flat = Vector3.new(root.Position.X - hrp.Position.X, 0, root.Position.Z - hrp.Position.Z)
+									if flat.Magnitude > 0.5 then
+										hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flat.Unit)
+									end
+								end
+								if type(getgenv().SB2GunAimHold) == 'function' then
+									getgenv().SB2GunAimHold(mob, 1.2)
+								end
+							end)
+						end
+						comboStatus(('%d/%d casting %s'):format(idx, #list, name))
+						local castAt = os.clock()
+						local ok, dur = fireComboSkill(name, { stack = true })
+						local retryUntil = os.clock() + 2.5
+						while not ok and os.clock() < retryUntil and bossUp() do
+							task.wait(0.1)
+							castAt = os.clock()
+							ok, dur = fireComboSkill(name, { stack = true })
+						end
+						if not ok then
+							comboStatus(nil, name .. ' failed to cast')
+							task.wait(0.4)
+							return false
+						end
+						-- 5) spacing before the next skill
+						local hold = comboFreezeHold(name)
+						if hold then
+							local stunned = waitForBossStun(mob, token, math.max(1.5, tonumber(dur) or 2))
+							comboStatus(stunned and ('%s frozen'):format(tostring(mob.Name))
+								or ('%s did not freeze'):format(tostring(mob.Name)))
+							if nextName and isComboFreezeSkill(nextName) then
+								waitWhileBossFrozen(mob, token, math.max(1, hold - 1.5), castAt, true)
+							end
+						else
+							task.wait(math.clamp(tonumber(dur) or 1, 0.6, 2.5))
+						end
+						return true
 					end
-					if token ~= comboToken or not isToggleOn('BossComboEnable') then
-						return
-					end
-					-- Re-freeze on skill2 after full hold + 30s global freeze GCD.
-					if type(skill2) == 'string' and skill2 ~= '' then
-						maintainBossFreeze(mob, skill2, token)
+					local round = 0
+					while bossUp() do
+						round += 1
+						for i, name in ipairs(list) do
+							if not bossUp() then
+								break
+							end
+							castInOrder(name, list[i + 1], i)
+						end
 					end
 				end)
 				comboBusy = false
 				getgenv().SB2BossComboLock = false
 				if not okRun then
 					Library:Notify('Boss combo error: ' .. tostring(errRun), 8, true)
+					comboStatus('Error: ' .. tostring(errRun))
+				elseif token == comboToken and isToggleOn('BossComboEnable') then
+					if not mob or not mob.Parent or isDeadMob(mob) then
+						comboStatus('Boss gone, waiting for next spawn', 'combo finished')
+					elseif not comboState:find('^Stopped') then
+						comboStatus('Combo ended')
+					end
 				end
 			end)
 		end
 
+		local comboFloorPlace, comboFloorBosses = nil, nil
 		local function scanBossCombo()
 			if not isToggleOn('BossComboEnable') then
 				return
 			end
 			local bossName = selectedBossName()
+			-- A saved profile can carry a boss from another floor. If the pick isn't one of this
+			-- floor's bosses, switch to this floor's boss so the combo isn't waiting forever.
+			local placeKey = tostring(game.PlaceId)
+			if comboFloorPlace ~= placeKey then
+				comboFloorPlace = placeKey
+				local okList, list = pcall(listFloorComboBosses)
+				comboFloorBosses = (okList and type(list) == 'table') and list or {}
+			end
+			local floorList = comboFloorBosses or {}
+			local real = {}
+			for _, n in ipairs(floorList) do
+				if n ~= '(none)' and n ~= '' then
+					real[#real + 1] = n
+				end
+			end
+			if #real > 0 and (not bossName or not table.find(real, bossName)) then
+				local pick = pickDefaultComboBoss(real)
+				if pick then
+					pcall(function()
+						Options.BossComboTarget:SetValues(floorList)
+						Options.BossComboTarget:SetValue(pick)
+					end)
+					comboStatus(nil, ('boss switched to %s (this floor)'):format(pick))
+					bossName = pick
+				end
+			end
 			if not bossName then
+				comboStatus('Pick a boss')
 				return
 			end
 			local mobs = workspace:FindFirstChild('Mobs')
 			if not mobs then
+				if not comboBusy then
+					comboStatus('No mobs folder here')
+				end
 				return
+			end
+			if not comboBusy and not comboState:find('^Stopped') and not comboState:find('^Error') then
+				comboStatus(('Waiting for %s to spawn'):format(bossName))
 			end
 			for inst in pairs(comboSeen) do
 				if not inst or not inst.Parent then
@@ -23862,6 +24340,10 @@ local ok, err = pcall(function()
 			end
 			for _, mob in ipairs(mobs:GetChildren()) do
 				if mobMatchesComboBoss(mob, bossName) and not comboSeen[mob] then
+					-- Only claim the boss when the combo can actually start; a busy combo retries it next scan.
+					if comboBusy then
+						return
+					end
 					comboSeen[mob] = true
 					runBossCombo(mob)
 					return
@@ -23904,12 +24386,33 @@ local ok, err = pcall(function()
 			AllowNull = false,
 			Searchable = true,
 		})
+		local comboSkillsOpt = { '(none)' }
+		for _, n in ipairs(comboSkills) do
+			comboSkillsOpt[#comboSkillsOpt + 1] = n
+		end
+		ComboBox:AddDropdown('BossComboSkill4', {
+			Text = 'Fourth',
+			Values = comboSkillsOpt,
+			Default = '(none)',
+			AllowNull = false,
+			Searchable = true,
+			Tooltip = 'Cast right after Third, during each freeze. (none) = skip.',
+		})
+		ComboBox:AddDropdown('BossComboSkill5', {
+			Text = 'Fifth',
+			Values = comboSkillsOpt,
+			Default = '(none)',
+			AllowNull = false,
+			Searchable = true,
+			Tooltip = 'Cast right after Fourth, during each freeze. (none) = skip.',
+		})
 		ComboBox:AddToggle('BossComboEnable', {
 			Text = 'Combo on boss spawn',
 			Default = false,
-			Tooltip = 'WB (~7s) → ES (~10s, wait full hold) → skill 3 during ES → 30s freeze GCD → re-freeze with skill 2.',
+			Tooltip = 'WB (~7s) → ES (~10s, wait full hold) → skills 3-5 during ES → 30s freeze GCD → re-freeze with skill 2 (and 3-5 again).',
 		}):OnChanged(function(value)
 			if not value then
+				comboStatus('Off')
 				comboToken += 1
 				comboBusy = false
 				getgenv().SB2BossComboLock = false
@@ -23940,13 +24443,20 @@ local ok, err = pcall(function()
 		ComboBox:AddButton('Refresh bosses', function()
 			refreshFloorBossDropdown(true)
 		end)
+		comboStatusLabel = ComboBox:AddLabel('Status: Off')
+		comboStatus(isToggleOn('BossComboEnable') and 'Starting' or 'Off')
 		ComboBox:AddButton('Refresh skills', function()
 			local names = listComboSkills()
-			for _, key in ipairs({ 'BossComboSkill1', 'BossComboSkill2', 'BossComboSkill3' }) do
+			local withNone = { '(none)' }
+			for _, n in ipairs(names) do
+				withNone[#withNone + 1] = n
+			end
+			for _, key in ipairs({ 'BossComboSkill1', 'BossComboSkill2', 'BossComboSkill3', 'BossComboSkill4', 'BossComboSkill5' }) do
 				if Options[key] then
+					local vals = (key == 'BossComboSkill4' or key == 'BossComboSkill5') and withNone or names
 					local cur = Options[key].Value
-					Options[key]:SetValues(names)
-					if cur and table.find(names, cur) then
+					Options[key]:SetValues(vals)
+					if cur and table.find(vals, cur) then
 						Options[key]:SetValue(cur)
 					end
 				end
@@ -23980,6 +24490,10 @@ local ok, err = pcall(function()
 						end
 						local bossName = selectedBossName()
 						if mobMatchesComboBoss(mob, bossName) and not comboSeen[mob] then
+							-- Only claim the boss when the combo can actually start; a busy combo retries it next scan.
+							if comboBusy then
+								return
+							end
 							comboSeen[mob] = true
 							runBossCombo(mob)
 						end
@@ -24050,134 +24564,17 @@ local ok, err = pcall(function()
 			task.delay(3, collapseNew)
 		end)()
 
-		-- Top-right: hide unlocked inventory tiles (show Locked attribute only).
-		local FilterBox = InvTab:AddRightGroupbox('View filter')
-		assert(FilterBox, 'View filter groupbox nil')
-		do
+		-- 'View filter' box removed (user asked). If an older load left its inventory hook in
+		-- place, put the game's own GetInventoryData back.
+		pcall(function()
 			local inventoryUI = RequiredServices and RequiredServices.InventoryUI
-			local originalGet = nil
-			if inventoryUI and type(inventoryUI.GetInventoryData) == 'function' then
-				originalGet = getgenv().SB2OrigGetInventoryData
-				if type(originalGet) ~= 'function' then
-					originalGet = inventoryUI.GetInventoryData
-					getgenv().SB2OrigGetInventoryData = originalGet
-				end
+			local orig = getgenv().SB2OrigGetInventoryData
+			if inventoryUI and type(orig) == 'function' then
+				inventoryUI.GetInventoryData = orig
 			end
-
-			local function isInventoryItemLocked(entry)
-				if type(entry) ~= 'table' then
-					return false
-				end
-				if entry.Locked == true or entry.locked == true then
-					return true
-				end
-				local it = entry.item or entry.Item
-				if typeof(it) ~= 'Instance' then
-					return false
-				end
-				if it:GetAttribute('Locked') == true then
-					return true
-				end
-				local ch = it:FindFirstChild('Locked')
-				if ch then
-					if ch:IsA('BoolValue') then
-						return ch.Value == true
-					end
-					-- Non-bool Locked child still marks locked in this game.
-					return true
-				end
-				return false
-			end
-
-			local function filterLockedOnly(data)
-				if type(data) ~= 'table' then
-					return data
-				end
-				local out = table.create(#data)
-				for i = 1, #data do
-					local entry = data[i]
-					if isInventoryItemLocked(entry) then
-						out[#out + 1] = entry
-					end
-				end
-				return out
-			end
-
-			local function rebuildInventoryList()
-				local ui = RequiredServices and RequiredServices.UI
-				local im = ui and ui.InventoryMenu
-				if im and type(im.BuildInv) == 'function' then
-					pcall(im.BuildInv)
-					return true
-				end
-				return false
-			end
-
-			local function restoreDataHook()
-				if inventoryUI and type(originalGet) == 'function' then
-					pcall(function()
-						inventoryUI.GetInventoryData = originalGet
-					end)
-				end
-				getgenv().SB2InvLockedOnlyHooked = false
-			end
-
-			local function installDataHook()
-				if not inventoryUI or type(originalGet) ~= 'function' then
-					return false
-				end
-				inventoryUI.GetInventoryData = function(...)
-					local data = originalGet(...)
-					if isToggleOn('InvShowLockedOnly') then
-						return filterLockedOnly(data)
-					end
-					return data
-				end
-				getgenv().SB2InvLockedOnlyHooked = true
-				return true
-			end
-
-			getgenv().SB2InvFilterCleanup = function()
-				restoreDataHook()
-			end
-
-			FilterBox:AddLabel('Hides every unlocked tile in the in-game inventory grid.')
-			FilterBox:AddToggle('InvShowLockedOnly', {
-				Text = 'Show locked items only',
-				Default = false,
-				Tooltip = 'Filters GetInventoryData so unlocked gear is hidden. Turn off to restore the full list.',
-			}):OnChanged(function(on)
-				if on then
-					if not installDataHook() then
-						Library:Notify('Inventory filter unavailable (InventoryUI missing)', 5)
-						task.defer(function()
-							if Toggles.InvShowLockedOnly then
-								Toggles.InvShowLockedOnly:SetValue(false)
-							end
-						end)
-						return
-					end
-				else
-					restoreDataHook()
-				end
-				local rebuilt = rebuildInventoryList()
-				Library:Notify(
-					on and (rebuilt and 'Showing locked items only' or 'Filter on — reopen inventory to refresh')
-						or (rebuilt and 'Full inventory restored' or 'Filter off — reopen inventory to refresh'),
-					5
-				)
-			end)
-			FilterBox:AddButton('Refresh inventory list', function()
-				if isToggleOn('InvShowLockedOnly') then
-					installDataHook()
-				end
-				if rebuildInventoryList() then
-					Library:Notify('Inventory list rebuilt', 3)
-				else
-					Library:Notify('Open your inventory once, then try again', 5)
-				end
-			end)
-		end
+			getgenv().SB2InvLockedOnlyHooked = false
+		end)
+		getgenv().SB2InvFilterCleanup = nil
 
 		-- Favorite / lock every copy of one weapon name.
 		local MarkBox = InvTab:AddLeftGroupbox('Favorite / lock')
@@ -24292,6 +24689,451 @@ local ok, err = pcall(function()
 			end)
 			MarkBox:AddButton('Lock all of this weapon', function()
 				markAll('Lock', 'Locked')
+			end)
+		end
+
+		-- Equip presets: save the 6 equip slots (item IDs) into renamable slots and load them
+		-- back with the game's own Equipment remote. Vanities/auras live on the item itself
+		-- (Skin value), so they come back with the item.
+		local PresetBox = InvTab:AddLeftGroupbox('Equip presets')
+		do
+			local HttpService = game:GetService('HttpService')
+			local RS = game:GetService('ReplicatedStorage')
+			local LP = game:GetService('Players').LocalPlayer
+			local SLOT_COUNT = 8
+			local FILE = 'PlayerTools/equip_presets_' .. LP.Name .. '.json'
+			-- Accessories only (you asked): weapons, armor and companion are left as they are.
+			local EQUIP_SLOTS = { 'Accessory1', 'Accessory2' }
+			local busy = false
+
+			local data = { slots = {} }
+			pcall(function()
+				if isfile(FILE) then
+					local d = HttpService:JSONDecode(readfile(FILE))
+					if type(d) == 'table' and type(d.slots) == 'table' then
+						data = d
+					end
+				end
+			end)
+			for i = 1, SLOT_COUNT do
+				if type(data.slots[i]) ~= 'table' then
+					data.slots[i] = { name = 'Preset ' .. i }
+				end
+				if type(data.slots[i].name) ~= 'string' or data.slots[i].name == '' then
+					data.slots[i].name = 'Preset ' .. i
+				end
+				-- Older saves had no skins table: rebuild it from the saved "Item (Vanity)" text.
+				local sl = data.slots[i]
+				if type(sl.items) == 'table' and type(sl.skins) ~= 'table' and type(sl.desc) == 'table' then
+					sl.skins = {}
+					for _, slot in ipairs(EQUIP_SLOTS) do
+						local d = sl.desc[slot]
+						sl.skins[slot] = (type(d) == 'string' and d:match('%(([^()]+)%)$')) or ''
+					end
+				end
+			end
+			local function saveFile()
+				pcall(function()
+					writefile(FILE, HttpService:JSONEncode(data))
+				end)
+			end
+
+			local function profile()
+				local p = RS:FindFirstChild('Profiles')
+				return p and p:FindFirstChild(LP.Name)
+			end
+			local function currentEquip()
+				local prof = profile()
+				local eq = prof and prof:FindFirstChild('Equip')
+				local out = {}
+				for _, s in ipairs(EQUIP_SLOTS) do
+					local v = eq and eq:FindFirstChild(s)
+					out[s] = (v and tonumber(v.Value)) or 0
+				end
+				return out
+			end
+			local function itemMap()
+				local prof = profile()
+				local inv = prof and prof:FindFirstChild('Inventory')
+				local map = {}
+				if inv then
+					for _, it in ipairs(inv:GetChildren()) do
+						if it:IsA('IntValue') then
+							map[it.Value] = it
+						end
+					end
+				end
+				return map
+			end
+			local function skinOf(it)
+				local sk = it and it:FindFirstChild('Skin')
+				if sk and sk:IsA('StringValue') then
+					return sk.Value
+				end
+				return ''
+			end
+			local function dbType(name)
+				local items = RS:FindFirstChild('Database') and RS.Database:FindFirstChild('Items')
+				local db = items and items:FindFirstChild(name)
+				local t = db and db:FindFirstChild('Type')
+				return t and t.Value or nil
+			end
+			local function describe(it)
+				if not it then
+					return 'missing'
+				end
+				local skin = it:FindFirstChild('Skin')
+				if skin and skin:IsA('StringValue') and skin.Value ~= '' then
+					return it.Name .. ' (' .. skin.Value .. ')'
+				end
+				return it.Name
+			end
+
+			local function slotLabel(i)
+				local s = data.slots[i]
+				return i .. ': ' .. s.name .. (type(s.items) == 'table' and '' or ' (empty)')
+			end
+			local function slotValues()
+				local t = {}
+				for i = 1, SLOT_COUNT do
+					t[i] = slotLabel(i)
+				end
+				return t
+			end
+			local function selectedIndex()
+				local opt = Options.EquipPresetSlot
+				local v = opt and opt.Value
+				if type(v) == 'table' then
+					v = v[1]
+				end
+				return tonumber(tostring(v or ''):match('^(%d+):')) or 1
+			end
+
+			local info
+			local function refreshInfo()
+				local i = selectedIndex()
+				local s = data.slots[i]
+				local text
+				if type(s.items) ~= 'table' then
+					text = 'Empty slot. Press Save to store what you have on.'
+				else
+					local map = itemMap()
+					local lines = {}
+					for _, slot in ipairs(EQUIP_SLOTS) do
+						local id = tonumber(s.items[slot]) or 0
+						lines[#lines + 1] = slot .. ': ' .. (id == 0 and 'none' or describe(map[id]))
+					end
+					text = table.concat(lines, '\n')
+				end
+				if info then
+					pcall(function()
+						info:SetText(text)
+					end)
+				end
+			end
+			local function refreshDropdown()
+				local opt = Options.EquipPresetSlot
+				if not opt then
+					return
+				end
+				local i = selectedIndex()
+				pcall(function()
+					opt:SetValues(slotValues())
+					opt:SetValue(slotLabel(i))
+				end)
+			end
+
+			PresetBox:AddLabel('Saves your 2 accessories (not weapon, armor or companion) into a slot; Load puts them back, plus the vanities/auras that were on those items when you saved (moving a vanity off another item if needed).', true)
+			PresetBox:AddDropdown('EquipPresetSlot', {
+				Text = 'Slot',
+				Values = slotValues(),
+				Default = slotLabel(1),
+				Multi = false,
+			})
+			info = PresetBox:AddLabel('', true)
+			Options.EquipPresetSlot:OnChanged(function()
+				refreshInfo()
+				local s = data.slots[selectedIndex()]
+				pcall(function()
+					Options.EquipPresetName:SetValue(s.name)
+				end)
+			end)
+
+			PresetBox:AddButton('Load preset', function()
+				if busy then
+					Library:Notify('Preset already loading', 3)
+					return
+				end
+				local i = selectedIndex()
+				local s = data.slots[i]
+				if type(s.items) ~= 'table' then
+					Library:Notify('That slot is empty', 3)
+					return
+				end
+				local fn = RS:FindFirstChild('Function')
+				if not fn then
+					Library:Notify('Equipment remote missing', 4)
+					return
+				end
+				busy = true
+				task.spawn(function()
+					local map = itemMap()
+					local want = {}
+					for _, slot in ipairs(EQUIP_SLOTS) do
+						want[slot] = tonumber(s.items[slot]) or 0
+					end
+					local missing = {}
+					local function call(args)
+						pcall(function()
+							fn:InvokeServer('Equipment', args)
+						end)
+						task.wait(0.15)
+					end
+					local function has(id)
+						if map[id] then
+							return true
+						end
+						missing[#missing + 1] = tostring(id)
+						return false
+					end
+
+					-- Accessories: take off the ones not in the preset, then wear the missing ones.
+					do
+						local wantSet = {}
+						for _, slot in ipairs({ 'Accessory1', 'Accessory2' }) do
+							if want[slot] ~= 0 then
+								wantSet[want[slot]] = true
+							end
+						end
+						local cur = currentEquip()
+						for _, slot in ipairs({ 'Accessory1', 'Accessory2' }) do
+							local id = cur[slot]
+							if id ~= 0 and not wantSet[id] and map[id] then
+								call({ 'Unequip', map[id] })
+							end
+						end
+						for id in pairs(wantSet) do
+							local now = currentEquip()
+							if now.Accessory1 ~= id and now.Accessory2 ~= id and has(id) then
+								call({ 'Wear', map[id] })
+							end
+						end
+					end
+
+					-- Vanities / auras: put back the ones saved with this preset.
+					-- Weapon auras (Type Skin) are not used up, so ApplySkin just needs one copy.
+					-- Accessory/companion vanities ARE moved into the item, so a vanity that is
+					-- on another item gets taken off that item first (Remove Vanity returns it).
+					local skinFails = {}
+					if type(s.skins) == 'table' then
+						task.wait(0.3)
+						map = itemMap()
+						local wantIds = {}
+						for _, slot in ipairs(EQUIP_SLOTS) do
+							if want[slot] ~= 0 then
+								wantIds[want[slot]] = true
+							end
+						end
+						local function countLoose(name)
+							local n = 0
+							for id, it in pairs(map) do
+								if it.Name == name and not wantIds[id] then
+									n += 1
+								end
+							end
+							return n
+						end
+						local function pickLoose(name)
+							local eq = currentEquip()
+							local equipped = {}
+							for _, slot in ipairs(EQUIP_SLOTS) do
+								equipped[eq[slot]] = true
+							end
+							for id, it in pairs(map) do
+								if it.Name == name and not wantIds[id] and not equipped[id] and skinOf(it) == '' then
+									return it
+								end
+							end
+							return nil
+						end
+						local stopVanity = false
+						local function removeVanity(it)
+							local old = skinOf(it)
+							local before = countLoose(old)
+							call({ 'RemoveVanityAccessory', it })
+							task.wait(0.2)
+							map = itemMap()
+							if skinOf(it) ~= '' or countLoose(old) <= before then
+								stopVanity = true
+								return false
+							end
+							return true
+						end
+						for _, slot in ipairs(EQUIP_SLOTS) do
+							local id = want[slot]
+							local wantSkin = s.skins[slot]
+							local it = map[id]
+							if id ~= 0 and it and type(wantSkin) == 'string' and skinOf(it) ~= wantSkin then
+								local itemType = dbType(it.Name)
+								if itemType == 'Weapon' then
+									if wantSkin == '' then
+										call({ 'RemoveSkin', it })
+									else
+										local aura = pickLoose(wantSkin)
+										if aura then
+											call({ 'ApplySkin', aura, it })
+										else
+											skinFails[#skinFails + 1] = wantSkin .. ' (not owned)'
+										end
+									end
+								elseif (itemType == 'Accessory' or itemType == 'Companion') and not stopVanity then
+									if skinOf(it) == '' or removeVanity(it) then
+										if wantSkin ~= '' then
+											local v = pickLoose(wantSkin)
+											if not v then
+												-- On some other item: take it off that one first.
+												for oid, other in pairs(map) do
+													if not wantIds[oid] and skinOf(other) == wantSkin then
+														if removeVanity(other) then
+															v = pickLoose(wantSkin)
+														end
+														break
+													end
+												end
+											end
+											if v then
+												call({ 'ApplyVanityAccessory', v, it })
+												map = itemMap()
+											else
+												skinFails[#skinFails + 1] = wantSkin .. ' (not found)'
+											end
+										end
+									end
+									if stopVanity then
+										skinFails[#skinFails + 1] = 'stopped: Remove Vanity did not return the item'
+									end
+								end
+							end
+						end
+						task.wait(0.3)
+						map = itemMap()
+						for _, slot in ipairs(EQUIP_SLOTS) do
+							local id = want[slot]
+							local wantSkin = s.skins[slot]
+							if id ~= 0 and map[id] and type(wantSkin) == 'string' and skinOf(map[id]) ~= wantSkin
+								and dbType(map[id].Name) ~= 'Shield' then
+								skinFails[#skinFails + 1] = slot .. ' vanity'
+							end
+						end
+					end
+
+					task.wait(0.3)
+					local final = currentEquip()
+					local off = {}
+					for _, f in ipairs(skinFails) do
+						off[#off + 1] = f
+					end
+					for _, slot in ipairs(EQUIP_SLOTS) do
+						if slot == 'Accessory1' or slot == 'Accessory2' then
+							local id = want[slot]
+							if id ~= 0 and final.Accessory1 ~= id and final.Accessory2 ~= id then
+								off[#off + 1] = slot
+							end
+						elseif final[slot] ~= want[slot] and not (slot == 'Clothing' and want[slot] == 0) then
+							off[#off + 1] = slot
+						end
+					end
+					busy = false
+					if #off == 0 then
+						Library:Notify('Loaded ' .. s.name, 3)
+					else
+						Library:Notify(
+							'Loaded ' .. s.name .. ', but not: ' .. table.concat(off, ', ')
+								.. (#missing > 0 and ' (item gone from inventory)' or ''),
+							8
+						)
+					end
+					refreshInfo()
+				end)
+			end)
+
+			PresetBox:AddButton('Save current gear to slot', function()
+				local i = selectedIndex()
+				local cur = currentEquip()
+				local s = data.slots[i]
+				s.items = cur
+				local map = itemMap()
+				local names = {}
+				for _, slot in ipairs(EQUIP_SLOTS) do
+					names[slot] = cur[slot] ~= 0 and describe(map[cur[slot]]) or 'none'
+				end
+				s.desc = names
+				local skins = {}
+				for _, slot in ipairs(EQUIP_SLOTS) do
+					skins[slot] = cur[slot] ~= 0 and skinOf(map[cur[slot]]) or ''
+				end
+				s.skins = skins
+				saveFile()
+				refreshDropdown()
+				refreshInfo()
+				Library:Notify('Saved to ' .. s.name, 3)
+			end)
+
+			PresetBox:AddInput('EquipPresetName', {
+				Text = 'Slot name',
+				Default = data.slots[1].name,
+				Placeholder = 'Type a name, then Rename',
+				Finished = false,
+				ClearTextOnFocus = false,
+				AllowEmpty = true,
+			})
+			PresetBox:AddButton('Rename slot', function()
+				local raw = Options.EquipPresetName and Options.EquipPresetName.Value
+				raw = tostring(raw or ''):gsub('^%s+', ''):gsub('%s+$', ''):gsub(':', '')
+				if raw == '' then
+					Library:Notify('Type a name first', 3)
+					return
+				end
+				local i = selectedIndex()
+				data.slots[i].name = raw:sub(1, 40)
+				saveFile()
+				refreshDropdown()
+				refreshInfo()
+				Library:Notify('Renamed slot ' .. i, 3)
+			end)
+			PresetBox:AddButton('Clear slot', function()
+				local i = selectedIndex()
+				data.slots[i].items = nil
+				data.slots[i].desc = nil
+				saveFile()
+				refreshDropdown()
+				refreshInfo()
+				Library:Notify('Cleared slot ' .. i, 3)
+			end)
+			refreshDropdown()
+			refreshInfo()
+		end
+
+		-- Blessing reroll panel (PlayerTools/BlessReroll.lua) without going to the shrine.
+		local BlessBox = InvTab:AddLeftGroupbox('Blessing reroll')
+		do
+			BlessBox:AddLabel('Opens the auto-reroll panel without the shrine menu. Auto-accept is a toggle on the panel.', true)
+			BlessBox:AddButton('Open / close panel', function()
+				local fn = getgenv().SB2BlessRerollToggle
+				if type(fn) ~= 'function' then
+					pcall(function()
+						local f = loadstring(readfile('PlayerTools/BlessReroll.lua'), '=BlessReroll')
+						if f then
+							f()
+						end
+					end)
+					fn = getgenv().SB2BlessRerollToggle
+				end
+				if type(fn) == 'function' then
+					fn()
+				else
+					Library:Notify('BlessReroll.lua did not load', 4)
+				end
 			end)
 		end
 
@@ -27147,7 +27989,7 @@ local ok, err = pcall(function()
 				end)
 			end
 
-			WeaponModBox:AddLabel('Tint / scale the real mesh. Custom swords are built in the Modeller tab.')
+			WeaponModBox:AddLabel('Tint / scale the real mesh.')
 			WeaponModBox:AddToggle('WeaponModEnabled', {
 				Text = 'Enable weapon modifier',
 				Default = state.Enabled == true,
@@ -27370,714 +28212,8 @@ local ok, err = pcall(function()
 				queueApply()
 			end)
 
-			-- ── Custom weapon modeller (client visuals welded to Handle) ──
-			local ModelTab = Window:AddTab('Modeller', 'swords')
-			local ModelLibBox = ModelTab:AddLeftGroupbox('Design')
-			local ModelKitBox = ModelTab:AddLeftGroupbox('Pieces')
-			local ModelPartBox = ModelTab:AddRightGroupbox('Selected part')
-			assert(ModelLibBox, 'Modeller library groupbox nil')
-			assert(ModelKitBox, 'Modeller pieces groupbox nil')
-			assert(ModelPartBox, 'Modeller part groupbox nil')
-
-			local modelUiLock = false
-			local modellerUiReady = false
-			local modelStatus = nil
-			local function bumpCustom()
-				state.CustomRev = (tonumber(state.CustomRev) or 0) + 1
-			end
-
-			local function currentPartLabel()
-				local design = getCustomDesign()
-				for i, spec in ipairs(design.parts) do
-					if spec.id == state.CustomPartId then
-						return partLabelAt(i, spec)
-					end
-				end
-				if design.parts[1] then
-					return partLabelAt(1, design.parts[1])
-				end
-				return '(none)'
-			end
-
-			local function refreshModelStatus()
-				if not modelStatus or type(modelStatus.SetText) ~= 'function' then
-					return
-				end
-				local design = getCustomDesign()
-				local spec = selectedPartSpec()
-				local n = #(design.parts or {})
-				local preview = state.CustomEnabled == true and 'ON' or 'off'
-				local editing = spec and tostring(spec.name or spec.shape) or 'nothing'
-				modelStatus:SetText(('Editing %s · %d pieces · preview %s'):format(editing, n, preview))
-			end
-
-			local function ensureCustomPreview()
-				if state.CustomEnabled == true then
-					queueApply()
-					refreshModelStatus()
-					return
-				end
-				state.CustomEnabled = true
-				pcall(function()
-					if Toggles.WeaponModelEnabled and type(Toggles.WeaponModelEnabled.SetValue) == 'function' then
-						Toggles.WeaponModelEnabled:SetValue(true)
-					end
-				end)
-				queueApply()
-				refreshModelStatus()
-			end
-
-			local function refreshPartDropdown(selectId)
-				if selectId then
-					state.CustomPartId = selectId
-				end
-				local spec = selectedPartSpec()
-				if spec then
-					state.CustomPartId = spec.id
-				end
-				local opt = Options.WeaponModelPart
-				if type(opt) == 'table' then
-					pcall(function()
-						if type(opt.SetValues) == 'function' then
-							opt:SetValues(partDropdownValues())
-						end
-						if type(opt.SetValue) == 'function' then
-							opt:SetValue(currentPartLabel())
-						end
-					end)
-				end
-				refreshModelStatus()
-				if state.CustomEnabled == true then
-					queueApply()
-				end
-			end
-
-			local function refreshSavedDropdown(selectName)
-				local opt = Options.WeaponModelSaved
-				if type(opt) ~= 'table' then
-					return
-				end
-				modelUiLock = true
-				pcall(function()
-					if type(opt.SetValues) == 'function' then
-						opt:SetValues(listSavedDesigns())
-					end
-					if selectName and type(opt.SetValue) == 'function' then
-						opt:SetValue(selectName)
-					end
-				end)
-				task.defer(function()
-					modelUiLock = false
-				end)
-			end
-
-			local function matchingColorLook(col)
-				col = col or { 255, 255, 255 }
-				for name, rgb in pairs(COLOR_LOOKS) do
-					if math.abs((rgb[1] or 0) - (tonumber(col[1]) or 0)) < 2
-						and math.abs((rgb[2] or 0) - (tonumber(col[2]) or 0)) < 2
-						and math.abs((rgb[3] or 0) - (tonumber(col[3]) or 0)) < 2
-					then
-						return name
-					end
-				end
-				return 'Custom'
-			end
-
-			local function pushPartToUi()
-				local spec = selectedPartSpec()
-				if not spec then
-					return
-				end
-				modelUiLock = true
-				local function setOpt(name, value)
-					local o = Options[name]
-					if type(o) == 'table' and type(o.SetValue) == 'function' then
-						pcall(function()
-							o:SetValue(value)
-						end)
-					end
-				end
-				setOpt('WeaponModelPartName', spec.name or '')
-				setOpt('WeaponModelShape', spec.shape or 'Block')
-				setOpt('WeaponModelMaterial', spec.material or 'Metal')
-				setOpt('WeaponModelMeshId', spec.meshId or '')
-				setOpt('WeaponModelTextureId', spec.textureId or '')
-				local length, width, thick = readLogicalSize(spec)
-				setOpt('WeaponModelSizeX', width)
-				setOpt('WeaponModelSizeY', length)
-				setOpt('WeaponModelSizeZ', thick)
-				local off = spec.offset or { 0, 0, 0 }
-				setOpt('WeaponModelOffX', tonumber(off[1]) or 0)
-				setOpt('WeaponModelOffY', tonumber(off[2]) or 0)
-				setOpt('WeaponModelOffZ', tonumber(off[3]) or 0)
-				local rot = spec.rot or { 0, 0, 0 }
-				setOpt('WeaponModelRotX', tonumber(rot[1]) or 0)
-				setOpt('WeaponModelRotY', tonumber(rot[2]) or 0)
-				setOpt('WeaponModelRotZ', tonumber(rot[3]) or 0)
-				local col = spec.color or { 255, 255, 255 }
-				setOpt('WeaponModelColorLook', matchingColorLook(col))
-				setOpt('WeaponModelColorR', tonumber(col[1]) or 255)
-				setOpt('WeaponModelColorG', tonumber(col[2]) or 255)
-				setOpt('WeaponModelColorB', tonumber(col[3]) or 255)
-				setOpt('WeaponModelPartTransparency', tonumber(spec.transparency) or 0)
-				refreshModelStatus()
-				task.defer(function()
-					modelUiLock = false
-				end)
-			end
-
-			local function writePartField(key, value, index)
-				if modelUiLock then
-					return
-				end
-				local spec = selectedPartSpec()
-				if not spec then
-					return
-				end
-				if index then
-					if type(spec[key]) ~= 'table' then
-						spec[key] = { 0, 0, 0 }
-					end
-					spec[key][index] = value
-				else
-					spec[key] = value
-				end
-				bumpCustom()
-				if state.CustomEnabled == true then
-					queueApply()
-				end
-			end
-
-			local function writeSizeWhich(which, value)
-				if modelUiLock then
-					return
-				end
-				local spec = selectedPartSpec()
-				if not spec then
-					return
-				end
-				writeLogicalSize(spec, which, value)
-				bumpCustom()
-				if spec.shape == 'Ball' or (spec.shape == 'Cylinder' and which == 'width') then
-					task.defer(function()
-						pushPartToUi()
-					end)
-				end
-				if state.CustomEnabled == true then
-					queueApply()
-				end
-			end
-
-			local function nudgeStepAmount()
-				local v = flattenOpt(Options.WeaponModelNudgeStep and Options.WeaponModelNudgeStep.Value)
-				return tonumber(v) or 0.1
-			end
-
-			local function nudgeOffset(axis, dir)
-				local spec = selectedPartSpec()
-				if not spec then
-					return
-				end
-				if type(spec.offset) ~= 'table' then
-					spec.offset = { 0, 0, 0 }
-				end
-				spec.offset[axis] = (tonumber(spec.offset[axis]) or 0) + dir * nudgeStepAmount()
-				bumpCustom()
-				ensureCustomPreview()
-				pushPartToUi()
-			end
-
-			local function nudgeLength(dir)
-				local spec = selectedPartSpec()
-				if not spec then
-					return
-				end
-				local length = select(1, readLogicalSize(spec))
-				writeLogicalSize(spec, 'length', math.max(0.04, length + dir * nudgeStepAmount()))
-				bumpCustom()
-				ensureCustomPreview()
-				pushPartToUi()
-			end
-
-			local function applyDesignToUi(design, notifyText, autoPreview)
-				if not design then
-					return
-				end
-				pcall(function()
-					if Options.WeaponModelName then
-						Options.WeaponModelName:SetValue(design.name)
-					end
-				end)
-				refreshPartDropdown(design.parts[1] and design.parts[1].id)
-				pushPartToUi()
-				bumpCustom()
-				if autoPreview ~= false then
-					ensureCustomPreview()
-				elseif state.CustomEnabled == true then
-					queueApply()
-				end
-				if notifyText then
-					Library:Notify(notifyText, 3)
-				end
-			end
-
-			local function loadTemplateByName(name)
-				name = flattenOpt(name) or 'Starter Longsword'
-				local pack = starterTemplates()
-				local design = pack[name]
-				if not design then
-					Library:Notify('Unknown template', 3)
-					return
-				end
-				local copy = jsonCopy(design)
-				setCustomDesign(copy)
-				state.DesignName = copy.name
-				applyDesignToUi(copy, 'Loaded ' .. tostring(copy.name), true)
-			end
-
-			local function addPresetPiece(kind)
-				kind = flattenOpt(kind) or 'Blade'
-				local spec = piecePreset(kind)
-				local design = getCustomDesign()
-				local stackKinds = {
-					Blade = true,
-					Tip = true,
-					Glow = true,
-					Block = true,
-					Wedge = true,
-					Cylinder = true,
-					Mesh = true,
-					Ball = true,
-				}
-				if stackKinds[kind] and #design.parts > 0 then
-					placeAfterTip(spec)
-				end
-				design.parts[#design.parts + 1] = spec
-				refreshPartDropdown(spec.id)
-				pushPartToUi()
-				bumpCustom()
-				ensureCustomPreview()
-				Library:Notify('Added ' .. tostring(spec.name or kind), 2)
-			end
-
-			modelStatus = ModelLibBox:AddLabel('Pick a template — it shows on your character right away.')
-			ModelLibBox:AddToggle('WeaponModelEnabled', {
-				Text = 'Show on character',
-				Default = state.CustomEnabled == true,
-				Tooltip = 'Replaces the held mesh with your modelled parts. Stats stay on the real weapon.',
-			}):OnChanged(function(on)
-				state.CustomEnabled = on == true
-				if on == true then
-					state.Enabled = false
-					pcall(function()
-						if Toggles.WeaponModEnabled and Toggles.WeaponModEnabled.SetValue then
-							Toggles.WeaponModEnabled:SetValue(false)
-						end
-					end)
-				end
-				queueApply()
-				refreshModelStatus()
-			end)
-			ModelLibBox:AddToggle('WeaponModelHideOriginal', {
-				Text = 'Hide original meshes',
-				Default = state.HideOriginal == true,
-			}):OnChanged(function(on)
-				state.HideOriginal = on == true
-				local d = getCustomDesign()
-				d.hideOriginal = on == true
-				bumpCustom()
-				if state.CustomEnabled == true then
-					queueApply()
-				end
-			end)
-			ModelLibBox:AddInput('WeaponModelName', {
-				Text = 'Design name',
-				Default = state.DesignName or 'My Weapon',
-				Placeholder = 'My Weapon',
-				Finished = true,
-				ClearTextOnFocus = false,
-				Callback = function(v)
-					state.DesignName = tostring(v or 'My Weapon')
-					getCustomDesign().name = state.DesignName
-				end,
-			})
-			local templateNames = { 'Starter Longsword', 'Katana', 'Greatsword', 'Dagger', 'Neon Scythe', 'Blank' }
-			ModelLibBox:AddDropdown('WeaponModelTemplate', {
-				Text = 'Start from template',
-				Values = templateNames,
-				Default = 'Starter Longsword',
-				Tooltip = 'Picking one loads it and shows it on your character.',
-			}):OnChanged(function(v)
-				if not modellerUiReady or modelUiLock then
-					return
-				end
-				loadTemplateByName(v)
-			end)
-			ModelLibBox:AddDropdown('WeaponModelSaved', {
-				Text = 'Saved designs',
-				Values = listSavedDesigns(),
-				Default = '(none)',
-				Tooltip = 'Picking a save loads it immediately.',
-			}):OnChanged(function(v)
-				if not modellerUiReady or modelUiLock then
-					return
-				end
-				local name = flattenOpt(v)
-				if not name or name == '(none)' then
-					return
-				end
-				local design = loadSavedDesign(name)
-				if not design then
-					Library:Notify('Could not load that design', 4)
-					return
-				end
-				applyDesignToUi(design, 'Loaded ' .. tostring(design.name), true)
-			end)
-			ModelLibBox:AddButton('Save design', function()
-				local name = state.DesignName
-				pcall(function()
-					name = Options.WeaponModelName and Options.WeaponModelName.Value or name
-				end)
-				if saveCurrentDesign(name) then
-					refreshSavedDropdown(sanitizeFileName(name))
-					Library:Notify('Saved ' .. sanitizeFileName(name), 3)
-				else
-					Library:Notify('Save failed (writefile?)', 4)
-				end
-			end)
-			ModelLibBox:AddButton('Delete saved', function()
-				local name = flattenOpt(Options.WeaponModelSaved and Options.WeaponModelSaved.Value)
-				if not name or name == '(none)' then
-					return
-				end
-				deleteSavedDesign(name)
-				refreshSavedDropdown('(none)')
-				Library:Notify('Deleted ' .. tostring(name), 3)
-			end)
-			ModelLibBox:AddButton('Import equipped weapon', function()
-				local design, err = importEquippedAsDesign()
-				if not design then
-					Library:Notify(tostring(err or 'Import failed'), 5)
-					return
-				end
-				applyDesignToUi(design, ('Imported %d pieces'):format(#design.parts), true)
-			end)
-			ModelLibBox:AddButton('Reset to real weapon', function()
-				hardResetHeldVisuals()
-				refreshModelStatus()
-			end)
-
-			local pieceKinds = { 'Blade', 'Grip', 'Guard', 'Pommel', 'Tip', 'Tsuba', 'Glow', 'Block', 'Cylinder', 'Ball', 'Wedge', 'Mesh' }
-			ModelKitBox:AddLabel('Add Grip / Blade / Guard. New pieces snap onto the tip.')
-			ModelKitBox:AddDropdown('WeaponModelAddPiece', {
-				Text = 'Add piece',
-				Values = pieceKinds,
-				Default = 'Blade',
-			})
-			ModelKitBox:AddButton('Add piece', function()
-				addPresetPiece(Options.WeaponModelAddPiece and Options.WeaponModelAddPiece.Value)
-			end)
-			ModelKitBox:AddDropdown('WeaponModelPart', {
-				Text = 'Selected piece',
-				Values = partDropdownValues(),
-				Default = currentPartLabel(),
-			}):OnChanged(function(v)
-				if modelUiLock then
-					return
-				end
-				local id = partIdFromDropdown(v)
-				if id and id ~= '(none)' then
-					state.CustomPartId = id
-					pushPartToUi()
-					if state.CustomEnabled == true then
-						queueApply()
-					end
-				end
-			end)
-			ModelKitBox:AddInput('WeaponModelPartName', {
-				Text = 'Rename',
-				Default = (selectedPartSpec() and selectedPartSpec().name) or 'Blade',
-				Finished = true,
-				ClearTextOnFocus = false,
-				Callback = function(v)
-					writePartField('name', tostring(v or 'Part'))
-					refreshPartDropdown(state.CustomPartId)
-				end,
-			})
-			ModelKitBox:AddButton('Duplicate piece', function()
-				local spec = selectedPartSpec()
-				if not spec then
-					return
-				end
-				local copy = jsonCopy(spec)
-				if type(copy) ~= 'table' then
-					return
-				end
-				copy.id = string.sub(HttpService:GenerateGUID(false), 1, 8)
-				copy.name = tostring(copy.name or 'Part') .. ' copy'
-				local off = copy.offset or { 0, 0, 0 }
-				off[1] = (tonumber(off[1]) or 0) + 0.12
-				copy.offset = off
-				local design = getCustomDesign()
-				design.parts[#design.parts + 1] = copy
-				refreshPartDropdown(copy.id)
-				pushPartToUi()
-				bumpCustom()
-				ensureCustomPreview()
-			end)
-			ModelKitBox:AddButton('Remove piece', function()
-				local spec = selectedPartSpec()
-				if not spec then
-					return
-				end
-				local design = getCustomDesign()
-				local nextParts = {}
-				for _, p in ipairs(design.parts) do
-					if p.id ~= spec.id then
-						nextParts[#nextParts + 1] = p
-					end
-				end
-				design.parts = nextParts
-				refreshPartDropdown(nextParts[1] and nextParts[1].id)
-				pushPartToUi()
-				bumpCustom()
-				ensureCustomPreview()
-			end)
-
-			ModelPartBox:AddDropdown('WeaponModelShape', {
-				Text = 'Shape',
-				Values = MODEL_SHAPES,
-				Default = (selectedPartSpec() and selectedPartSpec().shape) or 'Block',
-				Tooltip = 'Grips use Cylinder (already laid along the blade). Length / Width / Thickness match the sword, not raw XYZ.',
-			}):OnChanged(function(v)
-				writePartField('shape', flattenOpt(v) or 'Block')
-				task.defer(function()
-					pushPartToUi()
-				end)
-			end)
-			ModelPartBox:AddDropdown('WeaponModelMaterial', {
-				Text = 'Material',
-				Values = MODEL_MATERIALS,
-				Default = (selectedPartSpec() and selectedPartSpec().material) or 'Metal',
-			}):OnChanged(function(v)
-				writePartField('material', flattenOpt(v) or 'Metal')
-			end)
-			local colorLookValues = { 'Custom' }
-			for _, name in ipairs(COLOR_LOOK_NAMES) do
-				colorLookValues[#colorLookValues + 1] = name
-			end
-			ModelPartBox:AddDropdown('WeaponModelColorLook', {
-				Text = 'Color look',
-				Values = colorLookValues,
-				Default = 'Silver',
-			}):OnChanged(function(v)
-				if modelUiLock then
-					return
-				end
-				local name = flattenOpt(v)
-				local rgb = name and COLOR_LOOKS[name]
-				if not rgb then
-					return
-				end
-				local spec = selectedPartSpec()
-				if not spec then
-					return
-				end
-				spec.color = { rgb[1], rgb[2], rgb[3] }
-				bumpCustom()
-				ensureCustomPreview()
-				pushPartToUi()
-			end)
-			ModelPartBox:AddSlider('WeaponModelColorR', {
-				Text = 'Red',
-				Default = 228,
-				Min = 0,
-				Max = 255,
-				Rounding = 0,
-			}):OnChanged(function(v)
-				writePartField('color', v, 1)
-			end)
-			ModelPartBox:AddSlider('WeaponModelColorG', {
-				Text = 'Green',
-				Default = 232,
-				Min = 0,
-				Max = 255,
-				Rounding = 0,
-			}):OnChanged(function(v)
-				writePartField('color', v, 2)
-			end)
-			ModelPartBox:AddSlider('WeaponModelColorB', {
-				Text = 'Blue',
-				Default = 240,
-				Min = 0,
-				Max = 255,
-				Rounding = 0,
-			}):OnChanged(function(v)
-				writePartField('color', v, 3)
-			end)
-			ModelPartBox:AddSlider('WeaponModelPartTransparency', {
-				Text = 'Transparency',
-				Default = 0,
-				Min = 0,
-				Max = 1,
-				Rounding = 2,
-			}):OnChanged(function(v)
-				writePartField('transparency', v)
-			end)
-			ModelPartBox:AddSlider('WeaponModelSizeY', {
-				Text = 'Length (along blade)',
-				Default = 2.2,
-				Min = 0.04,
-				Max = 12,
-				Rounding = 2,
-			}):OnChanged(function(v)
-				writeSizeWhich('length', v)
-			end)
-			ModelPartBox:AddSlider('WeaponModelSizeX', {
-				Text = 'Width',
-				Default = 0.28,
-				Min = 0.02,
-				Max = 6,
-				Rounding = 2,
-			}):OnChanged(function(v)
-				writeSizeWhich('width', v)
-			end)
-			ModelPartBox:AddSlider('WeaponModelSizeZ', {
-				Text = 'Thickness',
-				Default = 0.08,
-				Min = 0.02,
-				Max = 3,
-				Rounding = 2,
-			}):OnChanged(function(v)
-				writeSizeWhich('thick', v)
-			end)
-			ModelPartBox:AddSlider('WeaponModelOffY', {
-				Text = 'Along blade',
-				Default = 1.4,
-				Min = -3,
-				Max = 10,
-				Rounding = 2,
-			}):OnChanged(function(v)
-				writePartField('offset', v, 2)
-			end)
-			ModelPartBox:AddSlider('WeaponModelOffX', {
-				Text = 'Left / right',
-				Default = 0,
-				Min = -3,
-				Max = 3,
-				Rounding = 2,
-			}):OnChanged(function(v)
-				writePartField('offset', v, 1)
-			end)
-			ModelPartBox:AddSlider('WeaponModelOffZ', {
-				Text = 'Forward / back',
-				Default = 0,
-				Min = -3,
-				Max = 3,
-				Rounding = 2,
-			}):OnChanged(function(v)
-				writePartField('offset', v, 3)
-			end)
-			ModelPartBox:AddDropdown('WeaponModelNudgeStep', {
-				Text = 'Nudge step',
-				Values = { '0.05', '0.1', '0.25', '0.5', '1' },
-				Default = '0.1',
-			})
-			ModelPartBox:AddButton('Nudge toward grip', function()
-				nudgeOffset(2, -1)
-			end)
-			ModelPartBox:AddButton('Nudge toward tip', function()
-				nudgeOffset(2, 1)
-			end)
-			ModelPartBox:AddButton('Shorter', function()
-				nudgeLength(-1)
-			end)
-			ModelPartBox:AddButton('Longer', function()
-				nudgeLength(1)
-			end)
-			ModelPartBox:AddButton('Center on handle', function()
-				local spec = selectedPartSpec()
-				if not spec then
-					return
-				end
-				if type(spec.offset) ~= 'table' then
-					spec.offset = { 0, 0, 0 }
-				end
-				spec.offset[1] = 0
-				spec.offset[3] = 0
-				bumpCustom()
-				ensureCustomPreview()
-				pushPartToUi()
-			end)
-			ModelPartBox:AddButton('Lay along blade (cylinders)', function()
-				local spec = selectedPartSpec()
-				if not spec then
-					return
-				end
-				if type(spec.rot) ~= 'table' then
-					spec.rot = { 0, 0, 0 }
-				end
-				spec.rot[1] = 0
-				spec.rot[2] = 0
-				spec.rot[3] = 90
-				bumpCustom()
-				ensureCustomPreview()
-				pushPartToUi()
-			end)
-			ModelPartBox:AddSlider('WeaponModelRotX', {
-				Text = 'Tilt',
-				Default = 0,
-				Min = -180,
-				Max = 180,
-				Rounding = 0,
-			}):OnChanged(function(v)
-				writePartField('rot', v, 1)
-			end)
-			ModelPartBox:AddSlider('WeaponModelRotY', {
-				Text = 'Twist',
-				Default = 0,
-				Min = -180,
-				Max = 180,
-				Rounding = 0,
-			}):OnChanged(function(v)
-				writePartField('rot', v, 2)
-			end)
-			ModelPartBox:AddSlider('WeaponModelRotZ', {
-				Text = 'Roll',
-				Default = 0,
-				Min = -180,
-				Max = 180,
-				Rounding = 0,
-			}):OnChanged(function(v)
-				writePartField('rot', v, 3)
-			end)
-			ModelPartBox:AddInput('WeaponModelMeshId', {
-				Text = 'Mesh id (only if shape = Mesh)',
-				Default = '',
-				Placeholder = 'rbxassetid:// or numbers',
-				Finished = true,
-				ClearTextOnFocus = false,
-				Callback = function(v)
-					writePartField('meshId', tostring(v or ''))
-				end,
-			})
-			ModelPartBox:AddInput('WeaponModelTextureId', {
-				Text = 'Texture id',
-				Default = '',
-				Placeholder = 'optional',
-				Finished = true,
-				ClearTextOnFocus = false,
-				Callback = function(v)
-					writePartField('textureId', tostring(v or ''))
-				end,
-			})
-
-			task.defer(function()
-				pushPartToUi()
-				refreshModelStatus()
-				modellerUiReady = true
-			end)
+			-- Modeller tab (custom weapon designs) was removed; custom designs stay off.
+			state.CustomEnabled = false
 
 			-- Re-apply after UI defaults settle if it was left enabled.
 			task.defer(function()
@@ -28100,8 +28236,8 @@ local ok, err = pcall(function()
 					if type(readfile) == 'function' and type(isfile) == 'function' and isfile(p) then
 						local okRead, src = pcall(readfile, p)
 						if okRead and type(src) == 'string' and src ~= '' then
-							if not string.find(src, 'weapon-aura-preview-v9', 1, true) then
-								warn('[WeaponAuraPreview] stale WeaponAuraPreview.lua (expected v9) path=', p)
+							if not string.find(src, 'weapon-aura-preview-v10', 1, true) then
+								warn('[WeaponAuraPreview] stale WeaponAuraPreview.lua (expected v10) path=', p)
 							end
 							local fn, err = (loadstring or load)(src, p)
 							if fn then
@@ -28231,47 +28367,140 @@ local ok, err = pcall(function()
 				Placeholder = '0',
 			})
 		end)()
-		StationsBox:AddButton('Open Ancient Shrine', function()
-			local fn = getgenv().SB2OpenAncientShrine
-			if type(fn) ~= 'function' then
-				Library:Notify('Shrine helper not loaded — reload PlayerTools')
-				return
+		-- Opens the blessing menu anywhere: uses the real shrine if it is loaded, otherwise an
+		-- invisible stand-in (Camera / Float / Effects) in front of you, removed when the menu closes.
+		getgenv().SB2OpenBlessMenuAnywhere = function()
+			local RS = game:GetService('ReplicatedStorage')
+			local mod = RS:FindFirstChild('CardinalClient')
+			mod = mod and mod:FindFirstChild('MainModule')
+			mod = mod and mod:FindFirstChild('Services')
+			mod = mod and mod:FindFirstChild('BlessingGear')
+			if not mod then
+				return false, 'blessing menu script not found'
 			end
-			local ok, how = fn(false)
-			if ok then
-				Library:Notify(
-					how == 'upgrade' and 'Opened Upgrade UI (crystals)' or 'Opened Ancient Shrine / Blessings UI',
-					5
-				)
+			local ok, BG = pcall(require, mod)
+			if not ok or type(BG) ~= 'table' or type(BG.Open) ~= 'function' then
+				return false, 'blessing menu script not ready'
 			end
-		end)
-		StationsBox:AddButton('Open weapon upgrade (crystals)', function()
-			local fn = getgenv().SB2OpenWeaponUpgradeUi or getgenv().SB2OpenAncientShrine
-			if type(fn) == 'function' then
-				local ok = fn(true)
-				if ok ~= false then
-					Library:Notify('Opened weapon Upgrade UI', 4)
+			if BG.IsEnabled() then
+				return true, 'already open'
+			end
+			local okW, weapon = pcall(function()
+				return require(RS.Shared.Util.GetAssetInCharacter).GetRightWeapon(LocalPlayer)
+			end)
+			if not okW or not weapon then
+				return false, 'equip a right-hand weapon first'
+			end
+			local shrine
+			for _, m in ipairs(workspace:GetDescendants()) do
+				if m:IsA('Model') and m.Name ~= 'SB2FakeShrine' and m:FindFirstChild('Camera') and m:FindFirstChild('Float')
+					and m:FindFirstChild('Effects', true)
+				then
+					shrine = m
+					break
 				end
-			else
-				openUiStation('openUpgrade', 'Upgrade')
 			end
-		end)
-		StationsBox:AddButton('Refresh shrine blessing display', function()
-			local fn = getgenv().SB2RefreshBlessingDisplay
-			if type(fn) ~= 'function' then
-				Library:Notify('Shrine helper not loaded — reload PlayerTools')
-				return
+			local fake = false
+			if not shrine then
+				local char = LocalPlayer.Character
+				local hrp = char and char:FindFirstChild('HumanoidRootPart')
+				if not hrp then
+					return false, 'no character'
+				end
+				local old = getgenv().SB2FakeShrine
+				if old then
+					pcall(function()
+						old:Destroy()
+					end)
+				end
+				local base = hrp.CFrame * CFrame.new(0, 2, -8)
+				shrine = Instance.new('Model')
+				shrine.Name = 'SB2FakeShrine'
+				local function part(name, cf)
+					local p = Instance.new('Part')
+					p.Name = name
+					p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch = true, false, false, false
+					p.Transparency = 1
+					p.Size = Vector3.new(1, 1, 1)
+					p.CFrame = cf
+					p.Parent = shrine
+				end
+				part('Float', base)
+				part('Camera', CFrame.lookAt((base * CFrame.new(0, 1.5, 9)).Position, base.Position + Vector3.new(0, 1.5, 0)))
+				local fx = Instance.new('Folder')
+				fx.Name = 'Effects'
+				fx.Parent = shrine
+				shrine.Parent = workspace
+				getgenv().SB2FakeShrine = shrine
+				fake = true
 			end
-			local ok = fn(nil, false)
-			if ok then
-				Library:Notify('Refreshed current / rolled blessing on shrine UI', 4)
+			local okO, err = pcall(BG.Open, shrine)
+			if not okO or not BG.IsEnabled() then
+				if fake then
+					pcall(function()
+						shrine:Destroy()
+					end)
+				end
+				return false, 'open failed: ' .. tostring(err)
 			end
-		end)
-		StationsBox:AddButton('Close stuck upgrade UI', function()
-			closeUpgradeUiHard()
-			Library:Notify('Closed upgrade / result overlays')
-		end)
-		StationsBox:AddLabel('Ancient Shrine: equip right-hand weapon first; hub must stream Shrine.')
+			if fake then
+				task.spawn(function()
+					while BG.IsEnabled() and shrine.Parent do
+						task.wait(1)
+					end
+					pcall(function()
+						shrine:Destroy()
+					end)
+					if getgenv().SB2FakeShrine == shrine then
+						getgenv().SB2FakeShrine = nil
+					end
+				end)
+			end
+			return true, fake and 'stand-in shrine' or 'real shrine'
+		end
+		-- Inventory lag fix (PlayerTools/InventoryLagFix.lua). Saved in PlayerTools/invlagfix.json,
+		-- which the fix itself reads on join, so this choice sticks on every account.
+		do
+			local InvMenuBox = InvTab:AddLeftGroupbox('Inventory menu')
+			local SETTING = 'PlayerTools/invlagfix.json'
+			local function savedOn()
+				if isfile and isfile(SETTING) then
+					local ok, cfg = pcall(function()
+						return game:GetService('HttpService'):JSONDecode(readfile(SETTING))
+					end)
+					if ok and type(cfg) == 'table' and cfg.enabled == false then
+						return false
+					end
+				end
+				return true
+			end
+			InvMenuBox:AddToggle('InventoryLagFix', {
+				Text = 'Inventory lag fix',
+				Default = savedOn(),
+				Tooltip = 'Faster inventory open + smooth scrolling for big inventories. Off = stock game inventory.',
+			}):OnChanged(function(v)
+				v = v == true
+				local active = getgenv().SB2InvFixLoaded ~= nil
+				pcall(writefile, SETTING, game:GetService('HttpService'):JSONEncode({ enabled = v }))
+				if v == active then
+					return
+				end
+				if v then
+					local ok, err = pcall(function()
+						local fn, cerr = loadstring(readfile('PlayerTools/InventoryLagFix.lua'), 'InventoryLagFix.lua')
+						assert(fn, cerr)
+						fn()
+					end)
+					Library:Notify(ok and 'Inventory lag fix on' or ('Inventory lag fix failed: ' .. tostring(err)), 4)
+				else
+					local fn = getgenv().SB2InvFixRestore
+					if fn then
+						pcall(fn)
+					end
+					Library:Notify('Inventory lag fix off (stock inventory)', 4)
+				end
+			end)
+		end
 
 		local UpgradeBox = InvTab:AddLeftGroupbox('Remote upgrade')
 		assert(UpgradeBox, 'Remote upgrade groupbox nil')
@@ -28915,7 +29144,7 @@ local ok, err = pcall(function()
 				if not changed then
 					stagnant += 1
 					if stagnant >= 3 then
-						return false, 'Upgrade stalled (no level change)'
+						return false, ('upgrade stalled at +%d (game did not take it: check Vel or try again)'):format(curUp)
 					end
 					task.wait(0.35)
 				else
@@ -28938,7 +29167,8 @@ local ok, err = pcall(function()
 			closeUpgradeUiHard()
 
 			if not okRun then
-				Library:Notify('Max upgrade error: ' .. tostring(errRun))
+				local why = tostring(errRun):gsub('^%[string ".-"%]:%d+: ', '')
+				Library:Notify('Max upgrade stopped: ' .. why, 8)
 				return
 			end
 
@@ -28990,7 +29220,7 @@ local ok, err = pcall(function()
 						Library:Notify(msg, okLoop and 5 or 7)
 					end
 					if not okLoop and msg then
-						error(msg)
+						error(msg, 0) -- level 0: show just the reason, not the file/line
 					end
 				end)
 
@@ -29026,6 +29256,7 @@ local ok, err = pcall(function()
 			remoteUpgradeBusy = true
 			Library:Notify(('Maxing %d equipped item(s)…'):format(#queue), 6)
 
+			local failed = {}
 			task.spawn(function()
 				local okRun, errRun = withUpgradeUiSuppressed(function()
 					for i, item in ipairs(queue) do
@@ -29042,10 +29273,11 @@ local ok, err = pcall(function()
 						)
 						local okLoop, msg = maxUpgradeItemLoop(item, Event, batchCrystals, batchScrolls)
 						if msg then
-							Library:Notify(msg, okLoop and 5 or 7)
+							Library:Notify(okLoop and msg or (item.Name .. ': ' .. msg), okLoop and 5 or 8)
 						end
 						if not okLoop then
-							error(msg or ('Stopped on ' .. item.Name))
+							-- Skip this item and keep going with the rest.
+							failed[#failed + 1] = item.Name .. ' (' .. tostring(msg or 'stopped') .. ')'
 						end
 						task.wait(0.2)
 					end
@@ -29053,7 +29285,11 @@ local ok, err = pcall(function()
 
 				finishMaxUpgradeRun(nil, 0, okRun, errRun)
 				if okRun then
-					Library:Notify('Finished maxing equipped gear', 5)
+					if #failed > 0 then
+						Library:Notify('Done, but not maxed: ' .. table.concat(failed, ', '), 10)
+					else
+						Library:Notify('Finished maxing equipped gear', 5)
+					end
 				end
 			end)
 		end)
@@ -29441,26 +29677,42 @@ local ok, err = pcall(function()
 			local labelToId = {}
 			local labels = {}
 			local token = 0
-			local function refreshList(query)
-				local ed = api()
-				table.clear(labelToId)
-				table.clear(labels)
-				if ed then
-					for _, row in ipairs(ed.list(query, 80)) do
-						labels[#labels + 1] = row.label
-						labelToId[row.label] = row.id
-					end
-				end
-				if Options.ItemEditItem then
-					Options.ItemEditItem:SetValues(labels)
-				end
-			end
+			local lastId = nil -- remembered by id: labels change (e.g. "(edited)") after Apply
 			local function selectedId()
 				local v = Options.ItemEditItem and Options.ItemEditItem.Value
 				if type(v) == 'table' then
 					v = v[1]
 				end
-				return v and labelToId[v]
+				local id = v and labelToId[v]
+				if id ~= nil then
+					lastId = id
+				end
+				return id or lastId
+			end
+			local function refreshList(query)
+				local ed = api()
+				local keep = selectedId()
+				table.clear(labelToId)
+				table.clear(labels)
+				local keepLabel = nil
+				if ed then
+					for _, row in ipairs(ed.list(query, 80)) do
+						labels[#labels + 1] = row.label
+						labelToId[row.label] = row.id
+						if keep ~= nil and tostring(row.id) == tostring(keep) then
+							keepLabel = row.label
+						end
+					end
+				end
+				if Options.ItemEditItem then
+					Options.ItemEditItem:SetValues(labels)
+					-- Keep the same item picked under its new label, so the next Apply still works.
+					if keepLabel then
+						pcall(function()
+							Options.ItemEditItem:SetValue(keepLabel)
+						end)
+					end
+				end
 			end
 			local function statsToText(list)
 				local parts = {}
@@ -29507,6 +29759,7 @@ local ok, err = pcall(function()
 				setInput('ItemEditType', ov.classname or cur.classname or '')
 				setInput('ItemEditRarity', ov.rarity or cur.rarity or '')
 				setInput('ItemEditLevel', ov.level or cur.level or '')
+				setInput('ItemEditAmount', ov.amount or cur.amount or '')
 				local merged, order = {}, {}
 				for _, e in ipairs(cur.stats or {}) do
 					merged[e[1]] = e[2]
@@ -29532,7 +29785,7 @@ local ok, err = pcall(function()
 				setInput('ItemEditStats', statsToText(rest))
 			end
 
-			EditBox:AddLabel('Only changes what YOUR inventory shows (name, type line, rarity, level, stats). Real stats are untouched. Reopen the inventory to see changes.', true)
+			EditBox:AddLabel('Only changes what YOUR inventory shows (name, type line, rarity, level, amount, stats). Real stats are untouched. Reopen the inventory to see changes.', true)
 			EditBox:AddInput('ItemEditQuery', {
 				Text = 'Name contains',
 				Default = '',
@@ -29551,7 +29804,7 @@ local ok, err = pcall(function()
 				end,
 			})
 			EditBox:AddDropdown('ItemEditItem', {
-				Text = 'Item (weapons / gear)',
+				Text = 'Item (any, incl. crystals / materials)',
 				Values = labels,
 				AllowNull = true,
 				Searchable = true,
@@ -29563,6 +29816,7 @@ local ok, err = pcall(function()
 			EditBox:AddInput('ItemEditType', { Text = 'Type line', Default = '', Placeholder = 'e.g. Limited Katana', Finished = false, ClearTextOnFocus = false, AllowEmpty = true })
 			EditBox:AddInput('ItemEditRarity', { Text = 'Rarity', Default = '', Placeholder = 'e.g. Tribute', Finished = false, ClearTextOnFocus = false, AllowEmpty = true })
 			EditBox:AddInput('ItemEditLevel', { Text = 'Level', Default = '', Finished = false, ClearTextOnFocus = false, AllowEmpty = true })
+			EditBox:AddInput('ItemEditAmount', { Text = 'Amount', Default = '', Placeholder = 'stack size, e.g. 500', Numeric = true, Finished = false, ClearTextOnFocus = false, AllowEmpty = true })
 			EditBox:AddInput('ItemEditDamage', { Text = 'Damage', Default = '', Placeholder = 'e.g. 170,412', Finished = false, ClearTextOnFocus = false, AllowEmpty = true })
 			EditBox:AddInput('ItemEditCrit', { Text = 'Crit', Default = '', Placeholder = 'e.g. 80%', Finished = false, ClearTextOnFocus = false, AllowEmpty = true })
 			EditBox:AddInput('ItemEditDefense', { Text = 'Defense', Default = '', Finished = false, ClearTextOnFocus = false, AllowEmpty = true })
@@ -29605,6 +29859,7 @@ local ok, err = pcall(function()
 					classname = val('ItemEditType'),
 					rarity = val('ItemEditRarity'),
 					level = tonumber(val('ItemEditLevel')),
+					amount = tonumber(val('ItemEditAmount')),
 					stats = stats,
 				})
 				refreshList(Options.ItemEditQuery and Options.ItemEditQuery.Value or '')
@@ -29633,10 +29888,116 @@ local ok, err = pcall(function()
 			end)
 		end)()
 
+		-- Stats editor (PlayerTools/StatsEditor.lua): change what the Stats tab's "Player Stats"
+		-- panel shows (kills, health, walkspeed, regen...). Visual only, nothing is sent.
+		;(function()
+			local SBox = InvTab:AddRightGroupbox('Stats editor')
+			if not SBox then
+				return
+			end
+			local function api()
+				local ed = getgenv().SB2StatsEditor
+				if type(ed) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/StatsEditor.lua') then
+					pcall(function()
+						local fn = (loadstring or load)(readfile('PlayerTools/StatsEditor.lua'), '=StatsEditor')
+						if fn then
+							fn()
+						end
+					end)
+					ed = getgenv().SB2StatsEditor
+				end
+				if type(ed) == 'table' then
+					pcall(ed.start)
+					return ed
+				end
+				return nil
+			end
+			local names = {}
+			local function picked()
+				local v = Options.StatEditName and Options.StatEditName.Value
+				if type(v) == 'table' then
+					v = v[1]
+				end
+				return v
+			end
+			local function refreshNames()
+				local ed = api()
+				table.clear(names)
+				for _, n in ipairs(ed and ed.names() or {}) do
+					names[#names + 1] = n
+				end
+				if Options.StatEditName then
+					Options.StatEditName:SetValues(names)
+				end
+			end
+			SBox:AddLabel('Changes what the Player Stats panel (Stats tab) shows. Only on your screen; real stats are untouched. Updates within a second.', true)
+			SBox:AddDropdown('StatEditName', {
+				Text = 'Stat',
+				Values = names,
+				AllowNull = true,
+				Callback = function()
+					local ed = api()
+					local n = picked()
+					if ed and n and Options.StatEditValue then
+						local v = ed.get(n)
+						if v == nil then
+							v = ed.current(n)
+						end
+						pcall(function()
+							Options.StatEditValue:SetValue(tostring(v or ''))
+						end)
+					end
+				end,
+			})
+			SBox:AddInput('StatEditValue', { Text = 'Shown value', Default = '', Placeholder = 'e.g. 9999999 or 500%', Finished = false, ClearTextOnFocus = false, AllowEmpty = true })
+			SBox:AddButton('Apply stat', function()
+				local ed = api()
+				local n = picked()
+				if not ed or not n then
+					Library:Notify('Pick a stat first (open the Stats tab once if the list is empty).', 4)
+					return
+				end
+				ed.set(n, tostring(Options.StatEditValue and Options.StatEditValue.Value or ''))
+				Library:Notify(n .. ' changed (visual only).', 3)
+			end)
+			SBox:AddButton('Reset stat', function()
+				local ed = api()
+				local n = picked()
+				if ed and n then
+					ed.clear(n)
+					Library:Notify(n .. ' back to real value.', 3)
+				end
+			end)
+			SBox:AddButton('Reset all stats', function()
+				local ed = api()
+				if ed then
+					ed.clearAll()
+					Library:Notify('All stat edits removed.', 3)
+				end
+			end)
+			task.delay(2, refreshNames)
+		end)()
+
 		getgenv().SB2RapidInventoryUseBuild = nil
 		getgenv().SB2RapidInventoryUseStop = nil
 		getgenv().SB2RapidInventoryUseStart = nil
 		getgenv().SB2RapidInventoryUseItem = nil
+		-- Weapon dye (PlayerTools/DyeTool.lua): apply / remove a dye on the held weapon.
+		pcall(function()
+			local p = 'PlayerTools/DyeTool.lua'
+			if type(isfile) == 'function' and isfile(p) then
+				local fn, err = (loadstring or load)(readfile(p), p)
+				if not fn then
+					warn('[DyeTool] compile failed: ', err)
+					return
+				end
+				local init = fn()
+				if type(init) == 'function' then
+					local ok, e = pcall(init, { InvTab = InvTab, Library = Library })
+					if not ok then warn('[DyeTool] init failed: ', e) end
+				end
+			end
+		end)
 	end)()
 
 	-- ── Items: snapshot Database.Items so a patch only shows NEW names ──
@@ -32748,6 +33109,58 @@ local ok, err = pcall(function()
 			end
 		end)
 
+		-- Copy the selected item's icon asset id (the long number, for downloading the
+		-- picture) or its item ID, as "id: name". Read straight from Database.Items.
+		local function selectedItemFolder()
+			local name = currentSelectedName()
+			if not name then
+				Library:Notify('Pick a search match first')
+				return nil
+			end
+			local db = game:GetService('ReplicatedStorage'):FindFirstChild('Database')
+			local items = db and db:FindFirstChild('Items')
+			local it = items and items:FindFirstChild(name)
+			if not it then
+				Library:Notify(name .. ' not found in Database.Items')
+				return nil
+			end
+			return it, name
+		end
+		SearchBox:AddButton('Copy icon id', function()
+			local it, name = selectedItemFolder()
+			if not it then
+				return
+			end
+			local icon = it:FindFirstChild('Icon')
+			local id = icon and icon:IsA('Decal') and tostring(icon.Texture):match('%d+')
+			if not id then
+				Library:Notify(name .. ' has no icon id')
+				return
+			end
+			if copyText(id .. ': ' .. name) then
+				Library:Notify('Copied ' .. id .. ': ' .. name)
+			else
+				Library:Notify('Clipboard unavailable')
+			end
+		end)
+		SearchBox:AddButton('Copy item ID', function()
+			local it, name = selectedItemFolder()
+			if not it then
+				return
+			end
+			local idv = it:FindFirstChild('ID')
+			local id = idv and idv:IsA('ValueBase') and tostring(idv.Value)
+			if not id then
+				Library:Notify(name .. ' has no item ID')
+				return
+			end
+			if copyText(id .. ': ' .. name) then
+				Library:Notify('Copied ' .. id .. ': ' .. name)
+			else
+				Library:Notify('Clipboard unavailable')
+			end
+		end)
+
 		SearchBox:AddButton('Copy wiki: selected', function()
 			local name = currentSelectedName()
 			if not name then
@@ -33061,558 +33474,109 @@ local ok, err = pcall(function()
 		end)
 	end)()
 
-	-- ── HiveMind (multi-client commander via shared workspace files) ──
-	-- Own function scope — same 200-register rule as Combat / Inventory / Items.
-	;(function()
-		local function loadHive()
-			-- Reuse a live Hive across PlayerTools soft reloads — re-loadstring was
-			-- spamming offline/online + zombie purge on every UI rebuild.
-			local existing = getgenv().SB2Hive
-			if type(existing) == 'table'
-				and type(existing.start) == 'function'
-				and type(existing.isAlive) == 'function'
-				and existing.isAlive()
-				and existing._orderRev == 6
-			then
-				return existing
-			end
-			pcall(function()
-				local old = getgenv().SB2Hive
-				if type(old) == 'table' and type(old.stop) == 'function' and old.isAlive and old.isAlive() then
-					old.stop({ leave = false })
-				end
-			end)
-			local paths = {
-				'PlayerTools/HiveMind.lua',
-				'HiveMind.lua',
-			}
-			for _, path in ipairs(paths) do
-				if type(readfile) == 'function' then
-					local okRead, src = pcall(readfile, path)
-					if okRead and type(src) == 'string' and src ~= '' then
-						local fn, err = (loadstring or load)(src, path)
-						if fn then
-							local okRun, result = pcall(fn)
-							if okRun and type(result) == 'table' then
-								return result
-							end
-						else
-							warn('[Hive] compile failed: ', err)
-						end
-					end
-				end
-			end
-			if type(getgenv().SB2Hive) == 'table' and getgenv().SB2Hive.start then
-				return getgenv().SB2Hive
-			end
-			return nil
-		end
+	-- Hive tab (HiveMind multi-client commander) removed — user asked. HiveMind.lua no longer loads.
 
-		local Hive = loadHive()
-		local HiveTab = Window:AddTab('Hive', 'share-2')
-		local HiveBox = HiveTab:AddLeftGroupbox('Hivemind')
-		local OrdersBox = HiveTab:AddRightGroupbox('Orders')
-		local TradeBox = HiveTab:AddRightGroupbox('Crystal pipeline')
-		assert(HiveBox, 'Hive groupbox nil')
-
-		if not Hive then
-			HiveBox:AddLabel('HiveMind.lua missing — put it in PlayerTools/')
-		else
-			Hive.notify = function(msg)
-				Library:Notify(tostring(msg))
-			end
-
-			local statusLabel = HiveBox:AddLabel('Status: off')
-			local peersLabel = HiveBox:AddLabel('Peers:\n(none)')
-
-			local function setLabelText(label, text)
-				pcall(function()
-					if label.SetText then
-						label:SetText(text)
-					elseif label.Text ~= nil then
-						label.Text = text
-					end
-				end)
-			end
-
-			local function refreshCommanderDropdown()
-				local names = Hive.peerNames and Hive.peerNames() or {}
-				if #names == 0 then
-					names = { LocalPlayer.Name }
-				end
-				local cmdName = Hive.commanderName and select(1, Hive.commanderName())
-				if cmdName and cmdName ~= '' and not table.find(names, cmdName) then
-					names[#names + 1] = cmdName
-					table.sort(names)
-				end
-				local opt = Options.HiveCommander
-				if type(opt) ~= 'table' then
-					return
-				end
-				Hive._syncingCommanderUi = true
-				if type(opt.SetValues) == 'function' then
-					pcall(function()
-						opt:SetValues(names)
-					end)
-				end
-				if cmdName and cmdName ~= '' and type(opt.SetValue) == 'function' and opt.Value ~= cmdName then
-					pcall(function()
-						opt:SetValue(cmdName)
-					end)
-				end
-				Hive._syncingCommanderUi = false
-			end
-
-			local function refreshHiveLabels()
-				if not Hive then
-					return
-				end
-				local alive = Hive.isAlive and Hive.isAlive()
-				local cmdName = Hive.commanderName and select(1, Hive.commanderName()) or '?'
-				local statusText = ('Status: %s | role=%s | cmd=%s | %s'):format(
-					tostring(Hive.status),
-					tostring(Hive.role),
-					tostring(cmdName),
-					alive and 'ONLINE' or 'off'
-				)
-				local peersText = 'Peers:\n' .. (Hive.peerSummary and Hive.peerSummary() or '?')
-				setLabelText(statusLabel, statusText)
-				setLabelText(peersLabel, peersText)
-				refreshCommanderDropdown()
-			end
-
-			HiveBox:AddLabel('Join hive on every client, pick the commanding account, then press an order. Others TP to that client.')
-			local hiveOptedIn = false
-			if type(Hive.fileOptedIn) == 'function' then
-				hiveOptedIn = Hive.fileOptedIn() == true
-			end
-			HiveBox:AddToggle('HiveEnabled', {
-				Text = 'Join hive',
-				Default = hiveOptedIn,
-				Tooltip = 'Off until you turn it on. Heartbeat / orders only run while Join hive is on.',
-			}):OnChanged(function(on)
-				if type(Hive.writeOptedIn) == 'function' then
-					Hive.writeOptedIn(on == true)
-				end
-				if on then
-					pcall(function()
-						Hive.start()
-						if Hive.role == 'idle' then
-							Hive.becomeWorker()
-						end
-					end)
-				else
-					pcall(function()
-						Hive.stop({ leave = true })
-					end)
-				end
-				refreshHiveLabels()
-			end)
-
-			HiveBox:AddDropdown('HiveCommander', {
-				Text = 'Commanding client',
-				Values = { LocalPlayer.Name },
-				Default = LocalPlayer.Name,
-				AllowNull = false,
-				Searchable = true,
-				Tooltip = 'Who the other clients TP / floor-hop / stack onto. Shared across all hive clients.',
-			}):OnChanged(function(name)
-				if Hive._syncingCommanderUi then
-					return
-				end
-				if not Hive.isAlive or not Hive.isAlive() then
-					return
-				end
-				local peer = Hive.peerByName and Hive.peerByName(name)
-				local userId = peer and peer.userId
-				if not userId and string.lower(tostring(name)) == string.lower(LocalPlayer.Name) then
-					userId = LocalPlayer.UserId
-				end
-				if userId then
-					Hive.setSelectedCommander(userId, name)
-				end
-				refreshHiveLabels()
-			end)
-
-			HiveBox:AddButton('This client is commander', function()
-				if type(Hive.writeOptedIn) == 'function' then
-					Hive.writeOptedIn(true)
-				end
-				if Toggles.HiveEnabled then
-					Toggles.HiveEnabled:SetValue(true)
-				end
-				if not Hive.isAlive() then
-					Hive.start()
-				end
-				Hive.claimCommander()
-				local opt = Options.HiveCommander
-				if type(opt) == 'table' and type(opt.SetValue) == 'function' then
-					pcall(function()
-						opt:SetValue(LocalPlayer.Name)
-					end)
-				end
-				refreshHiveLabels()
-			end)
-
-			HiveBox:AddButton('Refresh peers', function()
-				refreshHiveLabels()
-				Library:Notify('Peers refreshed')
-			end)
-
-			local webhookUrl, webhookOn, webhookPing = '', false, ''
-			if type(Hive.getTributeWebhook) == 'function' then
-				webhookUrl, webhookOn, webhookPing = Hive.getTributeWebhook()
-			end
-			local function readHiveOptString(name)
-				local o = Options and Options[name]
-				if type(o) ~= 'table' then
-					return ''
-				end
-				local v = o.Value
-				if type(v) == 'string' then
-					return v
-				end
-				if type(v) == 'number' then
-					return tostring(v)
-				end
-				-- Ataraxia stores toggles in Options too — never treat bool as a URL.
-				return ''
-			end
-			HiveBox:AddLabel(
-				'Tribute alerts are per Roblox account. Each person sets their own webhook + Discord ID (Developer Mode → Copy User ID).'
-			)
-			-- Input idx must differ from the toggle — Ataraxia also puts toggles in Options,
-			-- so a shared name made Test webhook read Value==true ("need a url: true").
-			HiveBox:AddInput('HiveTributeWebhookUrl', {
-				Text = 'Your Discord webhook URL',
-				Default = webhookUrl or '',
-				Placeholder = 'https://discord.com/api/webhooks/...',
-				Finished = false,
-				ClearTextOnFocus = false,
-				Callback = function(value)
-					local on = Toggles.HiveTributeWebhook and Toggles.HiveTributeWebhook.Value
-					local ping = readHiveOptString('HiveTributePing')
-					if type(Hive.setTributeWebhook) == 'function' then
-						Hive.setTributeWebhook(tostring(value or ''), on == true, tostring(ping or ''), { quiet = true })
-					end
-				end,
-			})
-			HiveBox:AddInput('HiveTributePing', {
-				Text = 'Your Discord user ID (who to ping)',
-				Default = webhookPing or '',
-				Placeholder = 'numbers only — leave blank for no ping',
-				Finished = false,
-				ClearTextOnFocus = false,
-				Callback = function(value)
-					local on = Toggles.HiveTributeWebhook and Toggles.HiveTributeWebhook.Value
-					local url = readHiveOptString('HiveTributeWebhookUrl')
-					if type(Hive.setTributeWebhook) == 'function' then
-						Hive.setTributeWebhook(tostring(url or ''), on == true, tostring(value or ''), { quiet = true })
-					end
-				end,
-			})
-			HiveBox:AddToggle('HiveTributeWebhook', {
-				Text = 'Webhook: Tribute drops',
-				Default = webhookOn == true,
-				Tooltip = 'Posts when THIS Roblox account gets a Tribute. Config is per-userId under hive/.',
-			}):OnChanged(function(on)
-				local url = readHiveOptString('HiveTributeWebhookUrl')
-				local ping = readHiveOptString('HiveTributePing')
-				if type(Hive.setTributeWebhook) == 'function' then
-					Hive.setTributeWebhook(tostring(url or ''), on == true, tostring(ping or ''))
-				elseif type(Hive.setTributeWebhookEnabled) == 'function' then
-					Hive.setTributeWebhookEnabled(on == true)
-				end
-			end)
-			HiveBox:AddButton('Test webhook', function()
-				local url = readHiveOptString('HiveTributeWebhookUrl')
-				local ping = readHiveOptString('HiveTributePing')
-				if type(Hive.testTributeWebhook) == 'function' then
-					Hive.testTributeWebhook(tostring(url or ''), tostring(ping or ''))
-				else
-					Library:Notify('Reload HiveMind for test webhook')
-				end
-			end)
-
-			OrdersBox:AddLabel('TP stacks workers on the commander. Floor hop joins their place. Stack keeps locking until Stop workers.')
-			OrdersBox:AddButton('TP others to commander', function()
-				Hive.issue('rally', {})
-				refreshHiveLabels()
-			end)
-			OrdersBox:AddButton('Teleport to commander floor', function()
-				Hive.issue('goto_floor', {})
-				refreshHiveLabels()
-			end)
-			OrdersBox:AddButton('Stack on commander', function()
-				Hive.issue('stack', {})
-				refreshHiveLabels()
-			end)
-			OrdersBox:AddButton('Stop workers', function()
-				Hive.issue('stop', {})
-				refreshHiveLabels()
-			end)
-			do
-				local resumeDefault = false
-				pcall(function()
-					resumeDefault = Toggles.SoloCombatResume and Toggles.SoloCombatResume.Value == true
-				end)
-				OrdersBox:AddToggle('HiveResumeAll', {
-					Text = 'Resume (all clients)',
-					Default = resumeDefault,
-					Tooltip = 'Turns Solo resume ON/OFF on every hive client (including this one).',
-				}):OnChanged(function(value)
-					pcall(function()
-						if type(getgenv().SB2SetSoloResume) == 'function' then
-							getgenv().SB2SetSoloResume(value == true)
-						elseif Toggles.SoloCombatResume and Toggles.SoloCombatResume.SetValue then
-							Toggles.SoloCombatResume:SetValue(value == true)
-						end
-					end)
-					if value then
-						Hive.issue('solo_resume', { on = true })
-					else
-						Hive.issue('solo_resume_off', { on = false })
-					end
-					refreshHiveLabels()
-				end)
-
-				local bossDefault = false
-				pcall(function()
-					bossDefault = Toggles.BossWaypointRoute and Toggles.BossWaypointRoute.Value == true
-				end)
-				OrdersBox:AddToggle('HiveBossRouteAll', {
-					Text = 'Boss WP route (all clients)',
-					Default = bossDefault,
-					Tooltip = 'Turns Boss WP route ON/OFF on every hive client (including this one).',
-				}):OnChanged(function(value)
-					pcall(function()
-						if type(getgenv().SB2SetBossWaypointRoute) == 'function' then
-							getgenv().SB2SetBossWaypointRoute(value == true)
-						else
-							local t = Toggles.BossWaypointRoute
-							if type(t) == 'table' and type(t.SetValue) == 'function' then
-								if t.Value == value then
-									t:SetValue(not value)
-									task.wait()
-								end
-								t:SetValue(value == true)
-							end
-						end
-					end)
-					if value then
-						Hive.issue('boss_route_on', {})
-					else
-						Hive.issue('boss_route_off', {})
-					end
-					refreshHiveLabels()
-				end)
-			end
-
-			TradeBox:AddLabel('Workers must be HERE (TP first). Commander auto-accepts hive trades.')
-			TradeBox:AddDropdown('HiveCrystalType', {
-				Text = 'Deposit type',
-				Values = {
-					'Common',
-					'Uncommon',
-					'Rare',
-					'Legendary',
-					'Tribute',
-					'Burst',
-					'Protection',
-				},
-				Default = 'Legendary',
-				AllowNull = false,
-			})
-			TradeBox:AddSlider('HiveCrystalAmount', {
-				Text = 'Amount',
-				Default = 64,
-				Min = 1,
-				Max = 400,
-				Rounding = 0,
-			})
-			TradeBox:AddToggle('HiveAcceptTrades', {
-				Text = 'Commander: accept hive trades',
-				Default = false,
-				Tooltip = 'Saved with your autoload profile — stays off after reinject if you leave it off.',
-			}):OnChanged(function(on)
-				Hive.setAcceptHiveTrades(on == true)
-			end)
-			local lastHiveDepositIssueAt = 0
-			local lastHiveDumpIssueAt = 0
-			local hiveTradeIssueBusy = false
-			local function hiveIssueDeposit(on, quiet)
-				if hiveTradeIssueBusy then
-					return
-				end
-				hiveTradeIssueBusy = true
-				pcall(function()
-					if on then
-						local rarity = Options.HiveCrystalType and Options.HiveCrystalType.Value or 'Legendary'
-						local amount = Options.HiveCrystalAmount and Options.HiveCrystalAmount.Value or 64
-						Hive.issue('deposit_crystals', {
-							rarity = rarity,
-							amount = amount,
-							persist = true,
-						}, quiet == true)
-						lastHiveDepositIssueAt = os.clock()
-					else
-						Hive.issue('deposit_crystals', { on = false }, quiet == true)
-					end
-				end)
-				hiveTradeIssueBusy = false
-			end
-			local function hiveDumpRarityMap()
-				local collect = collectMultiSkillMap
-				local raw = Options.HiveDumpRarities and Options.HiveDumpRarities.Value
-				if type(collect) == 'function' then
-					return collect(raw)
-				end
-				local map = {}
-				if type(raw) == 'table' then
-					for k, on in pairs(raw) do
-						if on == true and type(k) == 'string' then
-							map[k] = true
-						elseif type(on) == 'string' then
-							map[on] = true
-						end
-					end
-				elseif type(raw) == 'string' and raw ~= '' then
-					map[raw] = true
-				end
-				return map
-			end
-			local function hiveIssueDump(on, quiet)
-				if hiveTradeIssueBusy then
-					return
-				end
-				hiveTradeIssueBusy = true
-				pcall(function()
-					if on then
-						Hive.issue('dump_items', {
-							persist = true,
-							skipCrystals = true,
-							skipCommon = true,
-							rarities = hiveDumpRarityMap(),
-						}, quiet == true)
-						lastHiveDumpIssueAt = os.clock()
-					else
-						Hive.issue('dump_items', { on = false }, quiet == true)
-					end
-				end)
-				hiveTradeIssueBusy = false
-			end
-			TradeBox:AddToggle('HiveDepositCommander', {
-				Text = 'Workers: deposit to commander',
-				Default = false,
-				Tooltip = 'Keeps depositing the selected crystal type to the commander. Turn off to abort.',
-			}):OnChanged(function(on)
-				if on then
-					pcall(function()
-						local other = Toggles.HiveDumpItems
-						if other and other.Value == true and other.SetValue then
-							other:SetValue(false)
-						end
-					end)
-				end
-				hiveIssueDeposit(on == true)
-				refreshHiveLabels()
-			end)
-			TradeBox:AddLabel('Dump: workers send only the rarities you tick (crystals never included), then ALL worker vel (10% fee, receiver cap 1B). Pick commanding client first.')
-			TradeBox:AddDropdown('HiveDumpRarities', {
-				Text = 'Dump item rarities',
-				Values = {
-					'Common',
-					'Uncommon',
-					'Rare',
-					'Legendary',
-					'Tribute',
-					'Burst',
-					'Exotic',
-				},
-				Default = { 'Legendary', 'Tribute' },
-				Multi = true,
-				AllowNull = true,
-				Tooltip = 'Multi-select. Workers only trade items of these rarities. Crystals/protection scrolls are never dumped.',
-			}):OnChanged(function()
-				pcall(function()
-					if Toggles.HiveDumpItems and Toggles.HiveDumpItems.Value == true then
-						hiveIssueDump(false, true)
-						hiveIssueDump(true)
-					end
-				end)
-			end)
-			TradeBox:AddToggle('HiveDumpItems', {
-				Text = 'Workers: trade ALL items + vel to commander',
-				Default = false,
-				Tooltip = 'Keeps sending matching-rarity items + vel. Uses Dump item rarities. Skips crystals. Turn off to abort.',
-			}):OnChanged(function(on)
-				if on then
-					pcall(function()
-						local other = Toggles.HiveDepositCommander
-						if other and other.Value == true and other.SetValue then
-							other:SetValue(false)
-						end
-					end)
-				end
-				hiveIssueDump(on == true)
-				refreshHiveLabels()
-			end)
-
-			task.spawn(function()
-				while getgenv()[CONFIG.GenvKey] and getgenv().SB2PlayerToolsGen == CONFIG.InstanceGen do
-					task.wait(1.25)
-					local toggle = Toggles and Toggles.HiveEnabled
-					-- If the toggle object is gone (script reload), do not treat that as
-					-- an intentional leave — writing optin false was sticky-removing clients.
-					if type(toggle) ~= 'table' then
-						continue
-					end
-					local toggleOn = toggle.Value == true
-					if Hive.isAlive and Hive.isAlive() and not toggleOn then
-						pcall(function()
-							Hive.stop()
-						end)
-					end
-					if Hive.isAlive and Hive.isAlive() then
-						pcall(refreshHiveLabels)
-						pcall(function()
-							if Toggles.HiveDepositCommander and Toggles.HiveDepositCommander.Value == true then
-								if os.clock() - lastHiveDepositIssueAt > 8 then
-									hiveIssueDeposit(true, true)
-								end
-							elseif Toggles.HiveDumpItems and Toggles.HiveDumpItems.Value == true then
-								if os.clock() - lastHiveDumpIssueAt > 8 then
-									hiveIssueDump(true, true)
-								end
-							end
-						end)
-					end
-				end
-			end)
-
-			task.defer(function()
-				local toggleOn = Toggles.HiveEnabled and Toggles.HiveEnabled.Value == true
-				local opted = not Hive.fileOptedIn or Hive.fileOptedIn() == true
-				if toggleOn and opted then
-					pcall(function()
-						Hive.start()
-					end)
-					refreshHiveLabels()
-				elseif Hive.isAlive and Hive.isAlive() then
-					pcall(function()
-						Hive.stop()
-					end)
-					refreshHiveLabels()
-				end
-			end)
-
-			getgenv().SB2HiveStop = function()
-				pcall(function()
-					Hive.stop()
-				end)
+	-- Spooky Dungeon boss target rules (PlayerTools/TerrorRules.lua): masks first, no hitting
+	-- Terror while marked, Immortal tentacles skipped. Hooks shouldSkipMob via SB2MobSkipHook.
+	pcall(function()
+		if type(isfile) == 'function' and isfile('PlayerTools/TerrorRules.lua') then
+			local fn, err = (loadstring or load)(readfile('PlayerTools/TerrorRules.lua'), '=TerrorRules')
+			if fn then
+				fn()
+			else
+				warn('[TerrorRules] compile failed: ' .. tostring(err))
 			end
 		end
-	end)()
+	end)
+
+	-- Arcadia Mimic (PlayerTools/MimicAura.lua): killaura also kills the client-side Trick or Treat Mimic.
+	pcall(function()
+		if type(isfile) == 'function' and isfile('PlayerTools/MimicAura.lua') then
+			local fn, err = (loadstring or load)(readfile('PlayerTools/MimicAura.lua'), '=MimicAura')
+			if fn then
+				fn()
+			else
+				warn('[MimicAura] compile failed: ' .. tostring(err))
+			end
+		end
+	end)
+
+	-- Dungeon end (PlayerTools/DungeonEndGround.lua): rewards screen pops up -> back down to the ground.
+	pcall(function()
+		if type(isfile) == 'function' and isfile('PlayerTools/DungeonEndGround.lua') then
+			local fn, err = (loadstring or load)(readfile('PlayerTools/DungeonEndGround.lua'), '=DungeonEndGround')
+			if fn then
+				fn()
+			else
+				warn('[DungeonEndGround] compile failed: ' .. tostring(err))
+			end
+		end
+	end)
+
+	-- Spooky auto party (PlayerTools/SpookyParty.lua): start it now, before Auto retry presses
+	-- Start, instead of waiting for the UI toggle (that came ~50s after joining).
+	pcall(function()
+		if type(isfile) == 'function' and isfile('PlayerTools/SpookyParty.lua') then
+			local fn, err = (loadstring or load)(readfile('PlayerTools/SpookyParty.lua'), '=SpookyParty')
+			if fn then
+				fn()
+				local sp = getgenv().SB2SpookyParty
+				if type(sp) == 'table' and sp.saved() and not sp.on then
+					sp.set(true)
+				end
+			else
+				warn('[SpookyParty] compile failed: ' .. tostring(err))
+			end
+		end
+	end)
+
+	-- Angel's Grace wings (PlayerTools/HideAngelWings.lua): always hidden on your character.
+	pcall(function()
+		if type(isfile) == 'function' and isfile('PlayerTools/HideAngelWings.lua') then
+			local fn, err = (loadstring or load)(readfile('PlayerTools/HideAngelWings.lua'), '=HideAngelWings')
+			if fn then
+				fn()
+			else
+				warn('[HideAngelWings] compile failed: ' .. tostring(err))
+			end
+		end
+	end)
+
+	-- Equip PNGs (PlayerTools/EquipPng.lua): saves each equipped item's icon to PlayerTools/EquipPNGs.
+	pcall(function()
+		if type(isfile) == 'function' and isfile('PlayerTools/EquipPng.lua') then
+			local fn, err = (loadstring or load)(readfile('PlayerTools/EquipPng.lua'), '=EquipPng')
+			if fn then
+				fn()
+			else
+				warn('[EquipPng] compile failed: ' .. tostring(err))
+			end
+		end
+	end)
+
+	-- Walkspeed logger (PlayerTools/WalkspeedLog.lua): records the highest Stats-tab Walkspeed seen.
+	pcall(function()
+		if type(isfile) == 'function' and isfile('PlayerTools/WalkspeedLog.lua') then
+			local fn, err = (loadstring or load)(readfile('PlayerTools/WalkspeedLog.lua'), '=WalkspeedLog')
+			if fn then
+				fn()
+			else
+				warn('[WalkspeedLog] compile failed: ' .. tostring(err))
+			end
+		end
+	end)
+
+	-- Meteor Shot auto-aim (PlayerTools/MeteorAim.lua): aims every Meteor Shot at the nearest boss/mob.
+	pcall(function()
+		if type(isfile) == 'function' and isfile('PlayerTools/MeteorAim.lua') then
+			local fn, err = (loadstring or load)(readfile('PlayerTools/MeteorAim.lua'), '=MeteorAim')
+			if fn then
+				fn()
+			else
+				warn('[MeteorAim] compile failed: ' .. tostring(err))
+			end
+		end
+	end)
 
 	-- Reuse the library Settings tab (Script + Profiles). Do not add a second Script box.
 	local Settings = (Library.Tabs and Library.Tabs.Settings) or Window:AddTab('Settings', 'settings')
@@ -33661,19 +33625,7 @@ local ok, err = pcall(function()
 	HomeBox:AddLabel('Menu keybind'):AddKeyPicker('MenuKeybind', { Default = 'Home', NoUI = true })
 	Library.ToggleKeybind = Options.MenuKeybind
 
-	HomeBox:AddButton('Hide menu (same as keybind)', function()
-		if type(getgenv().SB2HidePlayerToolsMenu) == 'function' then
-			getgenv().SB2HidePlayerToolsMenu()
-		elseif type(Library.Toggle) == 'function' then
-			Library:Toggle()
-		end
-	end)
-
-	HomeBox:AddButton('Tile Roblox windows', function()
-		if type(getgenv().SB2TileRobloxWindows) == 'function' then
-			getgenv().SB2TileRobloxWindows()
-		end
-	end)
+	-- 'Hide menu' and 'Tile Roblox windows' buttons removed (user asked). Home key still hides the menu.
 
 	-- MeshForge (custom swords, swings, Tachyon pet, picker). One button: loads it, press again to unload.
 	do
@@ -33789,7 +33741,7 @@ local ok, err = pcall(function()
 	Menu:AddToggle('AutoSkipLoading', {
 		Text = 'Rejoin if stuck loading',
 		Default = LoadSkip.fileOn(),
-		Tooltip = 'IY plugin StuckLoadRejoin.iy: if the session loading screen stays up >15s, hop back to this server. Same overlay checks as before. Keep Autoexecute on.',
+		Tooltip = 'IY plugin StuckLoadRejoin.iy: if the session loading screen stays up >30s, hop back to this server. Same overlay checks as before. Keep Autoexecute on.',
 	}):OnChanged(function(value)
 		if LoadSkip.sync then
 			LoadSkip.sync(value == true, true)
@@ -33891,16 +33843,14 @@ local ok, err = pcall(function()
 			local ok = pcall(getgenv().SB2SetClearVel, true)
 			return ok
 		end
-		HomeBox:AddToggle('ClearVelChat', {
-			Text = 'Hide "Vel Obtained" chat',
-			Default = fileOn(),
-			Tooltip = 'Blocks the Vel Obtained chat spam (was part of CCI). Saved in PlayerTools/clearvel.',
-		}):OnChanged(function(value)
+		-- No toggle of its own: the one "Less lag" toggle below drives it.
+		getgenv().SB2LessLagFx = getgenv().SB2LessLagFx or {}
+		getgenv().SB2LessLagFx.ClearVelChat = function(value)
 			writeFile(value == true)
 			if not apply(value == true) and value then
 				Library:Notify('Missing PlayerTools/ClearVelChat.lua', 5)
 			end
-		end)
+		end
 		task.defer(function()
 			if fileOn() then
 				apply(true)
@@ -33963,16 +33913,14 @@ local ok, err = pcall(function()
 			local ok = pcall(getgenv().SB2SetBossFxLite, true)
 			return ok
 		end
-		HomeBox:AddToggle('BossFxLite', {
-			Text = 'Reduce boss effect lag',
-			Default = fileOn(),
-			Tooltip = 'Hides Rubricatus lightning, particles, glows and stone shards. The attacks themselves (laser line, warnings, discs, spikes) stay visible. Saved in PlayerTools/bossfxlite.',
-		}):OnChanged(function(value)
+		-- No toggle of its own: the one "Less lag" toggle below drives it.
+		getgenv().SB2LessLagFx = getgenv().SB2LessLagFx or {}
+		getgenv().SB2LessLagFx.BossFxLite = function(value)
 			writeFile(value == true)
 			if not apply(value == true) and value then
 				Library:Notify('Missing PlayerTools/BossFxLite.lua', 5)
 			end
-		end)
+		end
 		task.defer(function()
 			if fileOn() then
 				apply(true)
@@ -34023,6 +33971,61 @@ local ok, err = pcall(function()
 			end
 		end)
 	end)()
+	-- Skill press fix (PlayerTools/SkillGrace.lua): queues presses made just before a skill is
+	-- ready, and if the server drops a cast it resets the cooldown and casts again.
+	;(function()
+		if type(isfile) == 'function' and isfile('PlayerTools/SkillGrace.lua') then
+			task.spawn(function()
+				local ok, err = pcall(function()
+					local fn, cerr = (loadstring or load)(readfile('PlayerTools/SkillGrace.lua'), '=SkillGrace')
+					assert(fn, cerr)
+					fn()
+				end)
+				if not ok then
+					warn('[SkillGrace] load failed: ' .. tostring(err))
+				end
+			end)
+		end
+	end)()
+	-- Hide chosen skills from the skill bar (PlayerTools/HideSkills.lua). Saved in hidden_skills.json.
+	;(function()
+		local function loadMod()
+			if type(getgenv().SB2SetHiddenSkills) ~= 'function' and type(isfile) == 'function' and isfile('PlayerTools/HideSkills.lua') then
+				pcall(function()
+					local fn = (loadstring or load)(readfile('PlayerTools/HideSkills.lua'), '=HideSkills')
+					if fn then fn() end
+				end)
+			end
+		end
+		loadMod()
+		local names = {}
+		pcall(function()
+			for _, s in ipairs(game:GetService('ReplicatedStorage').Database.Skills:GetChildren()) do
+				names[#names + 1] = s.Name
+			end
+		end)
+		table.sort(names)
+		local saved = {}
+		pcall(function()
+			if isfile('PlayerTools/hidden_skills.json') then
+				saved = game:GetService('HttpService'):JSONDecode(readfile('PlayerTools/hidden_skills.json'))
+			end
+		end)
+		HomeBox:AddDropdown('HideBarSkills', {
+			Text = 'Hide skills from skill bar',
+			Values = names,
+			Default = saved,
+			Multi = true,
+			AllowNull = true,
+			Searchable = true,
+			Tooltip = 'Picked skills leave the bar at the bottom and your next key-bound skills move into the free slots, so you can watch the cooldowns you want. Visual only: keys and auto skill unchanged. Saved in PlayerTools/hidden_skills.json.',
+		}):OnChanged(function(value)
+			loadMod()
+			if type(getgenv().SB2SetHiddenSkills) == 'function' then
+				pcall(getgenv().SB2SetHiddenSkills, value)
+			end
+		end)
+	end)()
 	-- Hit effects / map effects lite (PlayerTools/HitFxLite.lua). Saved in hitfxlite / mapfxlite.
 	;(function()
 		local function flagPath(name)
@@ -34064,26 +34067,20 @@ local ok, err = pcall(function()
 			end
 			return false
 		end
-		HomeBox:AddToggle('HitFxLite', {
-			Text = 'Hide hit effects + damage numbers',
-			Default = fileOn('hitfxlite'),
-			Tooltip = 'Hides hit sparks and the big white Blackout soul orb (its Souls bar stays), and turns the game damage numbers off (only on your screen). Off puts them back. Saved in PlayerTools/hitfxlite.',
-		}):OnChanged(function(value)
+		-- No toggle of its own: the one "Less lag" toggle below drives it.
+		getgenv().SB2LessLagFx = getgenv().SB2LessLagFx or {}
+		getgenv().SB2LessLagFx.HitFxLite = function(value)
 			writeFlag('hitfxlite', value == true)
 			if ensureLoaded() then
 				pcall(getgenv().SB2SetHitFxLite, value == true)
-				if not value and type(getgenv().SB2EnsureDamageIndicators) == 'function' then
-					pcall(getgenv().SB2EnsureDamageIndicators, 'hit fx off')
-				end
+				pcall(getgenv().SB2SetNoKillFade, value == true)
 			elseif value then
 				Library:Notify('Missing PlayerTools/HitFxLite.lua', 5)
 			end
-		end)
-		HomeBox:AddToggle('MapFxLite', {
-			Text = 'Hide map particles',
-			Default = fileOn('mapfxlite'),
-			Tooltip = 'Turns off the map torches / smoke / glow particles, beams and trails (only on your screen). Attacks, warnings, skills, players and mobs are never touched. Saved in PlayerTools/mapfxlite.',
-		}):OnChanged(function(value)
+		end
+		-- No toggle of its own: the one "Less lag" toggle below drives it.
+		getgenv().SB2LessLagFx = getgenv().SB2LessLagFx or {}
+		getgenv().SB2LessLagFx.MapFxLite = function(value)
 			writeFlag('mapfxlite', value == true)
 			if ensureLoaded() then
 				local ok, n = pcall(getgenv().SB2SetMapFxLite, value == true)
@@ -34093,10 +34090,11 @@ local ok, err = pcall(function()
 			elseif value then
 				Library:Notify('Missing PlayerTools/HitFxLite.lua', 5)
 			end
-		end)
+		end
 		task.delay(1, function()
 			if fileOn('hitfxlite') and ensureLoaded() then
 				pcall(getgenv().SB2SetHitFxLite, true)
+				pcall(getgenv().SB2SetNoKillFade, true)
 			end
 		end)
 		-- Map parts stream in after join; switch map particles off once it has settled.
@@ -34106,6 +34104,421 @@ local ok, err = pcall(function()
 			end
 		end)
 	end)()
+	-- Dim floor lighting: lowers Lighting.ExposureCompensation and Bloom on your screen. If the game
+	-- sets either one (floor change), the new value becomes the base and the dimming is reapplied.
+	;(function()
+		local g = getgenv()
+		if type(g.SB2DimFloorOff) == 'function' then
+			pcall(g.SB2DimFloorOff)
+		end
+		local Lighting = game:GetService('Lighting')
+		local FLAG = joinPath(CONFIG.ConfigFolder, 'dimfloor')
+		local AMT = joinPath(CONFIG.ConfigFolder, 'dimflooramt')
+		local function readFile(p)
+			local ok, body = pcall(function()
+				return isfile(p) and readfile(p) or nil
+			end)
+			return ok and type(body) == 'string' and body or nil
+		end
+		local saved = readFile(FLAG)
+		local on = saved ~= nil and saved:lower():gsub('%s+', '') == 'true'
+		local amount = math.clamp(tonumber(readFile(AMT) or '') or 50, 0, 100)
+		local base = {} -- [instance] = { prop = baseValue }
+		local mine = {} -- [instance] = { prop = valueWeSet }
+		local conns = {}
+		local function target(inst, prop, b)
+			local k = amount / 100
+			if prop == 'ExposureCompensation' then
+				return b - 1.5 * k
+			elseif prop == 'Intensity' then
+				return b * (1 - 0.8 * k)
+			elseif prop == 'Brightness' then
+				if inst:IsA('ColorCorrectionEffect') then
+					return b - 0.08 * k -- less glossy: slightly darker filter
+				end
+				return b * (1 - 0.5 * k)
+			elseif prop == 'Size' then
+				return b * (1 - 0.6 * k) -- smaller bloom glow
+			elseif prop == 'Contrast' or prop == 'Saturation' then
+				return b * (1 - 0.9 * k) -- the floors' extra contrast/saturation filter
+			end
+			return b
+		end
+		local function setProp(inst, prop)
+			base[inst] = base[inst] or {}
+			mine[inst] = mine[inst] or {}
+			if base[inst][prop] == nil then
+				base[inst][prop] = inst[prop]
+			end
+			local v = target(inst, prop, base[inst][prop])
+			mine[inst][prop] = v
+			pcall(function()
+				inst[prop] = v
+			end)
+		end
+		local function track(inst, prop)
+			setProp(inst, prop)
+			conns[#conns + 1] = inst:GetPropertyChangedSignal(prop):Connect(function()
+				if not on then
+					return
+				end
+				local cur = inst[prop]
+				local m = mine[inst] and mine[inst][prop]
+				if m == nil or math.abs(cur - m) > 1e-4 then
+					-- the game changed it: new base, dim again
+					base[inst][prop] = cur
+					setProp(inst, prop)
+				end
+			end)
+		end
+		local function bloomOf(c)
+			return c:IsA('BloomEffect')
+		end
+		local function restore()
+			for _, c in ipairs(conns) do
+				pcall(function()
+					c:Disconnect()
+				end)
+			end
+			table.clear(conns)
+			for inst, props in pairs(base) do
+				for prop, v in pairs(props) do
+					pcall(function()
+						if inst.Parent then
+							inst[prop] = v
+						end
+					end)
+				end
+			end
+			table.clear(base)
+			table.clear(mine)
+		end
+		local function apply()
+			restore()
+			if not on then
+				return
+			end
+			track(Lighting, 'ExposureCompensation')
+			track(Lighting, 'Brightness')
+			local function trackFx(c)
+				if bloomOf(c) then
+					track(c, 'Intensity')
+					track(c, 'Size')
+				elseif c:IsA('ColorCorrectionEffect') and not c.Name:find('Vignette') then
+					-- less glossy: tone down the floor's colour filter (not the health/vignette ones)
+					track(c, 'Contrast')
+					track(c, 'Saturation')
+				end
+			end
+			for _, c in ipairs(Lighting:GetChildren()) do
+				trackFx(c)
+			end
+			conns[#conns + 1] = Lighting.ChildAdded:Connect(function(c)
+				if on then
+					task.defer(trackFx, c)
+				end
+			end)
+		end
+		g.SB2DimFloorOff = function()
+			on = false
+			restore()
+		end
+		HomeBox:AddToggle('DimFloorLight', {
+			Text = 'Dim floor lighting',
+			Default = on,
+			Tooltip = 'Less glossy: turns down exposure, brightness, bloom glow and the floor colour filter (contrast / saturation). Only on your screen; off restores the normal lighting.',
+		}):OnChanged(function(value)
+			on = value == true
+			pcall(writefile, FLAG, on and 'true' or 'false')
+			apply()
+		end)
+		HomeBox:AddSlider('DimFloorAmount', {
+			Text = 'Dim amount',
+			Default = amount,
+			Min = 0,
+			Max = 100,
+			Rounding = 0,
+			Suffix = '%',
+		}):OnChanged(function(value)
+			amount = math.clamp(tonumber(value) or 50, 0, 100)
+			pcall(writefile, AMT, tostring(amount))
+			if on then
+				for inst, props in pairs(base) do
+					for prop in pairs(props) do
+						setProp(inst, prop)
+					end
+				end
+			end
+		end)
+		if on then
+			task.defer(apply)
+		end
+	end)()
+	-- Other players' weapon swing trails (workspace.CharacterItems.<UserId>...Trail). Only on your
+	-- screen; your own weapon keeps its trails. Driven by the "Less lag" toggle.
+	;(function()
+		local g = getgenv()
+		if type(g.SB2OtherTrailsOff) == 'function' then
+			pcall(g.SB2OtherTrailsOff)
+		end
+		local FLAG = joinPath(CONFIG.ConfigFolder, 'othertrails')
+		local function writeFlag(_, on)
+			pcall(writefile, FLAG, on and 'true' or 'false')
+		end
+		local function fileOn()
+			local ok, body = pcall(function()
+				return isfile(FLAG) and readfile(FLAG) or nil
+			end)
+			return ok and type(body) == 'string' and body:lower():gsub('%s+', '') == 'true'
+		end
+		local myId = tostring(LocalPlayer.UserId)
+		local hidden = {} -- [Trail] = { wasEnabled, conn }
+		local conns = {}
+		local function isOthers(trail)
+			local CI = workspace:FindFirstChild('CharacterItems')
+			if not CI or not trail:IsDescendantOf(CI) then
+				return false
+			end
+			local node = trail
+			while node and node.Parent ~= CI do
+				node = node.Parent
+			end
+			return node ~= nil and node.Name ~= myId
+		end
+		local function hide(trail)
+			if hidden[trail] or not trail:IsA('Trail') or not isOthers(trail) then
+				return
+			end
+			local rec = { was = trail.Enabled }
+			hidden[trail] = rec
+			trail.Enabled = false
+			-- the game may switch it back on mid-swing
+			rec.conn = trail:GetPropertyChangedSignal('Enabled'):Connect(function()
+				if trail.Enabled then
+					rec.was = true
+					trail.Enabled = false
+				end
+			end)
+			rec.gone = trail.AncestryChanged:Connect(function(_, parent)
+				if not parent then
+					if rec.conn then rec.conn:Disconnect() end
+					if rec.gone then rec.gone:Disconnect() end
+					hidden[trail] = nil
+				end
+			end)
+		end
+		local function stop()
+			for _, c in ipairs(conns) do
+				pcall(function() c:Disconnect() end)
+			end
+			table.clear(conns)
+			for trail, rec in pairs(hidden) do
+				pcall(function()
+					rec.conn:Disconnect()
+					rec.gone:Disconnect()
+					if trail.Parent then
+						trail.Enabled = rec.was
+					end
+				end)
+			end
+			table.clear(hidden)
+		end
+		local function start()
+			stop()
+			local CI = workspace:FindFirstChild('CharacterItems')
+			if not CI then
+				-- folder not there yet: wait for it
+				conns[#conns + 1] = workspace.ChildAdded:Connect(function(c)
+					if c.Name == 'CharacterItems' then
+						start()
+					end
+				end)
+				return 0
+			end
+			for _, d in ipairs(CI:GetDescendants()) do
+				if d:IsA('Trail') then
+					hide(d)
+				end
+			end
+			conns[#conns + 1] = CI.DescendantAdded:Connect(function(d)
+				if d:IsA('Trail') then
+					task.defer(hide, d)
+				end
+			end)
+			local n = 0
+			for _ in pairs(hidden) do
+				n += 1
+			end
+			return n
+		end
+		g.SB2OtherTrailsOff = stop
+		g.SB2LessLagFx = g.SB2LessLagFx or {}
+		g.SB2LessLagFx.OtherTrails = function(value)
+			writeFlag('othertrails', value == true)
+			if value then
+				start()
+			else
+				stop()
+			end
+		end
+		task.delay(2, function()
+			if fileOn('othertrails') then
+				start()
+			end
+		end)
+	end)()
+	-- One toggle for all of them: hit effects + damage numbers, map particles, "Vel Obtained" chat,
+	-- boss effects, other players' swing trails.
+	;(function()
+		local flags = { 'hitfxlite', 'mapfxlite', 'clearvel', 'bossfxlite', 'othertrails' }
+		local function anyOn()
+			for _, f in ipairs(flags) do
+				local p = joinPath(CONFIG.ConfigFolder, f)
+				local ok, body = pcall(function()
+					return isfile(p) and readfile(p) or nil
+				end)
+				if ok and type(body) == 'string' and tostring(body):lower():gsub('%s+', '') == 'true' then
+					return true
+				end
+			end
+			return false
+		end
+		HomeBox:AddToggle('LessLagFx', {
+			Text = 'Less lag (hide effects + Vel chat)',
+			Default = anyOn(),
+			Tooltip = 'One switch for: hit sparks, the mob death effect (bodies vanish instead of fading and shattering), map particles / grass, glossy map textures (like graphics level 1), the "Vel Obtained" chat spam, Rubricatus lightning / particles (attacks and warnings stay visible), and the weapon swing trails of other players. Only on your screen.',
+		}):OnChanged(function(value)
+			for _, name in ipairs({ 'HitFxLite', 'MapFxLite', 'ClearVelChat', 'BossFxLite', 'OtherTrails' }) do
+				local h = getgenv().SB2LessLagFx and getgenv().SB2LessLagFx[name]
+				if type(h) == 'function' then
+					local ok, err = pcall(h, value == true)
+					if not ok then
+						warn('[LessLagFx] ' .. name .. ': ' .. tostring(err))
+					end
+				end
+			end
+		end)
+		-- Damage numbers have their own toggle (saved in PlayerTools/dmgnumoff).
+		local DMG_FLAG = joinPath(CONFIG.ConfigFolder, 'dmgnumoff')
+		local function dmgSaved()
+			local ok, body = pcall(function()
+				return isfile(DMG_FLAG) and readfile(DMG_FLAG) or nil
+			end)
+			if ok and type(body) == 'string' then
+				return tostring(body):lower():gsub('%s+', '') == 'true'
+			end
+			-- first run: keep what the old combined toggle did
+			local ok2, old = pcall(function()
+				local p = joinPath(CONFIG.ConfigFolder, 'hitfxlite')
+				return isfile(p) and readfile(p) or nil
+			end)
+			return ok2 and type(old) == 'string' and tostring(old):lower():gsub('%s+', '') == 'true'
+		end
+		local function dmgApply(on)
+			if type(getgenv().SB2SetDmgNumbersOff) ~= 'function' and type(isfile) == 'function' and isfile('PlayerTools/HitFxLite.lua') then
+				pcall(function()
+					local fn = (loadstring or load)(readfile('PlayerTools/HitFxLite.lua'), '=HitFxLite')
+					if fn then fn() end
+				end)
+			end
+			if type(getgenv().SB2SetDmgNumbersOff) == 'function' then
+				pcall(getgenv().SB2SetDmgNumbersOff, on == true)
+			end
+			if not on and type(getgenv().SB2EnsureDamageIndicators) == 'function' then
+				pcall(getgenv().SB2EnsureDamageIndicators, 'damage numbers toggle off')
+			end
+		end
+		HomeBox:AddToggle('HideDmgNumbers', {
+			Text = 'Hide damage numbers',
+			Default = dmgSaved(),
+			Tooltip = 'Turns the floating damage numbers off (only on your screen). Saved in PlayerTools/dmgnumoff.',
+		}):OnChanged(function(value)
+			if type(writefile) == 'function' then
+				pcall(writefile, DMG_FLAG, value and 'true' or 'false')
+			end
+			dmgApply(value == true)
+		end)
+		task.delay(1.5, function()
+			if dmgSaved() then
+				dmgApply(true)
+			end
+		end)
+	end)()
+	-- Flatten area: cuts the terrain flat at your feet in a 320x320 square and lays a Studio baseplate there
+	-- (only on your screen). The terrain is backed up first; Restore ground puts it back. Pressing Flatten
+	-- again restores the old spot first, then flattens where you stand now.
+	do
+		local FLAT_SIZE, FLAT_UP, FLAT_DOWN = 320, 70, 8
+		local function restoreFlat()
+			local b = getgenv().SB2FlatBackup
+			if b then
+				pcall(function()
+					workspace.Terrain:PasteRegion(b.copy, b.corner, true)
+				end)
+			end
+			local bp = workspace:FindFirstChild('SB2LocalBaseplate')
+			if bp then
+				bp:Destroy()
+			end
+			getgenv().SB2FlatBackup = nil
+			return b ~= nil
+		end
+		local function flattenHere()
+			local lp = game:GetService('Players').LocalPlayer
+			local root = lp.Character and lp.Character:FindFirstChild('HumanoidRootPart')
+			assert(root, 'no character')
+			restoreFlat()
+			local T = workspace.Terrain
+			local rp = RaycastParams.new()
+			rp.FilterType = Enum.RaycastFilterType.Exclude
+			rp.FilterDescendantsInstances = { lp.Character, workspace.CurrentCamera, workspace:FindFirstChild('CharacterItems') }
+			local hit = workspace:Raycast(root.Position, Vector3.new(0, -30, 0), rp)
+			local gy = hit and hit.Position.Y or (root.Position.Y - 3)
+			local c = Vector3.new(root.Position.X, gy, root.Position.Z)
+			local function vox(v)
+				return Vector3int16.new(math.floor(v.X / 4), math.floor(v.Y / 4), math.floor(v.Z / 4))
+			end
+			local vlo = vox(Vector3.new(c.X - FLAT_SIZE / 2, gy - FLAT_DOWN, c.Z - FLAT_SIZE / 2))
+			local vhi = vox(Vector3.new(c.X + FLAT_SIZE / 2, gy + FLAT_UP, c.Z + FLAT_SIZE / 2))
+			getgenv().SB2FlatBackup = { copy = T:CopyRegion(Region3int16.new(vlo, vhi)), corner = vlo }
+			-- cut from inside the plate upward so no smoothed dirt pokes through its top
+			local bottom = gy - 3.5
+			T:FillBlock(CFrame.new(c.X, (bottom + gy + FLAT_UP) / 2, c.Z), Vector3.new(FLAT_SIZE, gy + FLAT_UP - bottom, FLAT_SIZE), Enum.Material.Air)
+			local p = Instance.new('Part')
+			p.Name = 'SB2LocalBaseplate'
+			p.Anchored = true
+			p.Locked = true
+			p.Size = Vector3.new(FLAT_SIZE, 4, FLAT_SIZE)
+			p.CFrame = CFrame.new(c - Vector3.new(0, 2, 0))
+			p.Color = Color3.fromRGB(91, 93, 105)
+			p.Material = Enum.Material.Plastic
+			p.TopSurface = Enum.SurfaceType.Smooth
+			p.BottomSurface = Enum.SurfaceType.Smooth
+			local tex = Instance.new('Texture')
+			tex.Texture = 'rbxassetid://6372755229'
+			tex.Face = Enum.NormalId.Top
+			tex.StudsPerTileU = 8
+			tex.StudsPerTileV = 8
+			tex.Color3 = Color3.new(0, 0, 0)
+			tex.Transparency = 0.8
+			tex.Parent = p
+			p.Parent = workspace
+		end
+		getgenv().SB2FlattenHere = flattenHere
+		getgenv().SB2RestoreFlat = restoreFlat
+		HomeBox:AddButton('Flatten area (baseplate)', function()
+			local ok, err = pcall(flattenHere)
+			pcall(function()
+				Library:Notify(ok and 'Flattened 320x320 here (only you see it)' or ('Flatten failed: ' .. tostring(err)), 4)
+			end)
+		end)
+		HomeBox:AddButton('Restore ground', function()
+			local had = restoreFlat()
+			pcall(function()
+				Library:Notify(had and 'Ground restored' or 'Nothing to restore', 3)
+			end)
+		end)
+	end
 	-- Inventory themes removed (PlayerTools/InventoryThemes.lua is no longer loaded).
 	Menu:AddButton('Rejoin stuck loading now', function()
 		if LoadSkip.overlayUp() then
@@ -34193,7 +34606,10 @@ local ok, err = pcall(function()
 			pcall(function()
 				local mine = liveOwnProfile and liveOwnProfile() or Profile
 				if RequiredServices.InventoryUI and mine then
-					debug.setupvalue(RequiredServices.InventoryUI.GetInventoryData, 2, mine)
+					local fixO = getgenv().SB2InvFixOrig
+					local target = (fixO and type(fixO.GetInventoryData) == 'function') and fixO.GetInventoryData
+						or RequiredServices.InventoryUI.GetInventoryData
+					debug.setupvalue(target, 2, mine)
 				end
 			end)
 		end
@@ -36786,6 +37202,18 @@ end
 		pcall(function()
 			if isfile('PlayerTools/BlessReroll.lua') then
 				local fn = (loadstring or load)(readfile('PlayerTools/BlessReroll.lua'), '=BlessReroll')
+				if fn then
+					fn()
+				end
+			end
+		end)
+	end)
+
+	-- Delete any inventory item, even ones the game hides Delete for (button on the inventory).
+	task.spawn(function()
+		pcall(function()
+			if isfile('PlayerTools/ItemDelete.lua') then
+				local fn = (loadstring or load)(readfile('PlayerTools/ItemDelete.lua'), '=ItemDelete')
 				if fn then
 					fn()
 				end

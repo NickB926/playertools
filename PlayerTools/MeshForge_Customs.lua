@@ -503,8 +503,840 @@ M.customs['Phoenix Ascendant'] = function()
 	return list
 end
 
+-- Orrery hilts, shared by both Celestial Orrerys (pick with getgenv().MFOrreryHilt; list in M.orreryHilts).
+-- The classic Orrery keeps its own original hilt for 'Classic'.
+function M.buildOrreryHilt(want, list, sky, star)
+	-- ---------- hilt (pick with getgenv().MFOrreryHilt; see M.orreryHilts) ----------
+	local HILTS = {}
+	local function add(b) list[#list + 1] = b; return b end
+	-- Classic: swept quillons with star points, banded grip, black hole pommel with an accretion disk
+	HILTS['Classic'] = function()
+		for _, s in ipairs({ 1, -1 }) do
+			local arc = { V(0.15, 1.3), V(0.5, 1.18), V(0.82, 1.3), V(0.98, 1.55) }
+			if s < 0 then arc = mirrorX(arc) end
+			sky:tube(arc, { { 0, 0.07 }, { 1, 0.01 } }, C(22, 18, 64), { seg = 8, d = 0.5, sub = 6 })
+			local e = {}
+			for i, p in ipairs(arc) do e[i] = p + Vector3.new(0, 0.035, 0.03) end
+			star:tube(e, { { 0, 0.016 }, { 1, 0 } }, C(220, 200, 255), { seg = 4, d = 0.5 })
+			star:gem(arc[4] + Vector3.new(0, 0.04, 0), 0.05, 0.05, 0.05, C(255, 255, 255))
+		end
+		sky:tube({ V(0, 1.25), V(0, 0.2), V(0, -1.0) }, 0.11, C(12, 10, 40), { seg = 10, d = 0.85 })
+		for yb = -0.8, 1.0, 0.3 do torus(star, V(0, yb, 0), 0.115, 0.01, 16, 4, C(200, 170, 255)) end
+		local BH = V(0, -1.25, 0)
+		sphere(sky, BH, 0.12, C(2, 2, 6), 8, 10)
+		local ring = add(M.newBuilder(Enum.Material.Neon))
+		torus(ring, BH, 0.135, 0.008, 28, 4, C(255, 240, 220))
+		local disk = add(M.newBuilder(Enum.Material.Neon))
+		disk.anim = 'spin'; disk.speed = 3.2; disk.tilt = CFrame.Angles(math.rad(70), 0, math.rad(20))
+		for k = 0, 3 do
+			torus(disk, BH, 0.17 + k * 0.045, 0.012 - k * 0.002, 32, 4, { { 0, C(255, 250, 220) }, { 0.3, C(255, 170, 60) }, { 0.7, C(255, 90, 40) }, { 1, C(255, 250, 220) } })
+		end
+	end
+	-- Crescent Moon: a big pale crescent cradles the solar system, silver-wrapped violet grip, full moon pommel
+	HILTS['Crescent Moon'] = function()
+		local moon = add(M.newBuilder(Enum.Material.SmoothPlastic))
+		local glow = add(M.newBuilder(Enum.Material.Neon)); glow.transparency = 0.25
+		-- the crescent: thick in the middle, horns curling up past the sun
+		local arc = {}
+		for i = 0, 16 do
+			local a = math.rad(-80 + i * 10) -- -80..80 around the bottom
+			arc[#arc + 1] = V(math.sin(a) * 0.95, 1.55 - math.cos(a) * 0.42 + (math.abs(math.sin(a)) ^ 3) * 0.35, 0)
+		end
+		moon:tube(arc, { { 0, 0.012 }, { 0.2, 0.06 }, { 0.5, 0.1 }, { 0.8, 0.06 }, { 1, 0.012 } },
+			{ { 0, C(250, 250, 255) }, { 0.5, C(200, 205, 225) }, { 1, C(250, 250, 255) } }, { seg = 10, d = 0.55, sub = 4 })
+		local rim = {}
+		for i, p in ipairs(arc) do rim[i] = p + Vector3.new(0, -0.07 * math.cos(math.rad(-80 + (i - 1) * 10)), 0.045) end
+		glow:tube(rim, { { 0, 0 }, { 0.5, 0.018 }, { 1, 0 } }, C(190, 210, 255), { seg = 4, d = 0.5 })
+		-- craters dotted along the crescent
+		for _, i in ipairs({ 6, 8, 9, 11, 12 }) do moon:gem(arc[i] + Vector3.new(0, 0, 0.07), 0.025, 0.025, 0.012, C(160, 165, 190)) end
+		for _, i in ipairs({ 1, 17 }) do star:gem(arc[i] + Vector3.new(0, 0.05, 0), 0.04, 0.06, 0.04, C(255, 255, 255)) end
+		-- grip: deep violet with a silver spiral wrap
+		sky:tube({ V(0, 1.2), V(0, 0.2), V(0, -1.0) }, 0.1, C(40, 18, 80), { seg = 10, d = 0.85 })
+		local wrap = {}
+		for i = 0, 60 do
+			local y = 1.1 - i * 0.034; local a = i * 0.55
+			wrap[#wrap + 1] = Vector3.new(math.cos(a) * 0.105, y, math.sin(a) * 0.105)
+		end
+		moon:tube(wrap, 0.012, C(225, 230, 245), { seg = 4, d = 0.5 })
+		-- full moon pommel with a halo
+		local MP = V(0, -1.28, 0)
+		sphere(moon, MP, 0.16, { { 0, C(245, 245, 255) }, { 1, C(170, 175, 200) } }, 9, 12)
+		for _, o in ipairs({ { 0.07, 0.05, 0.12 }, { -0.08, -0.03, 0.11 }, { 0.02, -0.09, 0.12 }, { -0.04, 0.09, 0.12 } }) do
+			moon:gem(MP + Vector3.new(o[1], o[2], o[3]), 0.03, 0.03, 0.015, C(140, 145, 170))
+		end
+		local halo = add(M.newBuilder(Enum.Material.Neon)); halo.transparency = 0.55
+		halo.anim = 'swell'; halo.speed = 1.4; halo.amp = 0.12
+		local from = #halo.verts + 1
+		torus(halo, MP, 0.24, 0.012, 32, 4, C(200, 215, 255))
+		xform(halo, from, MP, CFrame.Angles(math.rad(90), 0, 0))
+	end
+	-- Comet Tails: two blazing comets trail down from the guard and hug the grip, quasar pommel with jets
+	HILTS['Comet Tails'] = function()
+		local tail = add(M.newBuilder(Enum.Material.Neon)); tail.transparency = 0.15
+		tail.anim = 'pulse'; tail.speed = 3; tail.amp = 0.03
+		for _, s in ipairs({ 1, -1 }) do
+			local arc = { V(0.12, 1.32), V(0.55, 1.4), V(0.85, 1.2), V(0.78, 0.7), V(0.48, 0.2), V(0.22, -0.3) }
+			if s < 0 then arc = mirrorX(arc) end
+			sky:tube(arc, { { 0, 0.065 }, { 0.3, 0.06 }, { 1, 0.008 } }, C(18, 30, 70), { seg = 8, d = 0.5, sub = 6 })
+			local e = {}
+			for i, p in ipairs(arc) do e[i] = p + Vector3.new(0, 0, 0.045) end
+			tail:tube(e, { { 0, 0.04 }, { 0.35, 0.025 }, { 1, 0 } },
+				{ { 0, C(255, 255, 255) }, { 0.25, C(140, 240, 255) }, { 0.7, C(60, 140, 255) }, { 1, C(120, 60, 255) } }, { seg = 5, d = 0.5, sub = 4 })
+			-- comet head
+			star:gem(arc[2] + Vector3.new(0, 0.02, 0.05), 0.09, 0.09, 0.09, C(255, 255, 255))
+		end
+		-- grip: night blue with glowing teal bands
+		sky:tube({ V(0, 1.25), V(0, 0.2), V(0, -1.0) }, 0.105, C(10, 18, 44), { seg = 10, d = 0.85 })
+		for yb = -0.85, 1.05, 0.38 do torus(tail, V(0, yb, 0), 0.11, 0.014, 16, 4, C(110, 230, 255)) end
+		-- quasar pommel: blinding core, spinning disk, two jets shooting out along the hilt line
+		local QP = V(0, -1.25, 0)
+		local core = add(M.newBuilder(Enum.Material.Neon))
+		core.anim = 'pulse'; core.speed = 5; core.amp = 0.12
+		sphere(core, QP, 0.1, { { 0, C(255, 255, 255) }, { 1, C(150, 230, 255) } }, 8, 10)
+		local disk = add(M.newBuilder(Enum.Material.Neon)); disk.transparency = 0.2
+		disk.anim = 'spin'; disk.speed = 4; disk.tilt = CFrame.Angles(0, 0, math.rad(12))
+		for k = 0, 2 do torus(disk, QP, 0.15 + k * 0.05, 0.014 - k * 0.003, 32, 4, { { 0, C(150, 240, 255) }, { 0.5, C(120, 90, 255) }, { 1, C(150, 240, 255) } }) end
+		local jet = add(M.newBuilder(Enum.Material.Neon)); jet.transparency = 0.35
+		jet.anim = 'swell'; jet.speed = 3.2; jet.amp = 0.2
+		jet:tube({ QP, QP - Vector3.new(0, 0.55, 0) }, { { 0, 0.045 }, { 1, 0 } }, { { 0, C(255, 255, 255) }, { 1, C(90, 160, 255) } }, { seg = 6, d = 0.5 })
+	end
+	-- Astrolabe: a golden armillary of spinning rings around the solar system, gold crossbar, sapphire pommel
+	HILTS['Astrolabe'] = function()
+		local gold = add(M.newBuilder(Enum.Material.Metal))
+		local GOLD = { { 0, C(255, 225, 130) }, { 0.5, C(200, 150, 50) }, { 1, C(255, 225, 130) } }
+		local H = V(0, 1.5, 0)
+		for k, tl in ipairs({ CFrame.Angles(math.rad(90), 0, 0), CFrame.Angles(math.rad(90), math.rad(60), 0), CFrame.Angles(math.rad(25), 0, math.rad(70)) }) do
+			local r = add(M.newBuilder(Enum.Material.Metal))
+			r.anim = 'spin'; r.speed = (k % 2 == 0 and -1 or 1) * (0.6 + k * 0.35); r.tilt = tl
+			torus(r, H, 1.22 + k * 0.06, 0.018, 64, 4, GOLD)
+			-- degree ticks on each ring
+			for i = 0, 11 do
+				local a = i / 12 * math.pi * 2
+				r:gem(H + Vector3.new(math.cos(a) * (1.22 + k * 0.06), 0, math.sin(a) * (1.22 + k * 0.06)), 0.03, 0.03, 0.03, C(255, 240, 180))
+			end
+		end
+		-- crossbar with star-tipped ends and a gold collar under the guard
+		gold:tube({ V(-1.05, 1.22), V(-0.4, 1.17), V(0.4, 1.17), V(1.05, 1.22) }, { { 0, 0.03 }, { 0.5, 0.075 }, { 1, 0.03 } }, GOLD, { seg = 8, d = 0.5, sub = 4 })
+		for _, s in ipairs({ 1, -1 }) do
+			star:gem(V(1.12 * s, 1.24), 0.08, 0.08, 0.04, C(255, 245, 200))
+			star:gem(V(1.12 * s, 1.24), 0.03, 0.14, 0.03, C(255, 255, 255))
+		end
+		torus(gold, V(0, 1.12, 0), 0.13, 0.03, 20, 6, GOLD)
+		-- grip: lapis blue with gold wire
+		sky:tube({ V(0, 1.1), V(0, 0.2), V(0, -1.0) }, 0.1, C(20, 40, 120), { seg = 10, d = 0.85 })
+		local wrap = {}
+		for i = 0, 64 do local y = 1.05 - i * 0.031; local a = i * 0.6; wrap[#wrap + 1] = Vector3.new(math.cos(a) * 0.104, y, math.sin(a) * 0.104) end
+		gold:tube(wrap, 0.01, C(240, 200, 100), { seg = 4, d = 0.5 })
+		torus(gold, V(0, -1.02, 0), 0.12, 0.028, 20, 6, GOLD)
+		-- sapphire pommel caged in two small gold rings
+		local SP = V(0, -1.27, 0)
+		local gem = add(M.newBuilder(Enum.Material.Neon)); gem.anim = 'pulse'; gem.speed = 2; gem.amp = 0.05
+		sphere(gem, SP, 0.12, { { 0, C(140, 200, 255) }, { 1, C(30, 70, 220) } }, 8, 10)
+		local cage = add(M.newBuilder(Enum.Material.Metal)); cage.anim = 'spin'; cage.speed = 1.8; cage.tilt = CFrame.Angles(0, 0, math.rad(20))
+		local f1 = #cage.verts + 1
+		torus(cage, SP, 0.15, 0.012, 28, 4, GOLD); xform(cage, f1, SP, CFrame.Angles(math.rad(90), 0, 0))
+		local f2 = #cage.verts + 1
+		torus(cage, SP, 0.15, 0.012, 28, 4, GOLD); xform(cage, f2, SP, CFrame.Angles(math.rad(90), math.rad(90), 0))
+		gold:gem(SP - Vector3.new(0, 0.17, 0), 0.04, 0.08, 0.04, C(255, 225, 130))
+	end
+	-- Supernova: a starburst of jagged light rays bursting from behind the sun, ember grip, collapsing star pommel
+	HILTS['Supernova'] = function()
+		local burst = add(M.newBuilder(Enum.Material.Neon))
+		burst.anim = 'pulse'; burst.speed = 2.6; burst.amp = 0.07
+		local H = V(0, 1.45, -0.03)
+		local RAY = { { 0, C(255, 255, 235) }, { 0.35, C(255, 190, 80) }, { 0.75, C(255, 70, 50) }, { 1, C(160, 30, 120) } }
+		for i = 0, 13 do
+			local a = i / 14 * math.pi * 2 + 0.11
+			local len = (i % 2 == 0) and 1.15 or 0.7
+			if math.abs(math.cos(a)) > 0.9 and math.sin(a) > 0 then len = 0.45 end -- keep the blade side short
+			local d = Vector3.new(math.sin(a), math.cos(a), 0)
+			burst:tube({ H + d * 0.15, H + d * (0.15 + len * 0.5) + Vector3.new(d.Y, -d.X, 0) * 0.04, H + d * (0.15 + len) }, { { 0, 0.05 }, { 1, 0 } }, RAY, { seg = 4, d = 0.5 })
+		end
+		local shell = add(M.newBuilder(Enum.Material.Neon)); shell.transparency = 0.6
+		shell.anim = 'swell'; shell.speed = 1.2; shell.amp = 0.3
+		local f = #shell.verts + 1
+		torus(shell, H, 0.62, 0.02, 48, 4, C(255, 140, 70)); xform(shell, f, H, CFrame.Angles(math.rad(90), 0, 0))
+		-- grip: charred black with glowing ember cracks
+		sky:tube({ V(0, 1.25), V(0, 0.2), V(0, -1.0) }, 0.105, C(16, 8, 10), { seg = 10, d = 0.85 })
+		for yb = -0.9, 1.1, 0.25 do torus(burst, V(0, yb, 0), 0.108, 0.008, 16, 4, C(255, 110 + (yb + 1) * 50, 40)) end
+		-- collapsing star pommel: white-hot core inside a pulsing red giant shell, with flare spikes
+		local SP = V(0, -1.27, 0)
+		local core = add(M.newBuilder(Enum.Material.Neon)); core.anim = 'pulse'; core.speed = 6; core.amp = 0.15
+		sphere(core, SP, 0.09, C(255, 255, 240), 8, 10)
+		local giant = add(M.newBuilder(Enum.Material.Neon)); giant.transparency = 0.5
+		giant.anim = 'swell'; giant.speed = 2; giant.amp = 0.25
+		sphere(giant, SP, 0.17, { { 0, C(255, 160, 60) }, { 1, C(220, 40, 60) } }, 8, 10)
+		for i = 0, 5 do
+			local a = i / 6 * math.pi * 2
+			local d = Vector3.new(math.cos(a), math.sin(a) * 0.6 - 0.3, math.sin(a) * 0.5).Unit
+			burst:tube({ SP + d * 0.12, SP + d * 0.32 }, { { 0, 0.025 }, { 1, 0 } }, RAY, { seg = 4, d = 0.5 })
+		end
+	end
+	-- Eclipse: a black moon covering a blazing gold corona behind the guard, diamond-ring flare, eclipse pommel
+	HILTS['Eclipse'] = function()
+		local H = V(0, 1.45, -0.06)
+		local corona = add(M.newBuilder(Enum.Material.Neon)); corona.anim = 'pulse'; corona.speed = 1.8; corona.amp = 0.05
+		local f = #corona.verts + 1
+		torus(corona, H, 0.62, 0.09, 48, 6, { { 0, C(255, 250, 220) }, { 0.5, C(255, 190, 70) }, { 1, C(255, 250, 220) } })
+		xform(corona, f, H, CFrame.Angles(math.rad(90), 0, 0))
+		local glow = add(M.newBuilder(Enum.Material.Neon)); glow.transparency = 0.6; glow.anim = 'swell'; glow.speed = 1.2; glow.amp = 0.15
+		f = #glow.verts + 1
+		torus(glow, H, 0.8, 0.12, 48, 6, C(255, 160, 60))
+		xform(glow, f, H, CFrame.Angles(math.rad(90), 0, 0))
+		-- streamers flaring out of the corona
+		for i = 0, 11 do
+			local a = i / 12 * math.pi * 2 + 0.13
+			local d = Vector3.new(math.sin(a), math.cos(a), 0)
+			local len = (i % 3 == 0) and 0.55 or 0.3
+			corona:tube({ H + d * 0.68, H + d * (0.68 + len * 0.6) + Vector3.new(d.Y, -d.X, 0) * 0.05, H + d * (0.68 + len) }, { { 0, 0.035 }, { 1, 0 } }, { { 0, C(255, 230, 150) }, { 1, C(255, 120, 40) } }, { seg = 4, d = 0.5 })
+		end
+		-- the black moon (a fat torus reads as a solid disc)
+		local disc = add(M.newBuilder(Enum.Material.SmoothPlastic))
+		f = #disc.verts + 1
+		torus(disc, H + V(0, 0, 0.05), 0.28, 0.28, 32, 8, C(4, 4, 8))
+		xform(disc, f, H + V(0, 0, 0.05), CFrame.Angles(math.rad(90), 0, 0))
+		-- diamond ring flare at the edge
+		star:gem(H + V(0.48, 0.32, 0.1), 0.12, 0.12, 0.05, C(255, 255, 255))
+		star:gem(H + V(0.48, 0.32, 0.1), 0.03, 0.34, 0.03, C(255, 255, 255))
+		star:gem(H + V(0.48, 0.32, 0.1), 0.34, 0.03, 0.03, C(255, 255, 255))
+		-- grip: black with gold rings
+		sky:tube({ V(0, 1.2), V(0, 0.2), V(0, -1.0) }, 0.105, C(8, 8, 12), { seg = 10, d = 0.85 })
+		for yb = -0.85, 1.05, 0.38 do torus(corona, V(0, yb, 0), 0.11, 0.014, 16, 4, C(255, 200, 90)) end
+		-- eclipse pommel: black ball inside a gold halo
+		local EP = V(0, -1.27, 0)
+		sphere(sky, EP, 0.12, C(4, 4, 8), 8, 10)
+		f = #corona.verts + 1
+		torus(corona, EP, 0.15, 0.03, 28, 6, C(255, 220, 140))
+		xform(corona, f, EP, CFrame.Angles(math.rad(90), 0, 0))
+	end
+	-- Nebula Bloom: glowing petals of pink and teal gas open around the guard, vine-wrapped grip, bud pommel
+	HILTS['Nebula Bloom'] = function()
+		local H = V(0, 1.4, 0)
+		local petals = add(M.newBuilder(Enum.Material.Neon)); petals.transparency = 0.35
+		petals.anim = 'swell'; petals.speed = 1.5; petals.amp = 0.08
+		local PET = { { 0, C(255, 230, 255) }, { 0.4, C(255, 90, 200) }, { 0.8, C(80, 200, 255) }, { 1, C(40, 120, 255) } }
+		for i = 0, 7 do
+			local a = i / 8 * math.pi * 2 + math.pi / 8
+			local d = Vector3.new(math.sin(a), math.cos(a) * 0.75 - 0.15, 0).Unit
+			local side = Vector3.new(d.Y, -d.X, 0)
+			local len = (i % 2 == 0) and 0.95 or 0.7
+			petals:tube({ H + d * 0.1, H + d * len * 0.45 + side * 0.12 + V(0, 0, 0.05), H + d * len * 0.8 + side * 0.06, H + d * len }, { { 0, 0.03 }, { 0.45, 0.13 }, { 1, 0 } }, PET, { seg = 6, d = 0.35, sub = 4 })
+		end
+		local core = add(M.newBuilder(Enum.Material.Neon)); core.anim = 'pulse'; core.speed = 2.4; core.amp = 0.1
+		for i = 0, 5 do
+			local a = i / 6 * math.pi * 2
+			core:gem(H + V(math.cos(a) * 0.12, math.sin(a) * 0.12, 0.08), 0.03, 0.03, 0.03, C(255, 255, 200))
+		end
+		-- grip with a glowing vine spiral and little leaves
+		sky:tube({ V(0, 1.2), V(0, 0.2), V(0, -1.0) }, 0.1, C(18, 30, 40), { seg = 10, d = 0.85 })
+		local vine = {}
+		for i = 0, 50 do local y = 1.1 - i * 0.04; local a = i * 0.45; vine[#vine + 1] = Vector3.new(math.cos(a) * 0.11, y, math.sin(a) * 0.11) end
+		petals:tube(vine, 0.014, C(110, 255, 190), { seg = 4, d = 0.5 })
+		for i = 5, 50, 9 do petals:gem(vine[i] * Vector3.new(1.35, 1, 1.35), 0.05, 0.025, 0.02, C(130, 255, 200)) end
+		-- flower-bud pommel
+		local BP = V(0, -1.25, 0)
+		local bud = add(M.newBuilder(Enum.Material.Neon)); bud.anim = 'pulse'; bud.speed = 1.6; bud.amp = 0.1
+		sphere(bud, BP, 0.1, { { 0, C(255, 220, 250) }, { 1, C(255, 80, 190) } }, 8, 10)
+		for i = 0, 4 do
+			local a = i / 5 * math.pi * 2
+			petals:tube({ BP + V(0, 0.05), BP + V(math.cos(a) * 0.16, -0.08, math.sin(a) * 0.16), BP + V(math.cos(a) * 0.1, -0.22, math.sin(a) * 0.1) }, { { 0, 0.02 }, { 0.5, 0.05 }, { 1, 0 } }, PET, { seg = 5, d = 0.5 })
+		end
+	end
+	-- Ringed Giant: the crossguard IS a planet's ring, a huge tilted band of rings around a gas giant guard
+	HILTS['Ringed Giant'] = function()
+		local H = V(0, 1.42, 0)
+		local giant = add(M.newBuilder(Enum.Material.SmoothPlastic))
+		sphere(giant, H, 0.3, { { 0, C(240, 210, 160) }, { 0.25, C(200, 150, 100) }, { 0.5, C(245, 215, 165) }, { 0.75, C(185, 125, 80) }, { 1, C(235, 195, 145) } }, 10, 14)
+		for k, spec in ipairs({ { 0.5, 0.035, C(250, 230, 190) }, { 0.62, 0.05, C(215, 180, 130) }, { 0.78, 0.04, C(245, 225, 185) }, { 0.95, 0.06, C(200, 165, 120) }, { 1.12, 0.03, C(240, 220, 180) } }) do
+			local r = add(M.newBuilder(Enum.Material.SmoothPlastic))
+			r.anim = 'spin'; r.speed = 0.5 + k * 0.15; r.tilt = CFrame.Angles(math.rad(76), 0, math.rad(-12))
+			torus(r, H, spec[1], spec[2], 64, 4, spec[3])
+			-- little ice chunks riding the outer rings
+			if k >= 3 then for i = 0, 9 do local a = i / 10 * math.pi * 2 + k; r:gem(H + V(math.cos(a) * spec[1], 0, math.sin(a) * spec[1]), 0.025, 0.02, 0.025, C(255, 250, 240)) end end
+		end
+		local moon = add(M.newBuilder(Enum.Material.SmoothPlastic))
+		moon.anim = 'orbit'; moon.axis = H; moon.tilt = CFrame.Angles(math.rad(70), 0, math.rad(30)); moon.speed = 1.6
+		sphere(moon, H + V(1.3, 0, 0), 0.06, C(220, 225, 235), 6, 8)
+		-- grip: banded like the giant
+		sky:tube({ V(0, 1.15), V(0, 0.2), V(0, -1.0) }, 0.105, C(120, 80, 50), { seg = 10, d = 0.85 })
+		for yb = -0.9, 1.05, 0.15 do torus(giant, V(0, yb, 0), 0.108, 0.02, 16, 4, (math.floor(yb * 10) % 3 == 0) and C(240, 210, 160) or C(170, 115, 75)) end
+		-- tiny ringed planet pommel
+		local RP = V(0, -1.25, 0)
+		sphere(giant, RP, 0.11, { { 0, C(240, 210, 160) }, { 1, C(190, 130, 85) } }, 8, 10)
+		local pr = add(M.newBuilder(Enum.Material.SmoothPlastic)); pr.anim = 'spin'; pr.speed = 1.2; pr.tilt = CFrame.Angles(math.rad(70), 0, math.rad(15))
+		torus(pr, RP, 0.2, 0.02, 32, 4, C(245, 225, 185))
+	end
+	-- Star Crown: a crown of seven silver star-spikes rising around the sun, silver grip, five-point star pommel
+	HILTS['Star Crown'] = function()
+		local H = V(0, 1.4, 0)
+		local silver = add(M.newBuilder(Enum.Material.Metal))
+		local SIL = { { 0, C(250, 250, 255) }, { 0.5, C(170, 180, 205) }, { 1, C(250, 250, 255) } }
+		-- crown band under the sun
+		silver:tube({ V(-0.75, 1.18), V(-0.35, 1.08), V(0.35, 1.08), V(0.75, 1.18) }, { { 0, 0.04 }, { 0.5, 0.07 }, { 1, 0.04 } }, SIL, { seg = 8, d = 0.5, sub = 4 })
+		for i = -3, 3 do
+			local x = i * 0.24
+			local base = V(x, 1.1 + math.abs(i) * 0.02, 0)
+			local tipP = base + V(x * 0.35, 0.55 - math.abs(i) * 0.07, 0)
+			silver:tube({ base, base:Lerp(tipP, 0.6), tipP }, { { 0, 0.05 }, { 1, 0 } }, SIL, { seg = 6, d = 0.5 })
+			star:gem(tipP + V(0, 0.05, 0), 0.06, 0.06, 0.06, (i % 2 == 0) and C(255, 255, 255) or C(170, 200, 255))
+		end
+		-- a sapphire set in the band
+		local gemB = add(M.newBuilder(Enum.Material.Neon)); gemB.anim = 'pulse'; gemB.speed = 2.2; gemB.amp = 0.06
+		gemB:gem(V(0, 1.1, 0.07), 0.09, 0.12, 0.05, C(80, 150, 255))
+		-- grip: midnight with silver wire
+		sky:tube({ V(0, 1.06), V(0, 0.2), V(0, -1.0) }, 0.1, C(14, 16, 50), { seg = 10, d = 0.85 })
+		local wrap = {}
+		for i = 0, 62 do local y = 1.0 - i * 0.031; local a = -i * 0.6; wrap[#wrap + 1] = Vector3.new(math.cos(a) * 0.104, y, math.sin(a) * 0.104) end
+		silver:tube(wrap, 0.01, C(220, 225, 240), { seg = 4, d = 0.5 })
+		-- five-point star pommel, spinning
+		local SP = V(0, -1.3, 0)
+		local sp = add(M.newBuilder(Enum.Material.Neon)); sp.anim = 'spin'; sp.speed = 1.6; sp.tilt = CFrame.Angles(0, 0, 0)
+		for i = 0, 4 do
+			local a = i / 5 * math.pi * 2 + math.pi / 2
+			local d = Vector3.new(math.cos(a), math.sin(a), 0)
+			sp:tube({ SP, SP + d * 0.22 }, { { 0, 0.07 }, { 1, 0 } }, { { 0, C(255, 255, 255) }, { 1, C(170, 200, 255) } }, { seg = 4, d = 0.5 })
+		end
+		sp:gem(SP, 0.07, 0.07, 0.07, C(255, 255, 255))
+	end
+	-- Void Wings: two angular dark crystal wings with violet-glowing edges, void crystal pommel
+	HILTS['Void Wings'] = function()
+		local crystal = add(M.newBuilder(Enum.Material.SmoothPlastic))
+		local edge = add(M.newBuilder(Enum.Material.Neon)); edge.anim = 'pulse'; edge.speed = 2.6; edge.amp = 0.04
+		local VOID = { { 0, C(90, 40, 150) }, { 0.6, C(50, 20, 95) }, { 1, C(130, 60, 220) } }
+		for _, s in ipairs({ 1, -1 }) do
+			-- three feather blades per wing, swept up and out
+			for k, spec in ipairs({ { 1.25, 0.62, 0.15 }, { 1.05, 0.28, 0.13 }, { 0.8, -0.02, 0.11 } }) do
+				local base = V(0.12 * s, 1.25 - k * 0.04)
+				local tipP = V(spec[1] * s, 1.25 + spec[2])
+				local mid = base:Lerp(tipP, 0.5) + V(0, -0.12, 0)
+				crystal:tube({ base, mid, tipP }, { { 0, spec[3] * 0.6 }, { 0.5, spec[3] }, { 1, 0 } }, VOID, { seg = 4, d = 0.3, sub = 4 })
+				edge:tube({ base + V(0, spec[3] * 0.8, 0.02), mid + V(0, spec[3] * 0.75, 0.02), tipP }, { { 0, 0.025 }, { 1, 0 } }, { { 0, C(200, 120, 255) }, { 1, C(255, 200, 255) } }, { seg = 4, d = 0.5, sub = 3 })
+			end
+		end
+		-- void eye at the centre of the guard
+		local eye = add(M.newBuilder(Enum.Material.Neon)); eye.anim = 'swell'; eye.speed = 2; eye.amp = 0.15
+		sphere(eye, V(0, 1.25, 0.06), 0.07, { { 0, C(255, 220, 255) }, { 1, C(160, 60, 255) } }, 7, 9)
+		-- grip: obsidian with violet seams
+		sky:tube({ V(0, 1.18), V(0, 0.2), V(0, -1.0) }, 0.105, C(14, 8, 24), { seg = 6, d = 0.85 })
+		for yb = -0.85, 1.05, 0.3 do torus(edge, V(0, yb, 0), 0.11, 0.01, 6, 3, C(190, 110, 255)) end
+		-- void crystal pommel: a dark gem point with glowing shards orbiting
+		local VP = V(0, -1.22, 0)
+		crystal:gem(VP - V(0, 0.12, 0), 0.13, 0.3, 0.13, C(30, 14, 50))
+		local shards = add(M.newBuilder(Enum.Material.Neon)); shards.anim = 'spin'; shards.speed = 2.4; shards.tilt = CFrame.Angles(math.rad(15), 0, 0)
+		for i = 0, 3 do
+			local a = i / 4 * math.pi * 2
+			shards:gem(VP + V(math.cos(a) * 0.24, -0.12, math.sin(a) * 0.24), 0.035, 0.08, 0.035, C(210, 140, 255))
+		end
+	end
+	-- ===== sculpted hilts (solid lofted shapes, not wire) =====
+	-- bar: a solid hexagonal bar lofted through `pts` (curving in the XY plane, Z = depth);
+	-- hs/ds: half-height / half-depth per point (number or list), cols: Color3 or list
+	local function pick(v, i) return type(v) == 'table' and v[i] or v end
+	local function bar(b, pts, hs, ds, cols)
+		local rings, cc = {}, {}
+		for i, p in ipairs(pts) do
+			local a, c = pts[math.max(1, i - 1)], pts[math.min(#pts, i + 1)]
+			local t = (c - a); t = Vector3.new(t.X, t.Y, 0); t = t.Magnitude > 1e-4 and t.Unit or Vector3.xAxis
+			local n = Vector3.new(-t.Y, t.X, 0)
+			local h, d = pick(hs, i), pick(ds, i)
+			local z = Vector3.zAxis
+			rings[i] = { p + n * h, p + n * h * 0.45 + z * d, p - n * h * 0.45 + z * d, p - n * h, p - n * h * 0.45 - z * d, p + n * h * 0.45 - z * d }
+			cc[i] = typeof(cols) == 'Color3' and cols or cols[i]
+		end
+		b:loft(rings, cc, true, true)
+	end
+	-- arc of points (for curved pieces): from a to b bulging by `bend` (perpendicular in XY)
+	local function arcPts(a, b2, bend, n)
+		local o, mid = {}, (a + b2) / 2
+		local d = (b2 - a); local perp = Vector3.new(-d.Y, d.X, 0).Unit
+		local ctrl = mid + perp * bend
+		for i = 0, n do local t = i / n; o[#o + 1] = a:Lerp(ctrl, t):Lerp(ctrl:Lerp(b2, t), t) end
+		return o
+	end
+	local function shade(c1, c2, n) local o = {} for i = 1, n do o[i] = c1:Lerp(c2, (i - 1) / math.max(1, n - 1)) end return o end
+	local function wrapGrip(top, bot, r, base, lineCol, metalB)
+		sky:tube({ V(0, top), V(0, (top + bot) / 2), V(0, bot) }, r, base, { seg = 12, d = 0.9 })
+		-- diamond leather wrap: two counter spirals
+		for _, dir in ipairs({ 1, -1 }) do
+			local w = {}
+			for i = 0, 70 do local y = top - 0.04 - i * (top - bot - 0.08) / 70; local a = dir * i * 0.42; w[#w + 1] = Vector3.new(math.cos(a) * (r + 0.004), y, math.sin(a) * (r + 0.004)) end
+			metalB:tube(w, 0.011, lineCol, { seg = 4, d = 0.6 })
+		end
+	end
+
+	-- Royal Cross: a heavy knightly crossguard with fleur-de-lis ends, sapphire langet, leather grip, wheel pommel
+	HILTS['Royal Cross'] = function()
+		local gold = add(M.newBuilder(Enum.Material.Metal))
+		local GL, GD = C(255, 215, 120), C(170, 120, 40)
+		-- the crossguard: thick in the middle, tapering, then flaring out at the ends
+		local pts, hs, ds, cs = {}, {}, {}, {}
+		for i = 0, 24 do
+			local x = -1.0 + i / 24 * 2
+			local ax = math.abs(x)
+			pts[#pts + 1] = V(x, 1.26 + ax * ax * 0.06)
+			hs[#hs + 1] = 0.085 - ax * 0.04 + math.max(0, ax - 0.82) * 0.35
+			ds[#ds + 1] = 0.07 - ax * 0.025
+			cs[#cs + 1] = GL:Lerp(GD, ax)
+		end
+		bar(gold, pts, hs, ds, cs)
+		-- fleur-de-lis ends: a centre spike and two curled petals
+		for _, s in ipairs({ 1, -1 }) do
+			local e = V(1.02 * s, 1.32)
+			bar(gold, { e, e + V(0.1 * s, 0.02), e + V(0.2 * s, 0) }, { 0.035, 0.03, 0.0 }, { 0.03, 0.025, 0.0 }, GL)
+			for _, k in ipairs({ 1, -1 }) do
+				bar(gold, arcPts(e, e + V(0.08 * s, 0.14 * k), 0.06 * s * k, 6), { 0.03, 0.03, 0.028, 0.025, 0.02, 0.015, 0.0 }, 0.022, GL)
+			end
+			star:gem(e + V(0.02 * s, 0, 0.06), 0.035, 0.035, 0.02, C(160, 200, 255))
+		end
+		-- langet: a pointed plate running up onto the blade, with a sapphire
+		bar(gold, { V(0, 1.2), V(0, 1.42), V(0, 1.62) }, { 0.13, 0.11, 0.0 }, { 0.06, 0.05, 0.02 }, { GD, GL, GL })
+		local gemB = add(M.newBuilder(Enum.Material.Neon)); gemB.anim = 'pulse'; gemB.speed = 2; gemB.amp = 0.05
+		gemB:gem(V(0, 1.36, 0.06), 0.06, 0.09, 0.03, C(70, 140, 255))
+		gemB:gem(V(0, 1.36, -0.06), 0.06, 0.09, 0.03, C(70, 140, 255))
+		-- grip: dark leather with a diamond wrap, gold ferrules
+		wrapGrip(1.18, -0.92, 0.1, C(30, 22, 45), C(90, 70, 130), gold)
+		torus(gold, V(0, 1.15, 0), 0.115, 0.03, 20, 6, GL)
+		torus(gold, V(0, -0.95, 0), 0.115, 0.03, 20, 6, GL)
+		-- wheel pommel: a fat gold disc with a star sapphire in the middle
+		local WP = V(0, -1.2, 0)
+		local f = #gold.verts + 1
+		torus(gold, WP, 0.12, 0.07, 28, 10, { { 0, GL }, { 0.5, GD }, { 1, GL } })
+		xform(gold, f, WP, CFrame.Angles(math.rad(90), 0, 0))
+		gemB:gem(WP + V(0, 0, 0.06), 0.06, 0.06, 0.03, C(90, 160, 255))
+		gemB:gem(WP + V(0, 0, -0.06), 0.06, 0.06, 0.03, C(90, 160, 255))
+		gold:gem(WP - V(0, 0.22, 0), 0.05, 0.07, 0.05, GL)
+	end
+
+	-- Swept Starhilt: a true rapier swept hilt in silver: knuckle bow, side rings, counter-guards and
+	-- quillons with star-tipped ends, wire grip and a pear pommel
+	HILTS['Swept Starhilt'] = function()
+		local sil = add(M.newBuilder(Enum.Material.Metal))
+		local SL, SD = C(235, 240, 255), C(140, 150, 180)
+		local r = 0.028
+		-- straight quillons, slightly drooping, with ball + star ends
+		bar(sil, { V(-0.9, 1.22), V(-0.45, 1.27), V(0, 1.28), V(0.45, 1.27), V(0.9, 1.22) }, { 0.035, 0.045, 0.06, 0.045, 0.035 }, { 0.035, 0.045, 0.06, 0.045, 0.035 }, { SD, SL, SL, SL, SD })
+		for _, s in ipairs({ 1, -1 }) do
+			sphere(sil, V(0.93 * s, 1.22, 0), 0.065, SL, 7, 9)
+			star:gem(V(0.93 * s, 1.22, 0), 0.03, 0.14, 0.03, C(255, 255, 255))
+		end
+		-- knuckle bow: from the front of the guard, swinging out toward +Z and down to the pommel
+		local bow = {}
+		for i = 0, 20 do
+			local t = i / 20
+			local y = 1.25 - t * 2.42
+			local z = math.sin(t * math.pi) * 0.42 + t * 0.02
+			bow[#bow + 1] = Vector3.new(0, y, z)
+		end
+		sil:tube(bow, { { 0, r * 1.3 }, { 0.5, r }, { 1, r * 1.2 } }, { { 0, SL }, { 0.5, SD }, { 1, SL } }, { seg = 8, d = 1, sub = 2 })
+		-- counter-guards: swept bars from each quillon down and out to the knuckle bow
+		for _, s in ipairs({ 1, -1 }) do
+			local sw = {}
+			for i = 0, 14 do
+				local t = i / 14
+				sw[#sw + 1] = Vector3.new(0.5 * s * (1 - t) + math.sin(t * math.pi) * 0.12 * s, 1.26 - t * 1.0, bow[math.floor(t * 8) + 1].Z * t + math.sin(t * math.pi) * 0.08)
+			end
+			sil:tube(sw, r * 0.85, SL, { seg = 6, d = 1, sub = 2 })
+			-- side ring: a horizontal loop jutting out from each face of the guard
+			torus(sil, V(0, 1.3, 0.2 * s), 0.17, 0.022, 28, 6, SL)
+			star:gem(V(0, 1.3, 0.37 * s), 0.035, 0.035, 0.035, C(255, 255, 255))
+		end
+		-- star studs where the bars meet
+		for _, p in ipairs({ V(0, 1.28, 0.08), bow[11] + V(0, 0, 0.03), bow[6] + V(0, 0, 0.03), bow[16] + V(0, 0, 0.03) }) do star:gem(p, 0.04, 0.04, 0.04, C(200, 220, 255)) end
+		-- wire-wrapped grip
+		sky:tube({ V(0, 1.2), V(0, 0.1), V(0, -0.95) }, 0.085, C(20, 22, 50), { seg = 12, d = 0.9 })
+		local w = {}
+		for i = 0, 80 do local y = 1.15 - i * 0.026; local a = i * 0.8; w[#w + 1] = Vector3.new(math.cos(a) * 0.09, y, math.sin(a) * 0.09) end
+		sil:tube(w, 0.009, SL, { seg = 4, d = 0.6 })
+		-- pear pommel
+		local PP = V(0, -1.13, 0)
+		sil:tube({ PP + V(0, 0.12), PP, PP - V(0, 0.12), PP - V(0, 0.2) }, { { 0, 0.05 }, { 0.35, 0.12 }, { 0.75, 0.09 }, { 1, 0 } }, { { 0, SL }, { 0.5, SD }, { 1, SL } }, { seg = 12, d = 1, sub = 3 })
+		star:gem(PP - V(0, 0.24, 0), 0.03, 0.06, 0.03, C(255, 255, 255))
+	end
+
+	-- Archangel: two great layered wings of white-gold feathers spread from the guard, gold halo behind,
+	-- white grip with gold wire, teardrop crystal pommel
+	HILTS['Archangel'] = function()
+		local feath = add(M.newBuilder(Enum.Material.SmoothPlastic))
+		local gold = add(M.newBuilder(Enum.Material.Metal))
+		local GL = C(255, 220, 130)
+		for _, s in ipairs({ 1, -1 }) do
+			-- three rows of feathers, longest at the back, fanning from flat to raised
+			for row, spec in ipairs({ { 9, 1.15, 0.06, -0.04 }, { 8, 0.82, 0.075, 0.0 }, { 6, 0.5, 0.085, 0.04 } }) do
+				local n, L, w, z = spec[1], spec[2], spec[3], spec[4]
+				for i = 1, n do
+					local a = math.rad(-12 + (i - 1) / (n - 1) * 72) -- fan from slightly down to steeply up
+					local root = V(0.1 * s, 1.27 + (i - 1) * 0.012, z)
+					local dir = Vector3.new(math.cos(a) * s, math.sin(a), 0)
+					local len = L * (0.75 + 0.25 * math.sin((i - 1) / (n - 1) * math.pi))
+					local side = Vector3.new(-dir.Y, dir.X, 0) * s
+					local tipP = root + dir * len + side * -0.05
+					bar(feath, { root, root + dir * len * 0.35 + side * 0.01, root + dir * len * 0.75, tipP },
+						{ w * 0.4, w, w * 0.8, 0 }, { 0.012, 0.016, 0.012, 0.004 },
+						{ C(250, 250, 255), C(245, 245, 255), C(255, 240, 200), GL })
+				end
+			end
+		end
+		-- gold arm of each wing
+		for _, s in ipairs({ 1, -1 }) do bar(gold, arcPts(V(0.08 * s, 1.26), V(0.75 * s, 1.5), 0.08 * s, 8), { 0.045, 0.045, 0.04, 0.038, 0.034, 0.03, 0.025, 0.018, 0.01 }, 0.03, GL) end
+		-- halo behind the guard
+		local halo = add(M.newBuilder(Enum.Material.Neon)); halo.anim = 'pulse'; halo.speed = 1.6; halo.amp = 0.04
+		local f = #halo.verts + 1
+		torus(halo, V(0, 1.5, -0.12), 0.5, 0.025, 48, 6, C(255, 235, 170))
+		xform(halo, f, V(0, 1.5, -0.12), CFrame.Angles(math.rad(90), 0, 0))
+		-- white grip, gold wire
+		sky:tube({ V(0, 1.2), V(0, 0.1), V(0, -0.95) }, 0.095, C(235, 235, 245), { seg = 12, d = 0.9 })
+		local w = {}
+		for i = 0, 60 do local y = 1.12 - i * 0.034; local a = i * 0.55; w[#w + 1] = Vector3.new(math.cos(a) * 0.098, y, math.sin(a) * 0.098) end
+		gold:tube(w, 0.012, GL, { seg = 4, d = 0.6 })
+		torus(gold, V(0, -0.97, 0), 0.11, 0.03, 20, 6, GL)
+		-- teardrop crystal pommel
+		local cr = add(M.newBuilder(Enum.Material.Neon)); cr.anim = 'pulse'; cr.speed = 2; cr.amp = 0.06
+		cr:tube({ V(0, -1.0), V(0, -1.12), V(0, -1.26), V(0, -1.38) }, { { 0, 0.04 }, { 0.4, 0.1 }, { 0.8, 0.07 }, { 1, 0 } }, { { 0, C(255, 250, 230) }, { 1, C(255, 210, 120) } }, { seg = 8, d = 1, sub = 3 })
+	end
+
+	-- Night Dragon: the crossguard is two obsidian dragon heads roaring outward with glowing eyes and swept
+	-- horns; scaled grip; a dragon claw clutching a glowing star orb as the pommel
+	HILTS['Night Dragon'] = function()
+		local obs = add(M.newBuilder(Enum.Material.SmoothPlastic))
+		local glow = add(M.newBuilder(Enum.Material.Neon)); glow.anim = 'pulse'; glow.speed = 2.4; glow.amp = 0.05
+		local OB, OL = C(52, 42, 105), C(125, 100, 215)
+		-- central collar
+		bar(obs, { V(-0.25, 1.26), V(0, 1.24), V(0.25, 1.26) }, 0.1, 0.085, { OL, OB, OL })
+		for _, s in ipairs({ 1, -1 }) do
+			-- neck into head (upper jaw) along +X
+			local neck = { V(0.22 * s, 1.26), V(0.42 * s, 1.3), V(0.6 * s, 1.36), V(0.78 * s, 1.37), V(0.98 * s, 1.33), V(1.12 * s, 1.3) }
+			bar(obs, neck, { 0.11, 0.1, 0.12, 0.13, 0.085, 0.0 }, { 0.09, 0.085, 0.095, 0.1, 0.065, 0.02 }, { OB, OB, OL, OL, OB, OB })
+			-- lower jaw hanging open
+			bar(obs, { V(0.74 * s, 1.29), V(0.9 * s, 1.2), V(1.07 * s, 1.15) }, { 0.06, 0.05, 0.0 }, { 0.07, 0.06, 0.02 }, OB)
+			-- fangs
+			for _, fx in ipairs({ 0.93, 1.02 }) do obs:gem(V(fx * s, 1.27, 0.03), 0.012, 0.04, 0.012, C(240, 235, 255)); obs:gem(V(fx * s, 1.27, -0.03), 0.012, 0.04, 0.012, C(240, 235, 255)) end
+			-- breath glow between the jaws
+			glow:gem(V(1.06 * s, 1.24, 0), 0.1, 0.05, 0.04, C(170, 140, 255))
+			-- glowing eyes
+			glow:gem(V(0.82 * s, 1.41, 0.06), 0.03, 0.018, 0.012, C(120, 230, 255))
+			glow:gem(V(0.82 * s, 1.41, -0.06), 0.03, 0.018, 0.012, C(120, 230, 255))
+			-- swept horns, two per head
+			for _, k in ipairs({ 1, -1 }) do
+				local hb = V(0.7 * s, 1.43, 0.04 * k)
+				local hp = {}
+				for i = 0, 8 do local t = i / 8; hp[#hp + 1] = hb + Vector3.new(-0.28 * s * t, 0.12 * t + 0.1 * t * t, 0.07 * k * t) end
+				obs:tube(hp, { { 0, 0.03 }, { 1, 0 } }, { { 0, OL }, { 1, C(200, 190, 230) } }, { seg = 6, d = 1, sub = 2 })
+			end
+			-- spine ridge along the neck
+			for i = 2, 4 do obs:gem(neck[i] + V(0, 0.1, 0), 0.02, 0.06, 0.012, OL) end
+		end
+		-- scaled grip: staggered rows of small plates
+		sky:tube({ V(0, 1.18), V(0, 0.1), V(0, -0.95) }, 0.095, OB, { seg = 12, d = 0.9 })
+		for row = 0, 13 do
+			local y = 1.1 - row * 0.145
+			for k = 0, 7 do
+				local a = (k + (row % 2) * 0.5) / 8 * math.pi * 2
+				obs:gem(Vector3.new(math.cos(a) * 0.1, y, math.sin(a) * 0.1), 0.035, 0.05, 0.035, (row % 2 == 0) and OL or C(45, 34, 85))
+			end
+		end
+		-- claw pommel gripping a star orb
+		local CP = V(0, -1.22, 0)
+		local orb = add(M.newBuilder(Enum.Material.Neon)); orb.anim = 'pulse'; orb.speed = 3; orb.amp = 0.08
+		sphere(orb, CP, 0.1, { { 0, C(255, 255, 255) }, { 1, C(140, 110, 255) } }, 8, 10)
+		bar(obs, { V(0, -0.95), V(0, -1.05), V(0, -1.12) }, { 0.08, 0.1, 0.07 }, { 0.08, 0.1, 0.07 }, OB)
+		for k = 0, 3 do
+			local a = k / 4 * math.pi * 2 + math.pi / 4
+			local d = Vector3.new(math.cos(a), 0, math.sin(a))
+			local tal = {}
+			for i = 0, 8 do local t = i / 8; tal[#tal + 1] = CP + V(0, 0.12) + d * (0.06 + math.sin(t * math.pi * 0.9) * 0.12) - V(0, t * 0.26) end
+			obs:tube(tal, { { 0, 0.03 }, { 1, 0 } }, { { 0, OB }, { 1, C(220, 215, 240) } }, { seg = 6, d = 1, sub = 2 })
+		end
+	end
+
+	-- Meteorite: the guard is a jagged chunk of star-iron cracked open with glowing violet and teal veins,
+	-- forged iron grip with rivets, a smouldering meteor pommel
+	HILTS['Meteorite'] = function()
+		local rock = add(M.newBuilder(Enum.Material.Slate))
+		local vein = add(M.newBuilder(Enum.Material.Neon)); vein.anim = 'pulse'; vein.speed = 1.8; vein.amp = 0.04
+		local R0, R1 = C(85, 78, 100), C(140, 128, 155)
+		local rnd = Random.new(7)
+		-- a jagged mass of overlapping rock facets along the guard
+		for i = 1, 26 do
+			local x = rnd:NextNumber(-0.85, 0.85)
+			local ax = math.abs(x)
+			local sz = (0.3 - ax * 0.18) * rnd:NextNumber(0.85, 1.3)
+			rock:gem(V(x, 1.27 + rnd:NextNumber(-0.05, 0.08), rnd:NextNumber(-0.03, 0.03)), sz, sz * rnd:NextNumber(0.7, 1.1), sz * 0.75, R0:Lerp(R1, rnd:NextNumber()))
+		end
+		for _, s in ipairs({ 1, -1 }) do rock:gem(V(0.95 * s, 1.33, 0), 0.07, 0.16, 0.06, R1) end
+		-- glowing veins on both faces
+		for _, zf in ipairs({ 1, -1 }) do
+			for k = 1, 6 do
+				local pts, x = {}, rnd:NextNumber(-0.7, 0.7)
+				for i = 0, 5 do x = x + rnd:NextNumber(-0.12, 0.12); pts[#pts + 1] = V(math.clamp(x, -0.9, 0.9), 1.16 + i * 0.045, 0.14 * zf) end
+				vein:tube(pts, 0.02, (k % 2 == 0) and C(170, 110, 255) or C(90, 230, 255), { seg = 4, d = 0.6 })
+			end
+		end
+		-- glowing core showing through the middle
+		local core = add(M.newBuilder(Enum.Material.Neon)); core.anim = 'swell'; core.speed = 1.6; core.amp = 0.12
+		core:gem(V(0, 1.3, 0.08), 0.1, 0.08, 0.03, C(200, 160, 255)); core:gem(V(0, 1.3, -0.08), 0.1, 0.08, 0.03, C(200, 160, 255))
+		-- forged iron grip with bands and rivets
+		local iron = add(M.newBuilder(Enum.Material.Metal))
+		sky:tube({ V(0, 1.15), V(0, 0.1), V(0, -0.95) }, 0.1, C(34, 32, 40), { seg = 8, d = 0.9 })
+		for yb = -0.85, 1.05, 0.38 do
+			torus(iron, V(0, yb, 0), 0.108, 0.025, 8, 4, C(95, 92, 105))
+			for k = 0, 3 do local a = k / 4 * math.pi * 2; iron:gem(Vector3.new(math.cos(a) * 0.13, yb, math.sin(a) * 0.13), 0.02, 0.02, 0.02, C(150, 145, 160)) end
+		end
+		-- meteor pommel: rock shell with a burning core and an ember tail
+		local MP = V(0, -1.2, 0)
+		for i = 1, 8 do local o = Vector3.new(rnd:NextNumber(-1, 1), rnd:NextNumber(-1, 1), rnd:NextNumber(-1, 1)).Unit * 0.08; rock:gem(MP + o, 0.1, 0.1, 0.1, R0:Lerp(R1, rnd:NextNumber())) end
+		core:gem(MP + V(0, 0, 0.11), 0.05, 0.05, 0.02, C(255, 150, 90)); core:gem(MP + V(0, 0, -0.11), 0.05, 0.05, 0.02, C(255, 150, 90))
+	end
+
+	-- Gothic Spire: a cathedral of dark silver: pointed arch over the sun, twin spires on the quillons,
+	-- a rose window behind, ribbed grip, a downward spire pommel
+	HILTS['Gothic Spire'] = function()
+		local st = add(M.newBuilder(Enum.Material.Metal))
+		local SL, SD = C(200, 205, 225), C(90, 95, 120)
+		-- quillons: flat bars that rise into spires
+		for _, s in ipairs({ 1, -1 }) do
+			bar(st, { V(0.1 * s, 1.24), V(0.45 * s, 1.24), V(0.75 * s, 1.27) }, { 0.06, 0.05, 0.05 }, 0.05, { SL, SL, SD })
+			bar(st, { V(0.78 * s, 1.22), V(0.78 * s, 1.45), V(0.78 * s, 1.85) }, { 0.06, 0.045, 0.0 }, { 0.06, 0.045, 0.0 }, { SD, SL, SL })
+			bar(st, { V(0.62 * s, 1.26), V(0.62 * s, 1.4), V(0.62 * s, 1.6) }, { 0.04, 0.03, 0.0 }, { 0.04, 0.03, 0.0 }, { SD, SL, SL })
+			star:gem(V(0.78 * s, 1.88, 0), 0.03, 0.06, 0.03, C(255, 255, 255))
+			-- pointed arch half: from the quillon up to the apex above the sun
+			bar(st, arcPts(V(0.55 * s, 1.27), V(0, 1.95), -0.18 * s, 10), 0.03, 0.03, SL)
+		end
+		star:gem(V(0, 2.0, 0), 0.04, 0.08, 0.04, C(255, 255, 255))
+		-- rose window behind the sun: a ring, spokes and stained-glass petals
+		local RW = V(0, 1.46, -0.07)
+		local f = #st.verts + 1
+		torus(st, RW, 0.4, 0.025, 40, 6, SL)
+		xform(st, f, RW, CFrame.Angles(math.rad(90), 0, 0))
+		local glass = add(M.newBuilder(Enum.Material.Neon)); glass.transparency = 0.25; glass.anim = 'pulse'; glass.speed = 1.4; glass.amp = 0.03
+		local GC = { C(80, 120, 255), C(200, 80, 255), C(255, 90, 140), C(90, 220, 255) }
+		for i = 0, 7 do
+			local a = i / 8 * math.pi * 2
+			local d = Vector3.new(math.cos(a), math.sin(a), 0)
+			st:tube({ RW + d * 0.05, RW + d * 0.39 }, 0.012, SL, { seg = 4, d = 1 })
+			glass:gem(RW + d * 0.25 + Vector3.new(0, 0, -0.01), 0.07, 0.07, 0.01, GC[i % 4 + 1])
+		end
+		-- ribbed grip
+		sky:tube({ V(0, 1.18), V(0, 0.1), V(0, -0.95) }, 0.095, C(22, 24, 40), { seg = 8, d = 0.9 })
+		for k = 0, 7 do
+			local a = k / 8 * math.pi * 2
+			st:tube({ Vector3.new(math.cos(a) * 0.1, 1.12, math.sin(a) * 0.1), Vector3.new(math.cos(a) * 0.1, -0.92, math.sin(a) * 0.1) }, 0.012, SD, { seg = 4, d = 1 })
+		end
+		torus(st, V(0, 1.15, 0), 0.115, 0.03, 8, 4, SL); torus(st, V(0, -0.95, 0), 0.115, 0.03, 8, 4, SL)
+		-- downward spire pommel with a glass gem
+		bar(st, { V(0, -0.98), V(0, -1.1), V(0, -1.45) }, { 0.1, 0.08, 0.0 }, { 0.1, 0.08, 0.0 }, { SL, SD, SL })
+		glass:gem(V(0, -1.12, 0.08), 0.04, 0.06, 0.015, C(200, 80, 255)); glass:gem(V(0, -1.12, -0.08), 0.04, 0.06, 0.015, C(200, 80, 255))
+	end
+	;(HILTS[want] or HILTS['Classic'])()
+end
+
 -- 8) CELESTIAL ORRERY: a night-sky blade full of stars, a tiny solar system at the guard with planets
 --    orbiting on tilted rings, moons circling the blade, slow starlight particles.
+-- Orrery handles (no side quillons), shared by both Orreries; pick with getgenv().MFOrreryHandle
+function M.buildOrreryHandle(want, list, sky, star)
+	local HANDLES = {}
+	local function addB(b) list[#list + 1] = b; return b end
+	-- Starbound: midnight grip wound with a silver double helix studded with stars, crescent moon pommel
+	HANDLES['Starbound'] = function()
+		local sil = addB(M.newBuilder(Enum.Material.Metal))
+		local SL = C(225, 232, 255)
+		sky:tube({ V(0, 1.22), V(0, 0.1), V(0, -0.98) }, 0.1, C(12, 14, 46), { seg = 12, d = 0.9 })
+		torus(sil, V(0, 1.2, 0), 0.13, 0.035, 24, 6, SL) -- collar under the sun
+		torus(sil, V(0, -0.98, 0), 0.12, 0.03, 24, 6, SL)
+		for _, ph in ipairs({ 0, math.pi }) do
+			local w = {}
+			for i = 0, 56 do local y = 1.12 - i * 0.036; local a = ph + i * 0.32; w[#w + 1] = Vector3.new(math.cos(a) * 0.105, y, math.sin(a) * 0.105) end
+			sil:tube(w, 0.016, SL, { seg = 5, d = 0.8 })
+			for i = 4, 56, 8 do star:gem(w[i] * Vector3.new(1.12, 1, 1.12), 0.028, 0.028, 0.028, C(255, 255, 255)) end
+		end
+		-- crescent moon pommel, horns pointing down
+		local MP = V(0, -1.2, 0)
+		local arc = {}
+		for i = 0, 12 do local a = math.rad(-150 + i * 25); arc[#arc + 1] = MP + V(math.cos(a) * 0.17, math.sin(a) * 0.17 + 0.05) end
+		sil:tube(arc, { { 0, 0.008 }, { 0.5, 0.05 }, { 1, 0.008 } }, { { 0, C(255, 255, 255) }, { 0.5, SL }, { 1, C(255, 255, 255) } }, { seg = 8, d = 0.6, sub = 3 })
+		star:gem(MP + V(0, 0.02, 0), 0.045, 0.045, 0.045, C(200, 220, 255))
+	end
+	-- Nebula Glass: a glowing violet-to-teal crystal grip around a dark core, silver caps, orb pommel with a ring
+	HANDLES['Nebula Glass'] = function()
+		local glass = addB(M.newBuilder(Enum.Material.Neon)); glass.transparency = 0.35; glass.anim = 'pulse'; glass.speed = 1.6; glass.amp = 0.03
+		local sil = addB(M.newBuilder(Enum.Material.Metal))
+		sky:tube({ V(0, 1.2), V(0, 0.1), V(0, -0.98) }, 0.07, C(8, 6, 20), { seg = 10, d = 0.9 })
+		glass:tube({ V(0, 1.16), V(0, 0.6), V(0, 0.1), V(0, -0.45), V(0, -0.94) }, { { 0, 0.105 }, { 0.25, 0.12 }, { 0.5, 0.11 }, { 0.75, 0.12 }, { 1, 0.105 } },
+			{ { 0, C(180, 90, 255) }, { 0.5, C(255, 90, 200) }, { 1, C(70, 210, 255) } }, { seg = 12, d = 0.9, sub = 3 })
+		torus(sil, V(0, 1.2, 0), 0.135, 0.035, 24, 6, C(225, 230, 250))
+		torus(sil, V(0, -0.98, 0), 0.13, 0.035, 24, 6, C(225, 230, 250))
+		local orb = addB(M.newBuilder(Enum.Material.Neon)); orb.anim = 'pulse'; orb.speed = 2.2; orb.amp = 0.08
+		sphere(orb, V(0, -1.17, 0), 0.11, { { 0, C(255, 230, 255) }, { 1, C(120, 80, 255) } }, 8, 10)
+		local ring = addB(M.newBuilder(Enum.Material.Metal)); ring.anim = 'spin'; ring.speed = 1.8; ring.tilt = CFrame.Angles(math.rad(70), 0, math.rad(15))
+		torus(ring, V(0, -1.17, 0), 0.17, 0.014, 28, 4, C(225, 230, 250))
+	end
+	-- Comet: a white-gold grip streaked with blue comet trails sweeping up from a blazing comet-head pommel
+	HANDLES['Comet'] = function()
+		local gold = addB(M.newBuilder(Enum.Material.Metal))
+		local trail = addB(M.newBuilder(Enum.Material.Neon)); trail.anim = 'pulse'; trail.speed = 3; trail.amp = 0.03
+		sky:tube({ V(0, 1.2), V(0, 0.1), V(0, -0.98) }, 0.1, C(18, 20, 50), { seg = 12, d = 0.9 })
+		torus(gold, V(0, 1.2, 0), 0.13, 0.035, 24, 6, C(255, 225, 150))
+		for k = 0, 5 do
+			local a0 = k / 6 * math.pi * 2
+			local w = {}
+			for i = 0, 20 do local t = i / 20; local a = a0 + t * 1.2; w[#w + 1] = Vector3.new(math.cos(a) * 0.105, -1.0 + t * 2.1, math.sin(a) * 0.105) end
+			trail:tube(w, { { 0, 0.03 }, { 1, 0 } }, { { 0, C(255, 255, 255) }, { 0.3, C(140, 220, 255) }, { 1, C(60, 100, 255) } }, { seg = 4, d = 0.7, sub = 2 })
+		end
+		local head = addB(M.newBuilder(Enum.Material.Neon)); head.anim = 'pulse'; head.speed = 4; head.amp = 0.1
+		sphere(head, V(0, -1.13, 0), 0.12, { { 0, C(255, 255, 255) }, { 1, C(150, 220, 255) } }, 8, 10)
+		local halo = addB(M.newBuilder(Enum.Material.Neon)); halo.transparency = 0.6; halo.anim = 'swell'; halo.speed = 2.4; halo.amp = 0.2
+		sphere(halo, V(0, -1.13, 0), 0.18, C(120, 190, 255), 8, 10)
+	end
+	-- Royal: dark leather with a diamond wrap, gold ferrules and a faceted sapphire pommel in a gold cup
+	HANDLES['Royal'] = function()
+		local gold = addB(M.newBuilder(Enum.Material.Metal))
+		local GL = C(255, 215, 120)
+		sky:tube({ V(0, 1.2), V(0, 0.1), V(0, -0.98) }, 0.1, C(34, 22, 48), { seg = 12, d = 0.9 })
+		for _, dir in ipairs({ 1, -1 }) do
+			local w = {}
+			for i = 0, 70 do local y = 1.14 - i * 0.03; local a = dir * i * 0.42; w[#w + 1] = Vector3.new(math.cos(a) * 0.104, y, math.sin(a) * 0.104) end
+			gold:tube(w, 0.01, C(200, 160, 80), { seg = 4, d = 0.6 })
+		end
+		torus(gold, V(0, 1.2, 0), 0.13, 0.035, 24, 6, GL)
+		torus(gold, V(0, -0.98, 0), 0.125, 0.035, 24, 6, GL)
+		gold:tube({ V(0, -0.98), V(0, -1.08), V(0, -1.14) }, { { 0, 0.09 }, { 1, 0.13 } }, GL, { seg = 12, d = 1 })
+		local gem = addB(M.newBuilder(Enum.Material.Neon)); gem.anim = 'pulse'; gem.speed = 2; gem.amp = 0.05
+		gem:gem(V(0, -1.26, 0), 0.13, 0.17, 0.13, C(70, 130, 255))
+		gold:gem(V(0, -1.45, 0), 0.04, 0.05, 0.04, GL)
+	end
+	-- Original: the first plain grip with silver bands and a moon-white pommel
+	HANDLES['Original'] = function()
+		sky:tube({ V(0, 1.2), V(0, 0), V(0, -1.0) }, 0.12, C(10, 12, 40), { seg = 10, d = 0.85 })
+		for yb = -0.8, 0.95, 0.35 do torus(star, V(0, yb, 0), 0.125, 0.012, 16, 4, C(200, 215, 255)) end
+		sphere(star, V(0, -1.2, 0), 0.12, C(230, 235, 255), 7, 10)
+	end
+	-- shared bits for the crazier Starbound variants
+	local SLV = C(225, 232, 255)
+	local function helix(b, starB, r, turns, ph0, col, starCol)
+		local out = {}
+		for _, ph in ipairs({ ph0, ph0 + math.pi }) do
+			local w = {}
+			for i = 0, 56 do local y = 1.12 - i * 0.036; local a = ph + i * turns; w[#w + 1] = Vector3.new(math.cos(a) * r, y, math.sin(a) * r) end
+			b:tube(w, 0.016, col, { seg = 5, d = 0.8 })
+			if starB then for i = 4, 56, 8 do starB:gem(w[i] * Vector3.new(1.14, 1, 1.14), 0.032, 0.032, 0.032, starCol or C(255, 255, 255)) end end
+			out[#out + 1] = w
+		end
+		return out
+	end
+	local function crescent(b, MP, R, thick, col)
+		local arc = {}
+		for i = 0, 14 do local a = math.rad(-160 + i * (340 / 14) * 0.62); arc[#arc + 1] = MP + V(math.cos(a) * R, math.sin(a) * R) end
+		b:tube(arc, { { 0, 0.006 }, { 0.5, thick }, { 1, 0.006 } }, { { 0, C(255, 255, 255) }, { 0.5, col }, { 1, C(255, 255, 255) } }, { seg = 8, d = 0.6, sub = 3 })
+	end
+	local function sparkle(b, c1, c2, rate)
+		b.fx = { light = c1, range = 10, brightness = 2, particles = {
+			{ color = ColorSequence.new(c1, c2), rate = rate or 20, life = NumberRange.new(0.6, 1.2), speed = NumberRange.new(0.2, 0.8), size = NS(0.12, 0), accel = Vector3.new(0, 0.5, 0), texture = TEX_SPARK },
+		} }
+	end
+	local function orbiter(axisY, R, tilt, speed, phase, mat)
+		local ob = addB(M.newBuilder(mat or Enum.Material.Neon))
+		ob.anim = 'orbit'; ob.axis = V(0, axisY, 0); ob.tilt = tilt; ob.speed = speed; ob.phase = phase
+		return ob
+	end
+
+	-- Starbound II: the helix and its stars spin around the grip, a cyan counter-strand winds the other way,
+	-- spiked collars, two moons orbiting the grip, a big crescent cradling a pulsing four-point star inside a spinning spiked ring
+	HANDLES['Starbound II'] = function()
+		sky:tube({ V(0, 1.22), V(0, 0.1), V(0, -0.98) }, 0.1, C(10, 10, 40), { seg = 12, d = 0.9 })
+		local spinS = addB(M.newBuilder(Enum.Material.Metal)); spinS.anim = 'spin'; spinS.speed = 1.6
+		local spinG = addB(M.newBuilder(Enum.Material.Neon)); spinG.anim = 'spin'; spinG.speed = 1.6
+		helix(spinS, spinG, 0.105, 0.32, 0, SLV)
+		local cy = addB(M.newBuilder(Enum.Material.Neon)); cy.anim = 'spin'; cy.speed = -2.4
+		local w = {}
+		for i = 0, 56 do local y = 1.12 - i * 0.036; local a = i * -0.28; w[#w + 1] = Vector3.new(math.cos(a) * 0.1, y, math.sin(a) * 0.1) end
+		cy:tube(w, 0.01, { { 0, C(120, 230, 255) }, { 0.5, C(200, 140, 255) }, { 1, C(120, 230, 255) } }, { seg = 4, d = 0.7, sub = 2 })
+		local sil = addB(M.newBuilder(Enum.Material.Metal))
+		torus(sil, V(0, 1.2, 0), 0.14, 0.035, 24, 6, SLV, { n = 8, len = 0.07, r = 0.018 })
+		torus(sil, V(0, -0.98, 0), 0.13, 0.03, 24, 6, SLV, { n = 8, len = 0.06, r = 0.016 })
+		-- two moons orbiting the grip
+		local m1 = orbiter(0.4, 0.26, CFrame.Angles(math.rad(20), 0, math.rad(10)), 1.8, 0)
+		sphere(m1, V(0.26, 0.4, 0), 0.04, C(240, 240, 255), 6, 8)
+		local m2 = orbiter(-0.4, 0.24, CFrame.Angles(math.rad(-25), 0, math.rad(-12)), -1.4, 2)
+		sphere(m2, V(0.24, -0.4, 0), 0.035, C(200, 220, 255), 6, 8)
+		-- pommel: big crescent + pulsing four-point star + spinning spiked ring
+		local MP = V(0, -1.28, 0)
+		crescent(sil, MP + V(0, 0.02, 0), 0.22, 0.06, SLV)
+		local st = addB(M.newBuilder(Enum.Material.Neon)); st.anim = 'pulse'; st.speed = 3; st.amp = 0.15
+		st:gem(MP, 0.035, 0.24, 0.035, C(255, 255, 255)); st:gem(MP, 0.24, 0.035, 0.035, C(255, 255, 255))
+		st:gem(MP, 0.08, 0.08, 0.08, C(200, 225, 255))
+		sparkle(st, C(190, 215, 255), C(120, 140, 255), 22)
+		local ring = addB(M.newBuilder(Enum.Material.Neon)); ring.anim = 'spin'; ring.speed = 2.2; ring.tilt = CFrame.Angles(math.rad(90), 0, 0)
+		torus(ring, MP, 0.3, 0.01, 40, 4, C(170, 200, 255), { n = 8, len = 0.06, r = 0.012 })
+	end
+
+	-- Starbound Galaxy: violet grip with the silver helix, a spinning spiral galaxy held in the crescent pommel,
+	-- tiny stars drifting around the grip on tilted orbits, violet stardust
+	HANDLES['Starbound Galaxy'] = function()
+		sky:tube({ V(0, 1.22), V(0, 0.1), V(0, -0.98) }, 0.1, C(26, 12, 52), { seg = 12, d = 0.9 })
+		local sil = addB(M.newBuilder(Enum.Material.Metal))
+		local glow = addB(M.newBuilder(Enum.Material.Neon)); glow.anim = 'pulse'; glow.speed = 2; glow.amp = 0.06
+		helix(sil, glow, 0.105, 0.32, 0, SLV, C(230, 200, 255))
+		torus(sil, V(0, 1.2, 0), 0.13, 0.035, 24, 6, SLV); torus(sil, V(0, -0.98, 0), 0.12, 0.03, 24, 6, SLV)
+		for k = 1, 6 do
+			local y = 1.0 - k * 0.3
+			local R = 0.17 + (k % 2) * 0.05
+			local ob = orbiter(y, R, CFrame.Angles(math.rad(15 * ((k % 3) - 1)), 0, math.rad(k * 9)), ((k % 2 == 0) and -1 or 1) * (1.2 + k * 0.2), k * 1.1)
+			ob:gem(V(R, y, 0), 0.03, 0.03, 0.03, ({ C(255, 255, 255), C(220, 190, 255), C(170, 220, 255) })[(k % 3) + 1])
+		end
+		-- galaxy pommel (built flat, spun facing sideways)
+		local MP = V(0, -1.34, 0)
+		crescent(sil, MP + V(0, 0.04, 0), 0.27, 0.055, SLV)
+		local gal = addB(M.newBuilder(Enum.Material.Neon)); gal.anim = 'spin'; gal.speed = 2.6; gal.tilt = CFrame.Angles(math.rad(90), 0, 0)
+		for arm = 0, 2 do
+			local pts = {}
+			for i = 0, 16 do local t = i / 16; local a = arm * (math.pi * 2 / 3) + t * 3.4; local r = 0.03 + t * 0.19; pts[#pts + 1] = MP + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r) end
+			gal:tube(pts, { { 0, 0.03 }, { 1, 0.004 } }, { { 0, C(255, 250, 255) }, { 0.4, C(210, 150, 255) }, { 1, C(90, 120, 255) } }, { seg = 4, d = 0.5, sub = 2 })
+			for i = 4, 16, 4 do gal:gem(pts[i] + Vector3.new(0, 0.01, 0), 0.022, 0.022, 0.022, C(255, 255, 255)) end
+		end
+		local core = addB(M.newBuilder(Enum.Material.Neon)); core.anim = 'pulse'; core.speed = 2.5; core.amp = 0.12
+		sphere(core, MP, 0.055, { { 0, C(255, 255, 255) }, { 1, C(255, 220, 255) } }, 6, 8)
+		local haze = addB(M.newBuilder(Enum.Material.Neon)); haze.transparency = 0.7; haze.anim = 'swell'; haze.speed = 1.6; haze.amp = 0.15
+		sphere(haze, MP, 0.12, C(170, 110, 255), 7, 10)
+		core.fx = { light = C(190, 130, 255), range = 10, brightness = 2, particles = {
+			{ color = ColorSequence.new(C(230, 200, 255), C(110, 60, 220)), rate = 18, life = NumberRange.new(1, 1.8), speed = NumberRange.new(0.1, 0.4), size = NS(0.1, 0), accel = Vector3.new(0, 0.3, 0), texture = TEX_SPARK },
+		} }
+	end
+
+	-- Starbound Nova: white-gold helix on a midnight grip, a blazing nova in the crescent pommel with spinning rays,
+	-- a swelling corona, three shards orbiting it, a spinning starburst crown under the sun, bright spark shower
+	HANDLES['Starbound Nova'] = function()
+		local GW = C(255, 236, 190)
+		sky:tube({ V(0, 1.22), V(0, 0.1), V(0, -0.98) }, 0.1, C(14, 12, 40), { seg = 12, d = 0.9 })
+		local gold = addB(M.newBuilder(Enum.Material.Metal))
+		local glint = addB(M.newBuilder(Enum.Material.Neon)); glint.anim = 'pulse'; glint.speed = 4; glint.amp = 0.1
+		helix(gold, glint, 0.105, 0.32, 0, GW, C(255, 245, 210))
+		torus(gold, V(0, 1.2, 0), 0.13, 0.035, 24, 6, GW); torus(gold, V(0, -0.98, 0), 0.12, 0.03, 24, 6, GW)
+		local crown = addB(M.newBuilder(Enum.Material.Neon)); crown.anim = 'spin'; crown.speed = -3
+		torus(crown, V(0, 1.26, 0), 0.17, 0.012, 32, 4, C(255, 210, 120), { n = 10, len = 0.08, r = 0.014 })
+		local MP = V(0, -1.32, 0)
+		crescent(gold, MP + V(0, 0.03, 0), 0.25, 0.06, GW)
+		local nova = addB(M.newBuilder(Enum.Material.Neon)); nova.anim = 'pulse'; nova.speed = 5; nova.amp = 0.18
+		sphere(nova, MP, 0.075, { { 0, C(255, 255, 255) }, { 1, C(255, 230, 160) } }, 7, 10)
+		local rays = addB(M.newBuilder(Enum.Material.Neon)); rays.anim = 'spin'; rays.speed = 1.4; rays.tilt = CFrame.Angles(math.rad(90), 0, 0)
+		for k = 0, 7 do
+			local a = k / 8 * math.pi * 2
+			local d = Vector3.new(math.cos(a), 0, math.sin(a))
+			local L = (k % 2 == 0) and 0.3 or 0.18
+			rays:tube({ MP + d * 0.06, MP + d * L }, { { 0, 0.022 }, { 1, 0 } }, { { 0, C(255, 255, 255) }, { 1, C(255, 170, 70) } }, { seg = 4 })
+		end
+		local corona = addB(M.newBuilder(Enum.Material.Neon)); corona.transparency = 0.65; corona.anim = 'swell'; corona.speed = 2.2; corona.amp = 0.25
+		sphere(corona, MP, 0.14, C(255, 190, 90), 8, 10)
+		for k = 0, 2 do
+			local ob = addB(M.newBuilder(Enum.Material.Neon))
+			ob.anim = 'orbit'; ob.axis = MP; ob.tilt = CFrame.Angles(math.rad(90 + (k - 1) * 35), 0, math.rad((k - 1) * 30)); ob.speed = 2.5 + k * 0.6; ob.phase = k * 2.1
+			ob:gem(MP + V(0.2, 0, 0), 0.035, 0.07, 0.035, ({ C(255, 255, 255), C(255, 210, 140), C(255, 160, 90) })[k + 1])
+		end
+		nova.fx = { light = C(255, 200, 110), range = 12, brightness = 3, particles = {
+			{ color = ColorSequence.new(C(255, 250, 220), C(255, 140, 40)), rate = 30, life = NumberRange.new(0.4, 0.9), speed = NumberRange.new(0.8, 1.8), size = NS(0.12, 0), accel = Vector3.new(0, -1, 0), texture = TEX_SPARK },
+		} }
+	end
+	;(HANDLES[want] or HANDLES['Starbound'])()
+end
+
 M.customs['Celestial Orrery (classic)'] = function()
 	local list = {}
 	local sky = M.newBuilder(Enum.Material.SmoothPlastic)
@@ -565,20 +1397,10 @@ M.customs['Celestial Orrery (classic)'] = function()
 		sphere(mb, V(0.6 - k * 0.06, y, 0), 0.05, C(230, 235, 255), 6, 8)
 		list[#list + 1] = mb
 	end
-	-- hilt
-	for _, s in ipairs({ 1, -1 }) do
-		local arc = { V(0.2, 1.3), V(0.6, 1.2), V(0.95, 1.35), V(1.1, 1.6) }
-		if s < 0 then arc = mirrorX(arc) end
-		sky:tube(arc, { { 0, 0.08 }, { 1, 0 } }, C(20, 20, 60), { seg = 8, d = 0.5, sub = 6 })
-		local e = {}
-		for i, p in ipairs(arc) do e[i] = p + Vector3.new(0, 0.04, 0.03) end
-		star:tube(e, { { 0, 0.018 }, { 1, 0 } }, C(220, 230, 255), { seg = 4, d = 0.5 })
-	end
-	sky:tube({ V(0, 1.2), V(0, 0), V(0, -1.0) }, 0.12, C(10, 12, 40), { seg = 10, d = 0.85 })
-	for yb = -0.8, 0.95, 0.35 do torus(star, V(0, yb, 0), 0.125, 0.012, 16, 4, C(200, 215, 255)) end
-	sphere(star, V(0, -1.2, 0), 0.12, C(230, 235, 255), 7, 10)
+	M.buildOrreryHandle((getgenv and getgenv().MFOrreryHandle) or 'Starbound II', list, sky, star)
 	return list
 end
+M.orreryHandles = { 'Starbound', 'Starbound II', 'Starbound Galaxy', 'Starbound Nova', 'Original' }
 
 -- 8b) CELESTIAL ORRERY (the crazy one, hand-built): a nebula blade swirling violet / magenta / teal with
 --     constellations drawn across both faces, a spiral galaxy spinning around the middle of the blade,
@@ -744,32 +1566,10 @@ M.customs['Celestial Orrery'] = function()
 		belt:gem(H + Vector3.new(math.cos(a) * r, (math.random() - 0.5) * 0.04, math.sin(a) * r), s, s * 0.8, s, C(170 + math.random(0, 40), 150, 130))
 	end
 	list[#list + 1] = belt
-	-- hilt: swept quillons with star points
-	for _, s in ipairs({ 1, -1 }) do
-		local arc = { V(0.15, 1.3), V(0.5, 1.18), V(0.82, 1.3), V(0.98, 1.55) }
-		if s < 0 then arc = mirrorX(arc) end
-		sky:tube(arc, { { 0, 0.07 }, { 1, 0.01 } }, C(22, 18, 64), { seg = 8, d = 0.5, sub = 6 })
-		local e = {}
-		for i, p in ipairs(arc) do e[i] = p + Vector3.new(0, 0.035, 0.03) end
-		star:tube(e, { { 0, 0.016 }, { 1, 0 } }, C(220, 200, 255), { seg = 4, d = 0.5 })
-		star:gem(arc[4] + Vector3.new(0, 0.04, 0), 0.05, 0.05, 0.05, C(255, 255, 255))
-	end
-	sky:tube({ V(0, 1.25), V(0, 0.2), V(0, -1.0) }, 0.11, C(12, 10, 40), { seg = 10, d = 0.85 })
-	for yb = -0.8, 1.0, 0.3 do torus(star, V(0, yb, 0), 0.115, 0.01, 16, 4, C(200, 170, 255)) end
-	-- black hole pommel: event horizon, photon ring and a spinning accretion disk
-	local BH = V(0, -1.25, 0)
-	sphere(sky, BH, 0.12, C(2, 2, 6), 8, 10)
-	local ring = M.newBuilder(Enum.Material.Neon)
-	torus(ring, BH, 0.135, 0.008, 28, 4, C(255, 240, 220))
-	list[#list + 1] = ring
-	local disk = M.newBuilder(Enum.Material.Neon)
-	disk.anim = 'spin'; disk.speed = 3.2; disk.tilt = CFrame.Angles(math.rad(70), 0, math.rad(20))
-	for k = 0, 3 do
-		torus(disk, BH, 0.17 + k * 0.045, 0.012 - k * 0.002, 32, 4, { { 0, C(255, 250, 220) }, { 0.3, C(255, 170, 60) }, { 0.7, C(255, 90, 40) }, { 1, C(255, 250, 220) } })
-	end
-	list[#list + 1] = disk
+	M.buildOrreryHandle((getgenv and getgenv().MFOrreryHandle) or 'Starbound II', list, sky, star)
 	return list
 end
+M.orreryHilts = { 'Classic', 'Royal Cross', 'Swept Starhilt', 'Archangel', 'Night Dragon', 'Meteorite', 'Gothic Spire', 'Crescent Moon', 'Comet Tails', 'Astrolabe', 'Supernova', 'Eclipse', 'Nebula Bloom', 'Ringed Giant', 'Star Crown', 'Void Wings' }
 
 -- 9) PRISM EDGE: a rainbow-refracting blade, prism shards orbiting it, a pulsing diamond core,
 --    rainbow sparkles.
@@ -2680,7 +3480,78 @@ M.customs['Kitsune Ninetails'] = function()
 	return list
 end
 
-M.customOrder = { 'Magma Rift', 'Void Shard', 'Frostwyrm Fang', 'Runebound Eclipse', 'Rift Splitter', 'Rift Splitter (classic)', 'Singularity', 'Phoenix Ascendant', 'Celestial Orrery', 'Celestial Orrery (classic)', 'Prism Edge', 'Clockwork Regalia', 'Dragon Spine', 'Glitch.exe', 'Leviathan Tide', 'Tachyon Catalyst', 'Tachyon Catalyst (classic)', 'Supernova Cleaver', 'Abyssal Maw', 'Hydra Trinity', 'Stormcaller', 'Kitsune Ninetails' }
+
+-- 23) SOLAR SCEPTER: a long gold staff crowned by a living sun. Hold left click and the sun fires a
+--     continuous laser that follows your mouse cursor (see MeshForge_Orrery.lua, "Solar Scepter laser").
+M.themes['Solar Scepter'] = ColorSequence.new({ ColorSequenceKeypoint.new(0, C(255, 255, 235)), ColorSequenceKeypoint.new(0.35, C(255, 200, 60)), ColorSequenceKeypoint.new(1, C(230, 60, 10)) })
+M.customs['Solar Scepter'] = function()
+	local list = {}
+	local gold = M.newBuilder(Enum.Material.Metal)
+	local hot = M.newBuilder(Enum.Material.Neon)
+	list[1] = gold; list[2] = hot
+	local SUN = V(0, 9.6, 0)
+	-- shaft: slim gold staff that thickens toward the head, with glowing bands
+	gold:tube({ V(0, -1.1), V(0, 1.2), V(0, 4), V(0, 7.2), V(0, 8.3) }, { { 0, 0.11 }, { 0.5, 0.1 }, { 0.85, 0.13 }, { 1, 0.16 } }, C(205, 150, 50), { seg = 10, sub = 2 })
+	for _, y in ipairs({ 1.5, 2.9, 4.3, 5.7, 7.1 }) do
+		torus(gold, V(0, y, 0), 0.14, 0.035, 16, 4, C(240, 190, 80))
+		torus(hot, V(0, y + 0.12, 0), 0.125, 0.018, 16, 3, C(255, 150, 40))
+	end
+	-- molten seam spiralling up the shaft
+	helix(hot, 1.3, 8.1, 0.12, 5, 0.018, C(255, 170, 50))
+	-- the cradle: a collar and six curved prongs that cup the sun
+	torus(gold, V(0, 8.35, 0), 0.32, 0.07, 20, 5, C(225, 170, 60))
+	for k = 0, 5 do
+		local a = k / 6 * math.pi * 2
+		local d = Vector3.new(math.cos(a), 0, math.sin(a))
+		local pts = {}
+		for i = 0, 6 do
+			local t = i / 6
+			local r = 0.3 + math.sin(t * math.pi * 0.8) * 0.85
+			pts[#pts + 1] = V(0, 8.35 + t * 1.75, 0) + d * r
+		end
+		gold:tube(pts, { { 0, 0.07 }, { 1, 0.02 } }, C(230, 175, 65), { seg = 6, sub = 2 })
+		crystal(hot, pts[#pts], (pts[#pts] - pts[#pts - 1]), 0.3, 0.035, C(255, 220, 120))
+	end
+	-- the sun: white-hot core inside a burning shell, throbbing
+	local core = M.newBuilder(Enum.Material.Neon); core.anim = 'pulse'; core.amp = 0.12; core.speed = 3
+	core.tag = 'SolarCore'
+	core.fx = { light = C(255, 190, 80), range = 26, brightness = 5, particles = {
+		{ color = ColorSequence.new(C(255, 250, 210), C(255, 70, 0)), rate = 70, life = NumberRange.new(0.3, 0.8), speed = NumberRange.new(1, 3), size = NS(1.1, 0.1), texture = TEX_FIRE, accel = Vector3.new(0, 3, 0) },
+		{ color = ColorSequence.new(C(255, 255, 255), C(255, 170, 50)), rate = 35, life = NumberRange.new(0.5, 1.1), speed = NumberRange.new(3, 8), size = NS(0.16, 0), drag = 3, texture = TEX_SPARK },
+	} }
+	sphere(core, SUN, 0.62, { { 0, C(255, 255, 240) }, { 0.5, C(255, 235, 150) }, { 1, C(255, 255, 230) } }, 12, 16)
+	list[#list + 1] = core
+	local shell = M.newBuilder(Enum.Material.Neon); shell.transparency = 0.55; shell.anim = 'pulse'; shell.amp = 0.18; shell.speed = 2.2; shell.phase = 1
+	sphere(shell, SUN, 0.85, { { 0, C(255, 150, 30) }, { 0.5, C(255, 90, 10) }, { 1, C(255, 170, 40) } }, 12, 16)
+	list[#list + 1] = shell
+	-- corona: two counter-spinning crowns of flare spikes
+	for ring = 1, 2 do
+		local cor = M.newBuilder(Enum.Material.Neon); cor.anim = 'spin'; cor.speed = ring == 1 and 1.4 or -2.1
+		cor.axis = SUN; cor.tilt = ring == 1 and CFrame.Angles(math.rad(90), 0, 0) or CFrame.Angles(math.rad(90), math.rad(90), 0)
+		local n = ring == 1 and 14 or 10
+		for k = 0, n - 1 do
+			local a = k / n * math.pi * 2
+			local d = Vector3.new(math.cos(a), 0, math.sin(a))
+			crystal(cor, SUN + d * 0.8, d, (k % 2 == 0) and (ring == 1 and 0.85 or 0.6) or 0.4, 0.06,
+				(k % 2 == 0) and C(255, 210, 70) or C(255, 100, 20))
+		end
+		list[#list + 1] = cor
+	end
+	-- three little worlds on tilted orbits around the sun, each with its orbit line
+	for k, spec in ipairs({ { 1.35, 2.4, 25, C(120, 200, 255), 0.09 }, { 1.65, -1.7, -40, C(255, 110, 70), 0.11 }, { 1.95, 1.1, 65, C(210, 160, 255), 0.08 } }) do
+		local pl = M.newBuilder(Enum.Material.Neon)
+		pl.anim = 'orbit'; pl.axis = SUN; pl.speed = spec[2]; pl.tilt = CFrame.Angles(math.rad(spec[3]), 0, math.rad(spec[3] * 0.5)); pl.phase = k * 2
+		sphere(pl, SUN + V(spec[1], 0, 0), spec[5], spec[4], 6, 8)
+		torus(pl, SUN, spec[1], 0.01, 48, 3, spec[4])
+		list[#list + 1] = pl
+	end
+	-- grip and a glowing pommel
+	grip(gold, C(60, 30, 15), C(255, 160, 50))
+	sphere(hot, V(0, -1.2, 0), 0.15, C(255, 190, 70), 6, 8)
+	return list
+end
+
+M.customOrder = { 'Magma Rift', 'Void Shard', 'Frostwyrm Fang', 'Runebound Eclipse', 'Rift Splitter', 'Rift Splitter (classic)', 'Singularity', 'Phoenix Ascendant', 'Celestial Orrery', 'Celestial Orrery (classic)', 'Prism Edge', 'Clockwork Regalia', 'Dragon Spine', 'Glitch.exe', 'Leviathan Tide', 'Tachyon Catalyst', 'Tachyon Catalyst (classic)', 'Supernova Cleaver', 'Abyssal Maw', 'Hydra Trinity', 'Stormcaller', 'Kitsune Ninetails', 'Solar Scepter' }
 
 -- extra particles for wave 1
 do
@@ -3014,6 +3885,7 @@ local function buildCustom(name)
 			mp.Massless = true; mp.CastShadow = false
 			mp.Name = 'MeshForge_' .. b.material.Name
 			mp:SetAttribute('_MeshForge', true)
+			if b.tag then mp:SetAttribute('MFTag', b.tag) end
 			if b.fx then applyFx(mp, b.fx) end
 			if b.anim then
 				G.MFAnimParts[mp] = { anim = b.anim, speed = b.speed or 1, phase = b.phase or 0, amp = b.amp or 0.06, center = center,

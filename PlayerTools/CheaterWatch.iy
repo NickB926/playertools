@@ -729,7 +729,8 @@ getgenv()[GENV_LEAVE] = Players.PlayerRemoving:Connect(function(plr)
 	samples[plr.UserId] = nil
 end)
 
-pcall(registerPill)
+-- CD pill removed (user asked). Detector still runs; open it from PlayerTools.
+-- To bring the pill back: pcall(registerPill)
 
 return {
 	['PluginName'] = 'CheaterWatch',

@@ -145,14 +145,9 @@ local GUI_LAYOUT_PATHS = {
 	'joinlogs_gui.json',
 }
 
+local JL_LOADED_AT = os.clock()
 local function say(text)
-	pcall(function()
-		StarterGui:SetCore('SendNotification', {
-			Title = 'JoinLogs',
-			Text = tostring(text),
-			Duration = 3.5,
-		})
-	end)
+	-- toasts muted (console only); only other players joining get a toast
 	warn('[JoinLogs] ' .. tostring(text))
 end
 
@@ -752,10 +747,10 @@ local function armThenTeleport(placeId, label)
 end
 
 local function startF1ThenF11Hop()
-	-- Direct F11 only. Never bounce through F1 (that yanked people off other floors).
-	-- Only hop when already on F11 (contested farm server) or F1 mid-legacy hop.
+	-- Direct F11 only, and only when already on F11 (contested farm server).
+	-- F1 used to count too (legacy F1 -> F11 route), which sent you from F1 to F11 whenever auto-block fired there.
 	local pid = game.PlaceId
-	if pid ~= F11_PLACE and pid ~= F1_PLACE then
+	if pid ~= F11_PLACE then
 		writeHopState({
 			active = false,
 			phase = 'off',
@@ -1301,10 +1296,10 @@ local function pushEntry(kind, plr, opts)
 		elseif entry.newAccount then
 			extra = (' (new · %sd)'):format(tostring(entry.accountAge))
 		end
-		notifyToast(
-			kind == 'join' and 'Player joined' or 'Player left',
-			('%s%s'):format(entry.username, extra)
-		)
+		-- toast only when someone else joins, not on leaves and not in the first 15s after you arrive
+		if kind == 'join' and os.clock() - JL_LOADED_AT > 15 then
+			notifyToast('Player joined', ('%s%s'):format(entry.username, extra))
+		end
 		sendWebhook(entry)
 	end
 
@@ -1679,16 +1674,19 @@ local function buildGui()
 				if row:GetAttribute('SkipCopy') then
 					return
 				end
-				local payload = ('%s\t%s'):format(e.username, tostring(e.userId))
+				local payload = tostring(e.username or e.displayName or '')
 				if setClipboard(payload) then
 					say(('copied %s'):format(payload))
+					notifyToast('Copied', payload)
 				else
 					say(payload)
 				end
 			end))
 			track(row.MouseButton2Click:Connect(function()
-				if setClipboard(tostring(e.userId)) then
-					say('copied userId ' .. tostring(e.userId))
+				local nm = tostring(e.username or e.displayName or '')
+				if setClipboard(nm) then
+					say('copied ' .. nm)
+					notifyToast('Copied', nm)
 				end
 			end))
 		end

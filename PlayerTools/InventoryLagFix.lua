@@ -1,0 +1,1158 @@
+-- InventoryLagFix: makes SB2's inventory menu open fast with huge inventories.
+-- Client-side only. Nothing about your items changes; only how the menu reads and draws them.
+--
+-- What the game does on every open (13.6k items measured: ~0.8s freeze):
+--   * GetInventoryData rebuilds data for EVERY item copy, re-reading database stats/icon/class
+--     for each one, then sorts with GetAttribute calls inside the comparator.
+--   * StackItems runs twice on the same list (cleanup + placement).
+--   * Placement adds 3 buttons a frame and re-measures the whole grid after every single one.
+-- What this does instead:
+--   * Database-derived fields are computed once per item TYPE and reused (identical values:
+--     the first copy of each type goes through the game's own GetItemData).
+--   * Favorited is read once per row before sorting; same order as the game.
+--   * The second StackItems call on the same list reuses the first result.
+--   * Placement adds 40 buttons a frame and resizes the scroll area at most once a frame.
+--   * v9: slots scrolled out of view are taken out of the grid (not just hidden), so the grid
+--     only ever lays out ~80 buttons instead of ~1.8k; item rows are kept per item, so a
+--     changed inventory only redoes the changed items plus a sort.
+--   * v8: the full sorted item list is kept and only rebuilt when your inventory/equipment
+--     actually changes; searches and filter tabs just narrow the kept list. Search boxes wait
+--     until you stop typing (0.25s) instead of rebuilding on every letter.
+-- Any error falls back to the game's original function. getgenv().SB2InvFixRestore() undoes it.
+
+local BUILD = 'invlagfix-v12-dye'
+local g = getgenv()
+
+-- On/off switch (PlayerTools > Inventory > "Inventory lag fix"), saved for every account.
+local SETTING = 'PlayerTools/invlagfix.json'
+do
+	local enabled = true
+	if isfile and isfile(SETTING) then
+		local ok, cfg = pcall(function()
+			return game:GetService('HttpService'):JSONDecode(readfile(SETTING))
+		end)
+		if ok and type(cfg) == 'table' and cfg.enabled == false then
+			enabled = false
+		end
+	end
+	if not enabled then
+		print('[InventoryLagFix] turned off in settings; not loading')
+		return
+	end
+end
+
+local RS = game:GetService('ReplicatedStorage')
+local Players = game:GetService('Players')
+local LP = Players.LocalPlayer
+local UI = RS.CardinalClient.MainModule.Services.UI
+local Inv = require(UI.Inventory)
+local Theme = require(UI.Theme)
+local DB = RS.Database.Items
+local MY = RS.Profiles:WaitForChild(LP.Name, 30)
+if not MY then
+	warn('[InventoryLagFix] no profile')
+	return
+end
+
+-- Keep the game's originals once, across reloads.
+g.SB2InvFixOrig = g.SB2InvFixOrig
+	or {
+		GetItemData = Inv.GetItemData,
+		GetInventoryData = Inv.GetInventoryData,
+		StackItems = Inv.StackItems,
+		IncrementInventoryPlacement = Inv.IncrementInventoryPlacement,
+	}
+local O = g.SB2InvFixOrig
+O.CleanupInventory = O.CleanupInventory or Inv.CleanupInventory
+
+-- Filled in by the virtual list further down: which slot buttons count as in a list even
+-- while parked outside it, and how to forget one.
+local VIRT = {
+	inList = function(btn, frame)
+		return btn.Parent == frame
+	end,
+	forget = function(btn) end,
+}
+
+local BATCH = 40 -- buttons parented per frame (game uses 3)
+
+local typeCache = {} -- [itemName] = { itemref, classname, class, Type, icon, level, rarity, stats, basePriority }
+g.SB2InvFixTypeCache = typeCache
+
+-- The game's inventory reads its profile from GetInventoryData's upvalue 2 (shared with
+-- isEquipped). PlayerTools' "view player inventory" repoints that upvalue on the game's
+-- original, so read it from there every time instead of assuming our own profile.
+local function baseProfile()
+	local ok, p = pcall(debug.getupvalue, O.GetInventoryData, 2)
+	if ok and typeof(p) == 'Instance' and p:FindFirstChild('Inventory') and p:FindFirstChild('Equip') then
+		return p
+	end
+	return MY
+end
+
+local function equipSet(base)
+	base = base or baseProfile()
+	local s = {}
+	for _, c in ipairs(base.Equip:GetChildren()) do
+		s[c.Value] = true
+	end
+	return s
+end
+
+local function typeInfo(item)
+	local name = item.Name
+	local t = typeCache[name]
+	if t then
+		return t
+	end
+	local ref = DB:FindFirstChild(name)
+	if not ref then
+		return nil
+	end
+	local d = O.GetItemData(item) -- the game's own code, so every value matches
+	local ty = d.Type
+	t = {
+		itemref = d.itemref,
+		classname = d.classname,
+		class = d.class,
+		Type = ty,
+		icon = d.icon,
+		level = d.level,
+		rarity = d.rarity,
+		stats = d.stats,
+		basePriority = ty == 'Weapon' and 1 or (ty == 'Clothing' and 2 or (ty == 'Accessory' and 3 or 4)),
+	}
+	typeCache[name] = t
+	return t
+end
+
+local function fastItemData(item, eq, baseInv)
+	local t = typeInfo(item)
+	if not t then
+		return O.GetItemData(item)
+	end
+	local isInt = item:IsA('IntValue')
+	local upg = item:FindFirstChild('Upgrade')
+	local cnt = item:FindFirstChild('Count')
+	local skinV = item:FindFirstChild('Skin')
+	local equipped = false
+	local base = baseInv or baseProfile()
+	if isInt and item.Parent == base.Inventory then
+		eq = eq or equipSet(base)
+		equipped = eq[item.Value] == true
+	end
+	local name = item.Name
+	if upg then
+		name = name .. ' +' .. tostring(upg.Value)
+	end
+	local d = {
+		item = item,
+		itemref = t.itemref,
+		name = name,
+		count = cnt and (cnt.Value or 1) or 1,
+		stacked = cnt,
+		equipped = equipped,
+		classname = t.classname,
+		class = t.class,
+		Type = t.Type,
+		icon = t.icon,
+	}
+	d.priority = equipped and 1 or t.basePriority
+	d.level = t.level
+	d.upgrade = upg and upg.Value or 0
+	d.id = isInt and (item.Value or -1) or -1
+	d.rarity = t.rarity
+	d.stats = table.clone(t.stats)
+	d.skin = skinV and DB:FindFirstChild(skinV.Value) or nil
+	d.skinicon = ''
+	d.price = (isInt or item:IsA('NumberValue')) and (item.Value or 0) or 0
+	d.blessing = item:GetAttribute('BlessingID')
+	d.blessingpot = item:GetAttribute('BlessingPotential')
+	-- v12: dyes (same as the game). Without dyeid the item menu has no "Remove Dye"
+	-- and the slot doesn't show the dye.
+	d.dyeid = item:GetAttribute('Dye')
+	if d.dyeid then
+		pcall(function()
+			local IDDB = require(game:GetService('ReplicatedStorage').Shared.Util.ItemID_Database)
+			local dyeRef = IDDB.GetByID(d.dyeid)
+			local ds = dyeRef and dyeRef:FindFirstChild('DyeSettings')
+			if ds then
+				local a = ds:GetAttributes()
+				a.Name = dyeRef.Name
+				d.dyesettings = a
+			end
+		end)
+	end
+	local skin = d.skin
+	if skin then
+		local ic = skin:FindFirstChild('Icon')
+		if ic then
+			d.skinicon = ic.Texture
+		end
+		if d.skinicon == '' then
+			local pe = skin:FindFirstChildWhichIsA('ParticleEffect')
+			if pe then
+				d.skinicon = pe.Texture
+			end
+		end
+	end
+	return d
+end
+
+-- Same as the game's passesFilter.
+local function passesFilter(p22, p23)
+	if not p23 then
+		return true
+	end
+	local itemref = p22.itemref
+	if p23.includenames then
+		for _, v in pairs(p23.includenames) do
+			if p22.item.Name:lower() == v:lower() then
+				return true
+			end
+		end
+	end
+	if p23.equipped ~= nil and p23.equipped ~= p22.equipped then
+		return false
+	end
+	if p23.class then
+		local any, hit = nil, nil
+		for i, v in pairs(p23.class) do
+			any = true
+			if
+				v
+				and (
+					p22.class == i
+					or (
+						itemref.Type.Value == i
+						or i == 'Misc' and (itemref.Type.Value ~= 'Weapon' and itemref.Type.Value ~= 'Clothing')
+					)
+				)
+			then
+				hit = true
+				break
+			end
+		end
+		if any and not hit then
+			return false
+		end
+	end
+	if p23.name then
+		local q = p23.name:lower()
+		local parts = string.split(q:lower(), ' ')
+		local cap = string.upper(string.sub(q, 1, 1)) .. string.sub(q, 2, #q)
+		local cls = string.lower(p22.classname)
+		local Skin = p22.item:FindFirstChild('Skin')
+		local Special = p22.item:GetAttribute('Special')
+		local Fav = p22.item:GetAttribute('Favorited')
+		local Bless = p22.item:GetAttribute('BlessingID')
+		if q == 'equippedauras' and (Skin and Skin.Value ~= '') then
+			return true
+		end
+		if parts[1] and (parts[1] == 'level' and (parts[2] and (p22.level and p22.level == tonumber(parts[2])))) then
+			return true
+		end
+		if Theme.rarityColors[cap] and p22.rarity == cap then
+			return true
+		end
+		if q == 'favorites' and Fav then
+			return true
+		end
+		if q == cls then
+			return true
+		end
+		if Special and q == string.lower(Special) then
+			return true
+		end
+		if q == 'blessed' and Bless then
+			return true
+		end
+		if not string.find(p22.item.Name:lower(), p23.name) then
+			return false
+		end
+	end
+	return true
+end
+
+local rowCache = setmetatable({}, { __mode = 'k' }) -- [item] = row (your own inventory only)
+local rowCacheAt = os.clock()
+local function buildSorted(prof, base, useRowCache)
+	local eq = equipSet(base)
+	local rows = {}
+	if useRowCache and os.clock() - rowCacheAt > 600 then
+		table.clear(rowCache) -- safety refresh every 10 min
+		rowCacheAt = os.clock()
+	end
+	for _, c in ipairs(prof.Inventory:GetChildren()) do
+		local r = useRowCache and rowCache[c]
+		if not r then
+			r = fastItemData(c, eq, base)
+			if useRowCache then
+				rowCache[c] = r
+			end
+		end
+		rows[#rows + 1] = r
+	end
+	local fav = {}
+	for _, d in ipairs(rows) do
+		fav[d] = d.item:GetAttribute('Favorited') and true or false
+	end
+	table.sort(rows, function(a, b)
+		if a.equipped and not b.equipped then
+			return true
+		end
+		if b.equipped and not a.equipped then
+			return false
+		end
+		if fav[a] and not fav[b] then
+			return true
+		end
+		if fav[b] and not fav[a] then
+			return false
+		end
+		if a.priority < b.priority then
+			return true
+		end
+		if a.priority > b.priority then
+			return false
+		end
+		if a.level < b.level then
+			return true
+		end
+		if a.level > b.level then
+			return false
+		end
+		return a.id > b.id
+	end)
+	return rows
+end
+
+-- Kept list for YOUR inventory. Any change to it (items in/out, Count/Upgrade/Skin values,
+-- attributes like Favorited/Locked/blessing) or to your equipment marks it stale.
+local listVersion = 0
+local cached = { ver = -1, rows = nil, at = 0 }
+local watchConns = {}
+local function bump()
+	listVersion += 1
+end
+local function bumpAll()
+	table.clear(rowCache)
+	listVersion += 1
+end
+local function watchItem(item)
+	local function dirty()
+		rowCache[item] = nil
+		listVersion += 1
+	end
+	watchConns[#watchConns + 1] = item.AttributeChanged:Connect(dirty)
+	watchConns[#watchConns + 1] = item.Changed:Connect(dirty)
+	watchConns[#watchConns + 1] = item.ChildAdded:Connect(function(v)
+		dirty()
+		if v:IsA('ValueBase') then
+			watchConns[#watchConns + 1] = v.Changed:Connect(dirty)
+		end
+	end)
+	watchConns[#watchConns + 1] = item.ChildRemoved:Connect(dirty)
+	for _, v in ipairs(item:GetChildren()) do
+		if v:IsA('ValueBase') then
+			watchConns[#watchConns + 1] = v.Changed:Connect(dirty)
+		end
+	end
+end
+local function startWatch()
+	local inv = MY:FindFirstChild('Inventory')
+	local eqf = MY:FindFirstChild('Equip')
+	if not inv or not eqf then
+		return false
+	end
+	for _, c in ipairs(inv:GetChildren()) do
+		watchItem(c)
+	end
+	watchConns[#watchConns + 1] = inv.ChildAdded:Connect(function(c)
+		bump()
+		watchItem(c)
+	end)
+	watchConns[#watchConns + 1] = inv.ChildRemoved:Connect(function(c)
+		rowCache[c] = nil
+		bump()
+	end)
+	for _, e in ipairs(eqf:GetChildren()) do
+		if e:IsA('ValueBase') then
+			watchConns[#watchConns + 1] = e.Changed:Connect(bumpAll)
+		end
+	end
+	watchConns[#watchConns + 1] = eqf.ChildAdded:Connect(function(e)
+		bumpAll()
+		if e:IsA('ValueBase') then
+			watchConns[#watchConns + 1] = e.Changed:Connect(bumpAll)
+		end
+	end)
+	watchConns[#watchConns + 1] = eqf.ChildRemoved:Connect(bumpAll)
+	return true
+end
+local watching = pcall(startWatch)
+local function stopWatch()
+	for _, c in ipairs(watchConns) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	table.clear(watchConns)
+	cached.rows = nil
+	table.clear(rowCache)
+end
+g.SB2InvFixCacheStats = function()
+	return { version = listVersion, cachedVersion = cached.ver, rows = cached.rows and #cached.rows or 0, watching = watching, conns = #watchConns }
+end
+
+local function fastInventoryData(filter)
+	local view = LP:GetAttribute('ViewingProfile')
+	local base = baseProfile()
+	local prof = view and RS.Profiles:FindFirstChild(view) or base
+	local sorted
+	if watching and prof == MY and base == MY then
+		-- safety: rebuild at least every 60s even if no change was seen
+		if cached.rows == nil or cached.ver ~= listVersion or os.clock() - cached.at > 60 then
+			cached.rows = buildSorted(prof, base, true)
+			cached.ver = listVersion
+			cached.at = os.clock()
+		end
+		sorted = cached.rows
+	else
+		sorted = buildSorted(prof, base, false) -- someone else's inventory: no keeping
+	end
+	-- Narrow + hand out copies (menus change row fields like count; the kept list stays clean).
+	local out = {}
+	for _, d in ipairs(sorted) do
+		if passesFilter(d, filter) then
+			out[#out + 1] = table.clone(d)
+		end
+	end
+	return out
+end
+
+function Inv.GetItemData(item)
+	local ok, d = pcall(fastItemData, item)
+	if ok and d then
+		return d
+	end
+	return O.GetItemData(item)
+end
+
+local function fastGet(filter)
+	local ok, rows = pcall(fastInventoryData, filter)
+	if ok and rows then
+		return rows
+	end
+	warn('[InventoryLagFix] fallback: ' .. tostring(rows))
+	return O.GetInventoryData(filter)
+end
+g.SB2InvFixGet = fastGet
+-- PlayerTools treats SB2OrigGetInventoryData as the base it restores to / wraps (locked-only
+-- filter), so make that our fast version. Don't replace its filter wrapper if it's installed;
+-- the wrapper calls SB2OrigGetInventoryData, which is now us.
+g.SB2OrigGetInventoryData = fastGet
+if not g.SB2InvLockedOnlyHooked then
+	Inv.GetInventoryData = fastGet
+end
+
+-- Cleanup and placement both stack the same list in the same frame; do it once.
+local lastIn, lastOut, lastPure, lastT = nil, nil, nil, 0
+function Inv.StackItems(owner, data)
+	if data == lastIn and lastOut and os.clock() - lastT < 1 then
+		owner.PureStack = lastPure
+		return lastOut
+	end
+	local out = O.StackItems(owner, data)
+	lastIn, lastOut, lastPure, lastT = data, out, owner.PureStack, os.clock()
+	return out
+end
+
+-- Same as the game's placement, but 40 per frame and one grid resize per frame.
+function Inv.IncrementInventoryPlacement(u68, u69, u70, u71)
+	Inv.ClearupActiveThread(u68)
+	local total = #u69
+	if not u68.LastStack then
+		u68.LastStack = {}
+	end
+	local pending = false
+	local function resize()
+		if pending then
+			return
+		end
+		pending = true
+		task.defer(function()
+			pending = false
+			pcall(u71)
+		end)
+	end
+	u68.ActiveUpdateThread = task.defer(function()
+		local stacks = Inv.StackItems(u68, u69)
+		local toParent = {}
+		for i, v in pairs(stacks) do
+			local cur = u68.LastStack[i]
+			if not cur then
+				local Data = v.Data
+				local btn, after = u70(v.Index, Data)
+				local fav = Data.item:GetAttribute('Favorited') ~= nil
+				local locked = Data.item:GetAttribute('Locked') ~= nil
+				btn:SetAttribute('Stack', i)
+				btn.Frame.Favorited.Visible = locked or fav
+				btn.Frame.Favorited.ImageTransparency = fav and 0 or 0.6
+				btn.Frame.Lock.Visible = locked
+				btn.Frame.Count.Text = v.Count > 1 and (v.Count or '') or ''
+				v.AfterParented = after
+				v.BTN = btn
+				u68.LastStack[i] = v
+				cur = v
+			end
+			cur.BTN.Name = v.Index
+			cur.BTN.LayoutOrder = v.Index
+			if not VIRT.inList(cur.BTN, u68.iFrame) then
+				table.insert(toParent, cur)
+			end
+		end
+		table.sort(toParent, function(a, b)
+			return not (a and b) and true or a.Index < b.Index
+		end)
+		for i, v in ipairs(toParent) do
+			v.BTN.Parent = u68.iFrame
+			if v.AfterParented then
+				v.AfterParented()
+			end
+			if i % BATCH == 0 and total > 100 then
+				resize()
+				task.wait()
+			end
+		end
+		pcall(u71)
+		-- The resize callback reads UIGridLayout.AbsoluteContentSize, which only updates after
+		-- layout runs. Called right after parenting a batch it reads the old height, so the
+		-- popup picker (Wear as vanity / Apply aura) got a too-short canvas and could not
+		-- scroll. Run it again once layout has settled.
+		local frame = u68.iFrame
+		local thread = u68.ActiveUpdateThread
+		for _, w in ipairs({ 0, 0.1, 0.4 }) do
+			if w == 0 then
+				task.wait()
+			else
+				task.wait(w)
+			end
+			if u68.ActiveUpdateThread ~= thread or not (frame and frame.Parent) then
+				break
+			end
+			pcall(u71)
+		end
+	end)
+end
+
+-- Same as the game's cleanup, but a slot parked by the virtual list still counts as being in
+-- its list (so it gets put away / destroyed correctly), and no console spam.
+function Inv.CleanupInventory(u83, u84, u85)
+	Inv.ClearupActiveThread(u83)
+	u83.ActiveCleanupThread = task.spawn(function()
+		local last = u83.LastStack or {}
+		local new = Inv.StackItems(u83, u84)
+		for i, v in pairs(last) do
+			local nv = new[i]
+			local changed = nil
+			if nv then
+				changed = (nv.Data.item ~= v.Data.item or nv.Count ~= v.Count) or nv.Data.skin ~= v.Data.skin
+			end
+			local putAway = false
+			if VIRT.inList(v.BTN, u83.iFrame) then
+				putAway = u85 or not nv
+			end
+			if not v.Data.item.Parent or changed then
+				VIRT.forget(v.BTN)
+				v.BTN:Destroy()
+				u83.LastStack[i] = nil
+			elseif putAway then
+				VIRT.forget(v.BTN)
+				v.BTN.Parent = UI.Inventory
+			end
+		end
+	end)
+end
+
+-- FPS while the menu is open: every item slot gets the AnimatedRarities tag, which adds a
+-- VisibilityTracker that listens to the scroll position, canvas size and its own screen
+-- position. ~1.9k slots means ~1.9k trackers waking up every frame you scroll, while the list
+-- fills in, and during the open animation, even with Animated Rarity Effects turned OFF in
+-- settings (then the trackers do nothing useful). While that setting is off, strip both tags
+-- from UI item slots; put them back the moment it is turned on.
+local CS = game:GetService('CollectionService')
+local SlotMod = require(UI.ItemSlot)
+local PG = LP:WaitForChild('PlayerGui')
+local animSetting = MY:FindFirstChild('Settings') and MY.Settings:FindFirstChild('AnimatedRarityEffects')
+O.SetRarity = O.SetRarity or SlotMod.SetRarity
+local stripped = setmetatable({}, { __mode = 'k' })
+
+local function animOff()
+	return animSetting ~= nil and animSetting.Value == false
+end
+
+local function strip(inst)
+	if inst:IsDescendantOf(PG) and inst:HasTag('AnimatedRarities') then
+		inst:RemoveTag('AnimatedRarities')
+		inst:RemoveTag('VisibilityTracker')
+		stripped[inst] = true
+	end
+end
+
+function SlotMod.SetRarity(slot, ...)
+	O.SetRarity(slot, ...)
+	if animOff() then
+		local f = slot:FindFirstChild('Frame') or slot
+		pcall(strip, f)
+	end
+end
+
+local function stripAll()
+	local n = 0
+	for _, inst in ipairs(CS:GetTagged('AnimatedRarities')) do
+		if inst:IsDescendantOf(PG) then
+			strip(inst)
+			n += 1
+		end
+	end
+	return n
+end
+
+local function restoreTags()
+	for inst in pairs(stripped) do
+		if inst.Parent and inst:GetAttribute('RarityString') then
+			inst:AddTag('AnimatedRarities')
+		end
+	end
+	table.clear(stripped)
+end
+
+if g.SB2InvFixAnimConn then
+	pcall(function()
+		g.SB2InvFixAnimConn:Disconnect()
+	end)
+end
+if animSetting then
+	g.SB2InvFixAnimConn = animSetting.Changed:Connect(function()
+		if animOff() then
+			stripAll()
+		else
+			restoreTags()
+		end
+	end)
+end
+-- Removing the tag doesn't always stop the tracker: its setup runs deferred, so if the tag is
+-- removed before that, it still hooks the list's CanvasPosition/CanvasSize/Visible and every
+-- ancestor with nothing left to clean it up (measured: 1,788 such hooks, 14 fps while scrolling).
+-- Find trackers whose instance no longer carries the tag and Destroy them (the game's own
+-- cleanup: disconnects everything, cancels its threads).
+local function killOrphanTrackers()
+	local list = PG:FindFirstChild('CardinalUI') and PG.CardinalUI:FindFirstChild('InventoryFrame', true)
+	list = list and list:FindFirstChild('List', true)
+	if not (list and getconnections and debug.getupvalues) then
+		return 0
+	end
+	local killed = 0
+	local done = {}
+	for _, sigName in ipairs({ 'CanvasPosition', 'CanvasSize', 'Visible' }) do
+		for _, c in ipairs(getconnections(list:GetPropertyChangedSignal(sigName))) do
+			local f = c.Function
+			if f then
+				local okS, src = pcall(debug.info, f, 's')
+				if okS and tostring(src):find('VisibilityTracker', 1, true) then
+					local okU, ups = pcall(debug.getupvalues, f)
+					if okU then
+						for _, u in pairs(ups) do
+							if type(u) == 'table' and rawget(u, 'Connections') and typeof(rawget(u, 'Instance')) == 'Instance' and not done[u] then
+								done[u] = true
+								local inst = u.Instance
+								if not inst:HasTag('VisibilityTracker') then
+									if pcall(function()
+										u:Destroy()
+									end) then
+										killed += 1
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return killed
+end
+g.SB2InvFixKillOrphans = killOrphanTrackers
+
+local sweepQueued = false
+local function queueSweep()
+	if sweepQueued then
+		return
+	end
+	sweepQueued = true
+	task.delay(0.5, function()
+		sweepQueued = false
+		pcall(killOrphanTrackers)
+	end)
+end
+local prevSetRarity = SlotMod.SetRarity
+SlotMod.SetRarity = function(slot, ...)
+	prevSetRarity(slot, ...)
+	if animOff() then
+		queueSweep()
+	end
+end
+
+g.SB2InvFixStripped = animOff() and stripAll() or 0
+g.SB2InvFixOrphansKilled = animOff() and killOrphanTrackers() or 0
+
+-- Scroll FPS: wheel-scrolling a list with ~1.8k slot buttons ran at ~16 fps; with ~150 it ran at
+-- ~59 fps (measured). So only the rows near the view stay Visible. Hidden buttons drop out of
+-- the UIGridLayout, so a UIPadding pushes the visible block down to its real row, and the
+-- canvas height is held at what the full grid would be. Same positions, same order.
+local VIRT_ENABLED = true
+local MARGIN_ROWS = 3 -- extra rows kept above and below the view
+
+local virtConns = {}
+local virtList = nil
+local members = {} -- [btn] = true: buttons the game has in the list (parented or parked)
+local parked = {} -- [btn] = true: taken out of the grid by us
+local myOp = false
+-- Slots the game thinks are in the list but that sit unparented (left by an older load).
+local function adoptOrphans(List)
+	local okU, UIt = pcall(require, UI)
+	if not okU or type(UIt) ~= 'table' or rawget(UIt, 'iFrame') ~= List then
+		return 0
+	end
+	local n = 0
+	for _, v in pairs(rawget(UIt, 'LastStack') or {}) do
+		local b = type(v) == 'table' and v.BTN
+		if typeof(b) == 'Instance' and b.Parent == nil and not parked[b] then
+			pcall(function()
+				b.Parent = List
+				n += 1
+			end)
+		end
+	end
+	return n
+end
+local function virtStop()
+	for _, c in ipairs(virtConns) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	table.clear(virtConns)
+	local List = virtList
+	if List then
+		myOp = true
+		for b in pairs(parked) do
+			if b.Parent == nil and members[b] then
+				pcall(function()
+					b.Parent = List
+				end)
+			end
+		end
+		myOp = false
+		for b in pairs(members) do
+			if b.Parent and not b.Visible then
+				b.Visible = true
+			end
+		end
+		local pad = List:FindFirstChild('SB2VirtPad')
+		if pad then
+			pad:Destroy()
+		end
+		local gl = List:FindFirstChildOfClass('UIGridLayout')
+		if gl then
+			List.CanvasSize = UDim2.fromOffset(0, gl.AbsoluteContentSize.Y + 15)
+		end
+	end
+	table.clear(parked)
+	table.clear(members)
+	if List then
+		pcall(adoptOrphans, List)
+	end
+	VIRT.inList = function(btn, frame)
+		return btn.Parent == frame
+	end
+	VIRT.forget = function() end
+end
+
+local function virtStart()
+	local invFrame = PG:FindFirstChild('CardinalUI') and PG.CardinalUI:FindFirstChild('InventoryFrame', true)
+	local List = invFrame and invFrame:FindFirstChild('List', true)
+	local gl = List and List:FindFirstChildOfClass('UIGridLayout')
+	if not (List and List:IsA('ScrollingFrame') and gl) then
+		return false
+	end
+	if List:FindFirstChildOfClass('UIPadding') and not List:FindFirstChild('SB2VirtPad') then
+		return false -- game added its own padding; do not fight it
+	end
+	virtList = List
+	g.SB2InvFixAdopted = adoptOrphans(List)
+	local pad = List:FindFirstChild('SB2VirtPad') or Instance.new('UIPadding')
+	pad.Name = 'SB2VirtPad'
+	pad.PaddingTop = UDim.new(0, 0)
+	pad.Parent = List
+
+	local order = {}
+	local dirty = true
+	local shown0, shown1 = 1, 0
+	local wantCanvas = nil
+	local settingCanvas = false
+	local hooked = setmetatable({}, { __mode = 'k' })
+
+	local function addMember(b)
+		if members[b] then
+			return
+		end
+		members[b] = true
+		if b.Visible == false then
+			b.Visible = true
+		end
+		if not hooked[b] then
+			hooked[b] = true
+			table.insert(virtConns, b:GetPropertyChangedSignal('LayoutOrder'):Connect(function()
+				dirty = true
+			end))
+			table.insert(virtConns, b.Destroying:Connect(function()
+				members[b] = nil
+				parked[b] = nil
+				dirty = true
+			end))
+		end
+		dirty = true
+	end
+	for _, b in ipairs(List:GetChildren()) do
+		if b:IsA('GuiButton') then
+			addMember(b)
+		end
+	end
+
+	VIRT.inList = function(btn, frame)
+		if frame == List then
+			return btn.Parent == List or (parked[btn] == true and members[btn] == true)
+		end
+		return btn.Parent == frame
+	end
+	VIRT.forget = function(btn)
+		if members[btn] then
+			members[btn] = nil
+			parked[btn] = nil
+			dirty = true
+		end
+	end
+
+	local function geom()
+		local cell = gl.CellSize.Y.Offset
+		local padY = gl.CellPadding.Y.Offset
+		local padX = gl.CellPadding.X.Offset
+		local rowH = cell + padY
+		local sc = (gl.CellSize.X.Offset > 0) and (gl.AbsoluteCellSize.X / gl.CellSize.X.Offset) or 1
+		if sc <= 0 then
+			sc = 1
+		end
+		local win = List.AbsoluteWindowSize
+		local cols = math.max(1, math.floor((win.X / sc + padX) / (gl.CellSize.X.Offset + padX)))
+		if gl.FillDirectionMaxCells > 0 then
+			cols = math.min(cols, gl.FillDirectionMaxCells)
+		end
+		return cols, rowH, padY, win.Y / sc
+	end
+
+	local function setCanvas(h)
+		wantCanvas = UDim2.fromOffset(0, h)
+		if List.CanvasSize ~= wantCanvas then
+			settingCanvas = true
+			List.CanvasSize = wantCanvas
+			settingCanvas = false
+		end
+	end
+
+	local function rebuildOrder()
+		table.clear(order)
+		for b in pairs(members) do
+			order[#order + 1] = b
+		end
+		table.sort(order, function(a, b)
+			if a.LayoutOrder ~= b.LayoutOrder then
+				return a.LayoutOrder < b.LayoutOrder
+			end
+			return a.Name < b.Name
+		end)
+		dirty = false
+	end
+
+	local function update()
+		if not List.Parent then
+			return
+		end
+		local full = dirty
+		if dirty then
+			rebuildOrder()
+		end
+		local n = #order
+		local cols, rowH, padY, viewH = geom()
+		local rows = math.ceil(n / cols)
+		setCanvas(math.max(0, rows * rowH - padY) + 15)
+		local y = List.CanvasPosition.Y
+		local r0 = math.max(0, math.floor(y / rowH) - MARGIN_ROWS)
+		local r1 = math.floor((y + viewH) / rowH) + MARGIN_ROWS
+		local i0 = r0 * cols + 1
+		local i1 = math.min(n, (r1 + 1) * cols)
+		if full or i0 ~= shown0 or i1 ~= shown1 then
+			myOp = true
+			for i, b in ipairs(order) do
+				local want = i >= i0 and i <= i1
+				if want then
+					if parked[b] then
+						parked[b] = nil
+						b.Parent = List
+					end
+					if not b.Visible then
+						b.Visible = true
+					end
+				elseif not parked[b] and b.Parent == List then
+					parked[b] = true
+					b.Parent = nil
+				end
+			end
+			myOp = false
+			shown0, shown1 = i0, i1
+		end
+		local top = UDim.new(0, r0 * rowH)
+		if pad.PaddingTop ~= top then
+			pad.PaddingTop = top
+		end
+	end
+
+	local function safeUpdate()
+		local ok, e = pcall(update)
+		myOp = false
+		if not ok then
+			warn('[InventoryLagFix] virtual list error, turning it off: ' .. tostring(e))
+			virtStop()
+		end
+	end
+	local queued = false
+	local function queue()
+		if queued then
+			return
+		end
+		queued = true
+		task.defer(function()
+			queued = false
+			safeUpdate()
+		end)
+	end
+
+	table.insert(virtConns, List:GetPropertyChangedSignal('CanvasPosition'):Connect(safeUpdate))
+	table.insert(virtConns, List:GetPropertyChangedSignal('AbsoluteWindowSize'):Connect(function()
+		dirty = true
+		queue()
+	end))
+	-- (these signals can arrive late, after our own parking already moved the button again)
+	table.insert(virtConns, List.ChildAdded:Connect(function(b)
+		if myOp or not b:IsA('GuiButton') or b.Parent ~= List then
+			return
+		end
+		parked[b] = nil
+		addMember(b)
+		queue()
+	end))
+	table.insert(virtConns, List.ChildRemoved:Connect(function(b)
+		if myOp or parked[b] or b.Parent == List then
+			return
+		end
+		if members[b] then
+			members[b] = nil
+			parked[b] = nil
+			dirty = true
+			queue()
+		end
+	end))
+	table.insert(virtConns, List:GetPropertyChangedSignal('CanvasSize'):Connect(function()
+		if not settingCanvas and wantCanvas and List.CanvasSize ~= wantCanvas then
+			queue()
+		end
+	end))
+	table.insert(virtConns, pad.AncestryChanged:Connect(function()
+		if not pad:IsDescendantOf(List) then
+			virtStop()
+		end
+	end))
+	g.SB2InvFixVirtStats = function()
+		local m, pk = 0, 0
+		for _ in pairs(members) do
+			m += 1
+		end
+		for _ in pairs(parked) do
+			pk += 1
+		end
+		return { members = m, parked = pk, order = #order, inGrid = #List:GetChildren() - 2, s0 = shown0, s1 = shown1 }
+	end
+	dirty = true
+	queue()
+	return true
+end
+
+if g.SB2InvFixUncull then
+	pcall(g.SB2InvFixUncull)
+	g.SB2InvFixUncull = nil
+end
+if g.SB2InvFixVirtStop then
+	pcall(g.SB2InvFixVirtStop)
+end
+g.SB2InvFixVirtStop = virtStop
+g.SB2InvFixCull = false
+g.SB2InvFixVirt = VIRT_ENABLED and virtStart() or false
+local function uncullAll()
+	virtStop()
+end
+
+
+-- Watchdog: other scripts (PlayerTools reload) can put the game's originals back, and new
+-- slots can pick the trackers up again. Re-apply every few seconds; cheap when nothing changed.
+local watchGen = (g.SB2InvFixWatchGen or 0) + 1
+g.SB2InvFixWatchGen = watchGen
+task.spawn(function()
+	while g.SB2InvFixWatchGen == watchGen do
+		task.wait(3)
+		if g.SB2InvFixWatchGen ~= watchGen then
+			break
+		end
+		pcall(function()
+			if g.SB2OrigGetInventoryData == O.GetInventoryData or g.SB2OrigGetInventoryData == nil then
+				g.SB2OrigGetInventoryData = fastGet
+			end
+			if Inv.GetInventoryData == O.GetInventoryData then
+				Inv.GetInventoryData = fastGet
+			end
+			if Inv.StackItems == O.StackItems or Inv.IncrementInventoryPlacement == O.IncrementInventoryPlacement or SlotMod.SetRarity == O.SetRarity then
+				warn('[InventoryLagFix] other hooks were reset; reload the fix from the toggle')
+			end
+			if animOff() then
+				local n = 0
+				for _, inst in ipairs(CS:GetTagged('AnimatedRarities')) do
+					if inst:IsDescendantOf(PG) then
+						n += 1
+						break
+					end
+				end
+				if n > 0 then
+					stripAll()
+				end
+				killOrphanTrackers()
+			end
+		end)
+	end
+end)
+
+-- Search boxes: the game rebuilds the whole list on every letter. Wait until typing pauses.
+local DEBOUNCE = 0.25
+-- The wait happens INSIDE the game's own search handler (hooked in place), so the list is still
+-- built from the game's thread. (Calling the handler from our own connection made every slot it
+-- created unclickable: their click handlers then ran in our context and could not require game
+-- modules.)
+local hookedFns = {} -- [fn] = old
+local function debounceBox(box)
+	if not box:IsA('TextBox') or box.Name ~= 'SearchBox' then
+		return
+	end
+	if not (box.Parent and box.Parent.Name == 'SearchFrame') then
+		return
+	end
+	if type(hookfunction) ~= 'function' then
+		return
+	end
+	pcall(function()
+		for _, sig in ipairs({ box.Changed, box:GetPropertyChangedSignal('Text') }) do
+			for _, c in ipairs(getconnections(sig)) do
+				local f = c.Function
+				if f and not hookedFns[f] and not (iscclosure and iscclosure(f)) then
+					local okS, src = pcall(debug.info, f, 's')
+					if okS and tostring(src):find('CardinalClient', 1, true) then
+						local seq = 0
+						local old
+						old = hookfunction(f, function(...)
+							local prop = ...
+							if prop ~= nil and prop ~= 'Text' then
+								return old(...)
+							end
+							seq += 1
+							local my = seq
+							task.wait(DEBOUNCE)
+							if my ~= seq then
+								return
+							end
+							return old(...)
+						end)
+						hookedFns[f] = old
+					end
+				end
+			end
+		end
+	end)
+end
+local function undebounceAll()
+	for f, old in pairs(hookedFns) do
+		local ok = type(restorefunction) == 'function' and pcall(restorefunction, f)
+		if not ok then
+			pcall(hookfunction, f, old)
+		end
+	end
+	table.clear(hookedFns)
+end
+-- undo the old (v8/v9) connection-based debounce if it is still active from an earlier load
+if type(g.SB2InvFixUndoOldDebounce) == 'function' then
+	pcall(g.SB2InvFixUndoOldDebounce)
+end
+if type(getconnections) == 'function' then
+	for _, d in ipairs(PG:GetDescendants()) do
+		if d.Name == 'SearchBox' then
+			debounceBox(d)
+		end
+	end
+	g.SB2InvFixSearchConn = PG.DescendantAdded:Connect(function(d)
+		if d.Name == 'SearchBox' then
+			task.defer(debounceBox, d)
+		end
+	end)
+end
+
+g.SB2InvFixRestore = function()
+	stopWatch()
+	undebounceAll()
+	if g.SB2InvFixSearchConn then
+		g.SB2InvFixSearchConn:Disconnect()
+		g.SB2InvFixSearchConn = nil
+	end
+	g.SB2InvFixWatchGen = (g.SB2InvFixWatchGen or 0) + 1
+	uncullAll()
+	if g.SB2OrigGetInventoryData == fastGet then
+		g.SB2OrigGetInventoryData = O.GetInventoryData
+	end
+	for k, f in pairs(O) do
+		if k == 'SetRarity' then
+			SlotMod.SetRarity = f
+		elseif k == 'GetInventoryData' then
+			if Inv.GetInventoryData == fastGet then
+				Inv.GetInventoryData = f
+			end
+		else
+			Inv[k] = f
+		end
+	end
+	if g.SB2InvFixAnimConn then
+		g.SB2InvFixAnimConn:Disconnect()
+		g.SB2InvFixAnimConn = nil
+	end
+	restoreTags()
+	g.SB2InvFixLoaded = nil
+	print('[InventoryLagFix] restored game originals')
+end
+
+g.SB2InvFixLoaded = BUILD
+print('[InventoryLagFix] ' .. BUILD .. ' active')

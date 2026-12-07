@@ -1,7 +1,7 @@
 --[[
 	Split from PlayerTools_Obsidian.lua (Luau 200-local register cap).
 ]]
-	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v79-bolt-escape'
+	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v82-chat-lava-skip'
 
 -- Thunder wave recorder: the 8 big lightning bars (VFX parts 116.8 long) that appear on
 -- Tempest waves and tick 2% HP every 0.05s. Logs where they are / how they move and your HP
@@ -1342,6 +1342,8 @@ return function(env)
 		local LAVA_UI_SKIP = {
 			InventoryFrame = true, CashShop = true, Quests = true,
 			SB2PlayerTools = true, SB2ThemePicker = true, Blessings = true, NPCDialogue = true,
+			-- Player chat: a message saying "lava wave" held you over fake lava for whole waves.
+			Chat = true, BubbleChat = true, ExperienceChat = true,
 		}
 		-- Text labels outside the big menus, kept up to date by events. Scanning all of PlayerGui
 		-- here was 41k objects (32k inventory tiles once the inventory tab was opened), 4x a second.
@@ -4668,7 +4670,7 @@ return function(env)
 				return nil
 			end
 			local st = getgenv().SB2HurtState
-			if st and st.hum == h then
+			if st and st.hum == h and st.dmg then
 				return st
 			end
 			if st and st.conn then
@@ -4676,7 +4678,7 @@ return function(env)
 					st.conn:Disconnect()
 				end)
 			end
-			st = { hum = h, last = tonumber(h.Value) or 0, hits = {}, spots = {}, escAt = 0, spin = 0 }
+			st = { hum = h, last = tonumber(h.Value) or 0, hits = {}, dmg = {}, spots = {}, escAt = 0, spin = 0 }
 			st.conn = h.Changed:Connect(function(v)
 				local hp = tonumber(v)
 				if not hp then
@@ -4687,6 +4689,10 @@ return function(env)
 					st.hits[#st.hits + 1] = os.clock()
 					if #st.hits > 24 then
 						table.remove(st.hits, 1)
+					end
+					st.dmg[#st.dmg + 1] = { os.clock(), st.last - hp }
+					if #st.dmg > 24 then
+						table.remove(st.dmg, 1)
 					end
 				end
 				st.last = hp
@@ -4749,8 +4755,39 @@ return function(env)
 				end
 				n += 1
 			end
+			-- Big slow hits (Aegor death 03:09, wave 50: 25% + 10% + 21.5% + 10% ... hits 0.4-2s
+			-- apart while standing still in the middle; never 3 inside 0.8s, so this never fired).
+			-- 30%+ of max HP lost inside 2.5s also counts, and the spot then leans away from the
+			-- nearest mob instead of toward the middle.
+			local heavy = false
 			if n < 3 then
-				return false
+				local maxV = tonumber(st.hum.MaxValue) or 0
+				local lost = 0
+				for i = #(st.dmg or {}), 1, -1 do
+					local e = st.dmg[i]
+					if now - e[1] > 2.5 then
+						break
+					end
+					lost += e[2]
+				end
+				if getgenv().SB2DodgeHeavyHit == false or maxV <= 0 or lost / maxV < 0.3 then
+					return false
+				end
+				heavy = math.floor(lost / maxV * 100 + 0.5)
+			end
+			local threat
+			if heavy then
+				local mobsF = workspace:FindFirstChild('Mobs')
+				local bestD
+				for _, m in ipairs(mobsF and mobsF:GetChildren() or {}) do
+					local pp = m:IsA('Model') and (m.PrimaryPart or m:FindFirstChild('HumanoidRootPart'))
+					if pp then
+						local d = (pp.Position - hrp.Position).Magnitude
+						if d < 60 and (not bestD or d < bestD) then
+							bestD, threat = d, pp.Position
+						end
+					end
+				end
 			end
 			local here = hrp.Position
 			st.spots[#st.spots + 1] = here
@@ -4769,6 +4806,10 @@ return function(env)
 					if mid then
 						local dx, dz = x - mid.X, z - mid.Z
 						score -= math.sqrt(dx * dx + dz * dz)
+					end
+					if threat then
+						local tx, tz = x - threat.X, z - threat.Z
+						score += 2 * math.sqrt(tx * tx + tz * tz)
 					end
 					for _, s in ipairs(st.spots) do
 						local sx, sz = x - s.X, z - s.Z
@@ -4789,7 +4830,7 @@ return function(env)
 			st.escAt = now
 			table.clear(st.hits)
 			getgenv().SB2LastDodgeMoveAt = now
-			getgenv().SB2DodgeLog('hurt-escape', n .. ' hits in 0.8s', best)
+			getgenv().SB2DodgeLog('hurt-escape', heavy and (heavy .. '% HP in 2.5s' .. (threat and ', away from mob' or '')) or (n .. ' hits in 0.8s'), best)
 			return true
 		end
 
@@ -5560,7 +5601,40 @@ return function(env)
 			if not ok or typeof(piv) ~= 'Vector3' then
 				return nil
 			end
-			local want = tonumber(getgenv().SB2DodgeWendigoDist) or 135
+			-- Stalemate (wave 67, 28 Nov: Wendigo idle at the arena edge at full HP, 157 studs
+			-- out; you hovered over the middle 18+ min and nothing could reach it). If it hasn't
+			-- moved or lost HP for 15s, come down to the floor 90 studs from it (its slam is 85
+			-- wide from the centre) so killaura can hit it. Back to the normal hover the moment it
+			-- moves, or if you lose 20%+ HP down there (then no retry for 30s).
+			local stale = false
+			local nowS = os.clock()
+			if mob and getgenv().SB2DodgeWendigoStalemate ~= false then
+				local hv = mob:FindFirstChild('Entity') and mob.Entity:FindFirstChild('Health')
+				local mx = hv and tonumber(hv.MaxValue) or 0
+				local full = hv ~= nil and mx > 0 and hv.Value >= mx - 1
+				local flat = Vector3.new(piv.X, 0, piv.Z)
+				local S = getgenv().SB2WendigoIdle
+				if type(S) ~= 'table' or S.mob ~= mob or (flat - S.pos).Magnitude > 8 then
+					S = { mob = mob, pos = flat, since = nowS }
+				elseif not full and not S.stale then
+					S.since = nowS
+				end
+				getgenv().SB2WendigoIdle = S
+				local myPct = M.hpPct(hrp)
+				if not S.stale and full and nowS - S.since > 15 and nowS > (S.coolUntil or 0) then
+					S.stale, S.myHp = true, myPct or 1
+					pcall(getgenv().SB2DodgeLog, 'wendigo-stalemate', 'idle at full HP 15s: going in to 90', hrp.Position)
+				end
+				if S.stale and myPct and S.myHp and myPct < S.myHp - 0.2 then
+					S.stale = false
+					S.since = nowS
+					S.coolUntil = nowS + 30
+					pcall(getgenv().SB2DodgeLog, 'wendigo-stalemate', 'hurt down there: back up, retry in 30s', hrp.Position)
+				end
+				stale = S.stale == true
+			end
+			local want = stale and (tonumber(getgenv().SB2DodgeWendigoStaleDist) or 90)
+				or (tonumber(getgenv().SB2DodgeWendigoDist) or 135)
 			local mid = waveDefenseRiftsCenterFlat() or dest
 			local w = Vector3.new(piv.X, 0, piv.Z)
 			local c = Vector3.new(mid.X, 0, mid.Z)
@@ -5572,7 +5646,9 @@ return function(env)
 				away = Vector3.new(1, 0, 0)
 			end
 			local p = c
-			if (c - w).Magnitude < want then
+			if stale then
+				p = w + away.Unit * want -- in to the stalemate distance, on the middle's side
+			elseif (c - w).Magnitude < want then
 				p = w + away.Unit * want
 			end
 			for part in pairs(bigHitboxes) do
@@ -5598,7 +5674,13 @@ return function(env)
 			local now = os.clock()
 			if now - (tonumber(getgenv().SB2WendigoSafeLogAt) or 0) > 3 then
 				getgenv().SB2WendigoSafeLogAt = now
-				pcall(getgenv().SB2DodgeLog, 'wendigo-distance', ('%.0f studs from it'):format((p - w).Magnitude), Vector3.new(p.X, dest.Y, p.Z))
+				pcall(getgenv().SB2DodgeLog, 'wendigo-distance', ('%.0f studs from it%s'):format((p - w).Magnitude, stale and ' (floor, stalemate)' or ''), Vector3.new(p.X, dest.Y, p.Z))
+			end
+			if stale then
+				local sy = M.floorStandY(hrp, p.X, p.Z)
+				if sy then
+					return Vector3.new(p.X, sy, p.Z)
+				end
 			end
 			return Vector3.new(p.X, dest.Y, p.Z)
 		end
@@ -6334,6 +6416,22 @@ return function(env)
 			local orbEarly = darknerOrbCenter()
 			local wendigoNow = refreshWendigo(nowPre)
 			local bobNow = findBobMob()
+			-- Stay on the perch at least 12s after Bob dies, even with none of his attack parts
+			-- showing: wave-66 death 01:34 (28 Nov) came down ~3s after him and took 11.5% +
+			-- 20% + 60% in the middle with nothing visible (getgenv().SB2DodgeBobAfter = seconds).
+			do
+				local lastBob = tonumber(getgenv().SB2BobLastSeenAt) or -1e9
+				local bobAfter = tonumber(getgenv().SB2DodgeBobAfter) or 12
+				if not bobNow and nowPre - lastBob < bobAfter then
+					if bobSeenUntil < lastBob + bobAfter and not getgenv().SB2BobAfterLogged then
+						getgenv().SB2BobAfterLogged = true
+						pcall(getgenv().SB2DodgeLog, 'bob-afterhold', ('staying up %.0fs after Bob'):format(bobAfter))
+					end
+					bobSeenUntil = math.max(bobSeenUntil, lastBob + bobAfter)
+				elseif bobNow then
+					getgenv().SB2BobAfterLogged = nil
+				end
+			end
 			if bobNow then
 				bobSeenUntil = nowPre + 1.5
 				getgenv().SB2BobLastSeenAt = nowPre
@@ -6820,7 +6918,7 @@ return function(env)
 		CombatBox:AddToggle('AutoFloorDodge', {
 			Text = 'Auto dodge floor circles',
 			Default = false,
-			Tooltip = 'Sidestep beams, floor circles, and other attacks on the ground. Turns itself on when only whitelisted players are in the server; switch it off to stop that (saved in PlayerTools/autododge).',
+			Tooltip = 'Sidestep beams, floor circles, and other attacks on the ground. Also: auto revive with hearts in Wave Defense (never the paid revive), and no collision with whitelisted players (pauses around strangers). Turns itself on when only whitelisted players are in the server; switch it off to stop that (saved in PlayerTools/autododge).',
 		}):OnChanged(function(value)
 			userChangedDodge(value == true)
 			getgenv().SB2AutoFloorDodgeOn = value == true

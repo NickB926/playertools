@@ -1,7 +1,7 @@
 -- Client-only weapon / body aura preview (uses in-game Tagged / skin assets).
--- weapon-aura-preview-v9
+-- weapon-aura-preview-v10
 return function(env)
-	local MODULE_BUILD = 'weapon-aura-preview-v9'
+	local MODULE_BUILD = 'weapon-aura-preview-v10'
 	getgenv().SB2WeaponAuraPreviewBuild = MODULE_BUILD
 	local Library = env.Library
 	local Options = env.Options
@@ -105,9 +105,8 @@ return function(env)
 			return false
 		end
 		local lower = string.lower(name)
-		if not lower:find('aura', 1, true) then
-			return false
-		end
+		-- Go by item Type (Skin), not the name: some auras (Celestial's Heart Enigma,
+		-- Festive Light, No Item 001, Update is...) have no "Aura" in their name.
 		if lower:find('body aura', 1, true) then
 			return false
 		end
@@ -1307,7 +1306,7 @@ return function(env)
 	getgenv().SB2BodyAuraPreviewClear = clearBodyPreview
 	getgenv().SB2ListBodyAuras = listBodyAuras
 	startTrailGate()
-	startBodyAuraCacheWatch()
+	-- Body aura cache watcher off: only the removed body preview used it.
 	warn('[WeaponAuraPreview] loaded ', MODULE_BUILD)
 
 	if type(tab) ~= 'table' or type(tab.AddRightGroupbox) ~= 'function' then
@@ -1317,7 +1316,7 @@ return function(env)
 
 	local weaponUiExists = type(Options) == 'table' and Options.WeaponAuraPreviewList ~= nil
 	local bodyUiExists = type(Options) == 'table' and Options.BodyAuraPreviewList ~= nil
-	if weaponUiExists and bodyUiExists then
+	if weaponUiExists then
 		warn('[WeaponAuraPreview] functions refreshed ', MODULE_BUILD)
 		return
 	end
@@ -1380,49 +1379,6 @@ return function(env)
 		end)
 	end
 
-	if not bodyUiExists then
-		bodyAuraNamesList = listBodyAuras()
-		local bodyNames = bodyAuraNamesList
-		local defaultBody = (#bodyNames > 0 and bodyNames[1]) or NONE
-		local BodyBox = tab:AddRightGroupbox('Body aura preview')
-		BodyBox:AddLabel('Client-only — clones the accessory onto you. 3D is cached when anyone in the server wears that aura.')
+	-- Body aura preview box removed (user asked).
 
-		BodyBox:AddDropdown('BodyAuraPreviewList', {
-			Text = 'Body aura',
-			Values = #bodyNames > 0 and bodyNames or { NONE },
-			Default = defaultBody,
-			AllowNull = true,
-			Searchable = true,
-		})
-
-		BodyBox:AddButton('Apply body preview', function()
-			local raw = Options.BodyAuraPreviewList and Options.BodyAuraPreviewList.Value
-			local name = resolveBodyAuraDropdownName(raw) or flattenOpt(raw)
-			local fn = getgenv().SB2BodyAuraPreviewApply or applyBodyPreview
-			local callOk, ok, msg = pcall(fn, name)
-			if not callOk then
-				Library:Notify(('Body aura preview error: %s'):format(tostring(ok)), 10)
-			elseif ok then
-				Library:Notify(('Body preview: %s (%s)'):format(tostring(name), tostring(msg)), 8)
-			else
-				Library:Notify(('Body aura preview failed: %s'):format(tostring(msg)), 10)
-			end
-		end)
-
-		BodyBox:AddButton('Clear body preview', function()
-			local fn = getgenv().SB2BodyAuraPreviewClear or clearBodyPreview
-			fn()
-			Library:Notify('Cleared body aura preview', 4)
-		end)
-
-		BodyBox:AddButton('Rescan body auras', function()
-			bodyAuraNamesList = listBodyAuras()
-			bodyNames = bodyAuraNamesList
-			local vals = #bodyNames > 0 and bodyNames or { NONE }
-			if env.setDropdown then
-				env.setDropdown(Options.BodyAuraPreviewList, vals, NONE)
-			end
-			Library:Notify(('Body auras: %d'):format(#bodyNames), 4)
-		end)
-	end
 end

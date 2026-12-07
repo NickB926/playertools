@@ -17,7 +17,7 @@
       Admin    = names in ADMINS below (wins over everything)
       PvP on   = green (overrides the role color)
       Whitelisted = white (PlayerTools whitelist; overrides everything, PvP included)
-    Name tags stack for everything that applies: [A] admin, [S] staff, [T] tester, [P] pvp
+    Name tags stack for everything that applies: ADMIN, STAFF, TESTER, PVP
 ]]
 
 ---------------------------------------------------------------------
@@ -48,6 +48,8 @@ local WHITELIST_COLOR = Color3.fromRGB(255, 255, 255) -- PlayerTools whitelist (
 local TESTER_ITEM = 'Astral Abyss'
 local MAX_DIST_LABEL = 50000
 
+-- remember on/off across a reload: stopping the old copy sets enabled=false
+local wasOn = type(getgenv()[GENV]) == 'table' and getgenv()[GENV].enabled == true
 if type(getgenv()[GENV_STOP]) == 'function' then
 	pcall(getgenv()[GENV_STOP])
 end
@@ -57,7 +59,7 @@ if type(state) ~= 'table' then
 	state = {}
 	getgenv()[GENV] = state
 end
-state.enabled = state.enabled == true
+state.enabled = wasOn
 state.color = typeof(state.color) == 'Color3' and state.color or DEFAULT_COLOR
 state.chams = state.chams ~= false
 state.lines = state.lines ~= false
@@ -204,7 +206,7 @@ local function classifyPlayer(plr)
 	if cached and now < (cached.nextCheck or 0) then
 		return cached.role, cached.flags
 	end
-	-- Every role that applies (for the [A][S][T] tags); color uses the top one.
+	-- Every role that applies (for the ADMIN/STAFF/TESTER tags); color uses the top one.
 	local wlFn = rawget(getgenv(), 'SB2IsOwnAlt')
 	local okWl, wl = pcall(function()
 		return type(wlFn) == 'function' and wlFn(plr) == true
@@ -251,23 +253,23 @@ local function roleColor(role)
 	return state.color
 end
 
--- Short tags for every role that applies, e.g. " [S][T][P]".
+-- Full-word tags for every role that applies, e.g. " STAFF TESTER PVP".
 local function roleTags(flags, pvp)
 	flags = type(flags) == 'table' and flags or {}
-	local s = ''
+	local t = {}
 	if flags.admin then
-		s = s .. '[A]'
+		table.insert(t, 'ADMIN')
 	end
 	if flags.staff then
-		s = s .. '[S]'
+		table.insert(t, 'STAFF')
 	end
 	if flags.tester then
-		s = s .. '[T]'
+		table.insert(t, 'TESTER')
 	end
 	if pvp then
-		s = s .. '[P]'
+		table.insert(t, 'PVP')
 	end
-	return s ~= '' and (' ' .. s) or ''
+	return #t > 0 and (' ' .. table.concat(t, ' ')) or ''
 end
 
 local function headWorldPos(char, root)

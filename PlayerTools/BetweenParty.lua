@@ -2,7 +2,7 @@
 	The Between (Wave Defense party lobby) — create party, set mode/status, start run.
 	Split from PlayerTools_Obsidian.lua (register / size).
 ]]
-getgenv().SB2BetweenPartyBuild = 'follow-friend-v27-rubchest-log'
+getgenv().SB2BetweenPartyBuild = 'one-diff-v29-spawnwait'
 
 -- Keep the in-game party panel in sync with the real party (Status/Mode).
 -- One loop per client: newest loader wins via a token.
@@ -780,7 +780,70 @@ return function(env)
 
 	getgenv().SB2BetweenPartyState = readBetweenPartyState
 	getgenv().SB2BetweenApplyMode = applyBetweenMode
-	getgenv().SB2BetweenStartRun = startBetweenRun
+	-- remember the last start, so a teleport that fails right after it can be retried
+	-- Elite guard: never burn Elite Wave Keys on runs you can't finish.
+	--  * 0 keys -> Normal (no more retrying an Elite start forever)
+	--  * starting Elite again while an Elite run is still going below wave 100 = a wipe restart -> Normal
+	-- Switches the Between difficulty to Normal and turns Elite first off so nothing picks Elite again.
+	-- getgenv().SB2EliteGuardOff = true disables it.
+	local function eliteGuard(opts)
+		if getgenv().SB2EliteGuardOff == true then
+			return opts
+		end
+		opts = type(opts) == 'table' and opts or {}
+		local mode = tostring(opts.mode or flattenOptionValue(Options.BetweenDifficulty and Options.BetweenDifficulty.Value) or '')
+		if mode ~= 'Elite' then
+			return opts
+		end
+		local keys
+		pcall(function()
+			keys = tonumber(ReplicatedStorage.Profiles[LocalPlayer.Name]:GetAttribute('Elite_Wave_Keys'))
+		end)
+		local why
+		if keys and keys <= 0 then
+			why = 'no Elite Wave Keys left'
+		else
+			local runMode = workspace:GetAttribute('WaveDefenseMode')
+			local wave = tonumber(workspace:GetAttribute('Wave')) or 0
+			if runMode == 'Elite' and wave > 0 and wave < 100 then
+				why = ('the Elite run wiped at wave %d'):format(wave)
+			end
+		end
+		if not why then
+			return opts
+		end
+		local copy = {}
+		for k, v in pairs(opts) do
+			copy[k] = v
+		end
+		copy.mode = 'Normal'
+		pcall(function()
+			if Options.BetweenDifficulty and type(Options.BetweenDifficulty.SetValue) == 'function' then
+				Options.BetweenDifficulty:SetValue('Normal')
+			end
+		end)
+		pcall(function()
+			local t = env.Toggles and env.Toggles.BetweenEliteFirst
+			if type(t) == 'table' and t.Value == true and type(t.SetValue) == 'function' then
+				t:SetValue(false)
+			end
+		end)
+		pcall(function()
+			appendfile('PlayerTools/_chain_log.txt', ('%s place=%s wave=%s  Elite guard: %s -> Normal\n'):format(
+				os.date('%Y-%m-%d %H:%M:%S'), tostring(game.PlaceId), tostring(workspace:GetAttribute('Wave') or '?'), why))
+		end)
+		pcall(function()
+			Library:Notify('Elite stopped (' .. why .. ') - running Normal instead', 10)
+		end)
+		return copy
+	end
+	getgenv().SB2BetweenEliteGuard = eliteGuard
+
+	getgenv().SB2BetweenStartRun = function(opts, ...)
+		opts = eliteGuard(opts)
+		getgenv().SB2BetweenLastStart = { at = os.clock(), opts = opts }
+		return startBetweenRun(opts, ...)
+	end
 	getgenv().SB2BetweenOpenPartyUi = openBetweenPartyScreen
 
 	local function autoChainEnabled()
@@ -1082,6 +1145,56 @@ return function(env)
 		end)
 	end
 	getgenv().SB2BetweenChainLog = chainLog
+
+	-- Teleport into the run failed (Roblox's "place is restricted" / instance not ready): instead of
+	-- waiting minutes for the chain to notice, try the same start again a few seconds later.
+	-- Up to 3 retries per failure streak; only for a start made in the last 90s.
+	do
+		local TeleportService = game:GetService('TeleportService')
+		local GuiService = game:GetService('GuiService')
+		for _, c in ipairs(getgenv().SB2TeleportRetryConns or {}) do pcall(function() c:Disconnect() end) end
+		local conns = {}
+		getgenv().SB2TeleportRetryConns = conns
+		local tries, streakAt, pending = 0, 0, false
+		local function onFail(why)
+			local last = getgenv().SB2BetweenLastStart
+			if pending or type(last) ~= 'table' or os.clock() - (last.at or 0) > 90 then return end
+			if type(last.opts) == 'table' and last.opts.start == false then return end -- that was only making the party
+			if os.clock() - streakAt > 180 then tries = 0 end
+			if tries >= 3 then
+				chainLog('teleport failed again (' .. tostring(why) .. '), giving up after 3 retries')
+				return
+			end
+			tries += 1
+			streakAt = os.clock()
+			pending = true
+			chainLog(('teleport failed (%s), retry %d/3 in 6s'):format(tostring(why), tries))
+			warn('[BetweenParty] teleport failed (' .. tostring(why) .. '), retrying in 6s')
+			task.delay(6, function()
+				pending = false
+				if getgenv().SB2TeleportRetryConns ~= conns then return end
+				local startFn = getgenv().SB2BetweenStartRun
+				if type(startFn) ~= 'function' then return end
+				local opts = {}
+				for k, v in pairs(last.opts or {}) do opts[k] = v end
+				-- a start that hangs (the old teleport stuck) must not block the next retry
+				local done = false
+				task.spawn(function()
+					local pok, ok, err = pcall(startFn, opts)
+					done = true
+					chainLog('retry start result', tostring(pok and ok), tostring(pok and err or ok))
+				end)
+				task.delay(25, function() if not done then chainLog('retry start still hanging after 25s') end end)
+			end)
+		end
+		conns[#conns + 1] = TeleportService.TeleportInitFailed:Connect(function(plr, result, msg)
+			if plr == LocalPlayer then onFail(tostring(result) .. ' ' .. tostring(msg)) end
+		end)
+		conns[#conns + 1] = GuiService.ErrorMessageChanged:Connect(function(msg)
+			local m = string.lower(tostring(msg))
+			if m:find('restricted', 1, true) or m:find('teleport', 1, true) then onFail(msg) end
+		end)
+	end
 
 	local function isRewardChestName(mob)
 		local lower = string.lower(tostring(mob.Name or ''))
@@ -1479,12 +1592,9 @@ return function(env)
 		end)
 	end
 
+	-- Follow friend's party was removed from the menu; it stays off.
 	local function followEnabled()
-		local t = env.Toggles and env.Toggles.BetweenFollowFriend
-		if type(t) == 'table' then
-			return t.Value == true
-		end
-		return followCfg.on == true
+		return false
 	end
 	-- Auto difficulty: Normal until you hold N Normal Shards, then Hard (Hard needs no keys).
 	-- Drops back to Normal by itself if you spend the shards below N.
@@ -1919,11 +2029,13 @@ return function(env)
 			-- Walk to the chest first. DealDamage is range-limited server-side, so hitting it from
 			-- 200 studs away never lands (the old code logged "chest hit true" — a successful CALL —
 			-- while the chest sat untouched because the dodge never pathed over to it).
+			-- Off by default now: Killaura reaches the reward chest, so no more hopping you over to it.
+			-- Set getgenv().SB2ChestWalk = true to bring the walk back.
 			local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild('HumanoidRootPart')
 			local okPiv, chestPos = pcall(function()
 				return chest:GetPivot().Position
 			end)
-			if hrp and okPiv then
+			if hrp and okPiv and g.SB2ChestWalk == true then
 				local MELEE = 9
 				-- Tell the dodge's walk-back to leave you alone while you're at the chest.
 				g.SB2ChestWalkUntil = os.clock() + 2
@@ -2084,16 +2196,16 @@ return function(env)
 	WdBox:AddDropdown('BetweenDifficulty', {
 		Text = 'Between difficulty',
 		Values = modeValues,
-		Default = table.find(modeValues, 'Hard') and 'Hard' or modeValues[1],
+		Default = table.find(modeValues, followCfg.fallback) and followCfg.fallback or (table.find(modeValues, 'Hard') and 'Hard' or modeValues[1]),
 		AllowNull = false,
-		Tooltip = 'Normal / Hard / Elite. Steps the party mode one ToggleMode at a time until it matches.',
-	})
-
-	WdBox:AddToggle('BetweenPrivate', {
-		Text = 'Private party',
-		Default = false,
-		Tooltip = 'Before start, cycle party status to Private (leader only). Off = keep your current Public/Private setting.',
-	})
+		Tooltip = 'Normal / Hard / Elite. The one difficulty for everything: Start button, Auto create, Auto chain. Saved in PlayerTools/between_follow.json.',
+	}):OnChanged(function(v)
+		local m = tostring(flattenOptionValue(v) or '')
+		if m ~= '' and followCfg.fallback ~= m then
+			followCfg.fallback = m
+			saveFollowCfg()
+		end
+	end)
 
 	WdBox:AddToggle('BetweenAutoChain', {
 		Text = 'Auto chain Between runs',
@@ -2114,7 +2226,7 @@ return function(env)
 		WdBox:AddToggle('BetweenAutoCreate', {
 			Text = 'Auto create party',
 			Default = followCfg.autoCreate == true,
-			Tooltip = "Makes the Between party right away whenever you're not in one (floors, lobby, mid-run). Starts the run 60s after the party is up, and chains the next run after wave 100 / wipe (like AutoBetween). Uses the chain difficulty (Auto difficulty / dropdown). Saved in PlayerTools/between_follow.json.",
+			Tooltip = "Makes the Between party right away whenever you're not in one (floors, lobby, mid-run). Starts the run 60s after the party is up, and chains the next run after wave 100 / wipe (like AutoBetween). Uses the Between difficulty dropdown (or Auto difficulty). Saved in PlayerTools/between_follow.json.",
 		}):OnChanged(function(v)
 			followCfg.autoCreate = v == true
 			createLastAt = -math.huge
@@ -2122,12 +2234,12 @@ return function(env)
 		end)
 
 		local publicAt = 0
-		-- Difficulty = "Follow: own-run difficulty" dropdown (Auto difficulty overrides when on).
+		-- Difficulty = the one "Between difficulty" dropdown (Auto difficulty overrides when on).
 		local function createMode()
 			if autoDiffOn() then
 				return autoDiffMode()
 			end
-			local m = flattenOptionValue(Options and Options.BetweenFollowFallback and Options.BetweenFollowFallback.Value)
+			local m = flattenOptionValue(Options and Options.BetweenDifficulty and Options.BetweenDifficulty.Value)
 			if type(m) ~= 'string' or m == '' then
 				m = followCfg.fallback
 			end
@@ -2152,6 +2264,7 @@ return function(env)
 				pcall(acLabel.SetText, acLabel, text)
 			end
 		end
+		local spawnedAt = nil
 		task.spawn(function()
 			while getgenv().SB2BetweenAutoCreateGen == createGen do
 				task.wait(1)
@@ -2164,6 +2277,23 @@ return function(env)
 				end
 				if createBusy then
 					continue
+				end
+				-- Not spawned yet (still loading into a server/run): don't touch parties, the
+				-- CreateParty calls only time out and pile on while the server is spawning you.
+				do
+					local ch = LocalPlayer.Character
+					local spawned = ch ~= nil and ch:FindFirstChild('HumanoidRootPart') ~= nil and ch:FindFirstChild('Entity') ~= nil
+					if not spawned then
+						floorSince = nil
+						spawnedAt = nil
+						acStatus('waiting to spawn…')
+						continue
+					end
+					spawnedAt = spawnedAt or os.clock()
+					if os.clock() - spawnedAt < 8 then
+						acStatus('waiting to spawn…')
+						continue
+					end
 				end
 				if LocalPlayer:GetAttribute('PartyID') ~= nil then
 					-- Host: keep it Public unless the Private party toggle is on (same as AutoBetween).
@@ -2273,44 +2403,10 @@ return function(env)
 		end)
 	end
 
-	WdBox:AddToggle('BetweenFollowFriend', {
-		Text = "Follow friend's party",
-		Default = followCfg.on == true,
-		Tooltip = "AFK mode. Joins a friend's Between party whenever there is one (lobby or mid-run, every 10s) and waits while you're with them. No friend party in the lobby for 1 minute, or on another floor → starts / chains your own run on the difficulty below. Works without Auto chain. Saved in PlayerTools/between_follow.json.",
-	}):OnChanged(function(v)
-		followCfg.on = v == true
-		follow.noFriendSince = nil
-		saveFollowCfg()
-	end)
-
-	WdBox:AddInput('BetweenFollowNames', {
-		Text = 'Follow these players',
-		Default = followCfg.names,
-		Placeholder = 'extra usernames, comma separated (whitelist always counts)',
-		Finished = true,
-		ClearTextOnFocus = false,
-		AllowEmpty = true,
-		Callback = function(v)
-			followCfg.names = tostring(v or '')
-			saveFollowCfg()
-		end,
-	})
-
-	WdBox:AddDropdown('BetweenFollowFallback', {
-		Text = 'Follow: own-run difficulty',
-		Values = modeValues,
-		Default = table.find(modeValues, followCfg.fallback) and followCfg.fallback or (table.find(modeValues, 'Normal') and 'Normal' or modeValues[1]),
-		AllowNull = false,
-		Tooltip = 'Difficulty used when follow starts a run of yours (no friend party, or from another floor).',
-	}):OnChanged(function(v)
-		followCfg.fallback = tostring(flattenOptionValue(v) or 'Normal')
-		saveFollowCfg()
-	end)
-
 	WdBox:AddToggle('BetweenAutoDifficulty', {
 		Text = 'Auto difficulty (Elite → Hard)',
 		Default = followCfg.autoDiff == true,
-		Tooltip = 'Chained / auto-started runs: Elite while you have Elite Wave Keys (if Use Elite keys first is on), then Hard. Overrides the difficulty dropdowns for auto starts.',
+		Tooltip = 'Chained / auto-started runs: Elite while you have Elite Wave Keys (if Use Elite keys first is on), then Hard. Overrides the difficulty dropdown for auto starts.',
 	}):OnChanged(function(v)
 		followCfg.autoDiff = v == true
 		saveFollowCfg()
@@ -2325,8 +2421,6 @@ return function(env)
 		saveFollowCfg()
 	end)
 
-	followLabel = WdBox:AddLabel('Follow: ' .. follow.status)
-
 	WdBox:AddButton('Start Between run', function()
 		task.spawn(function()
 			Library:Notify('The Between — applying difficulty then start…', 3)
@@ -2336,42 +2430,6 @@ return function(env)
 				Library:Notify(('Between %s starting…'):format(tostring(currentPartyMode() or 'run')), 4)
 			else
 				Library:Notify(tostring(err or 'failed'), 7, true)
-			end
-		end)
-	end)
-
-	WdBox:AddButton('Start (keep lobby difficulty)', function()
-		task.spawn(function()
-			local startFn = getgenv().SB2BetweenStartRun or startBetweenRun
-			local ok, err = startFn({ keepLobbySettings = true })
-			if ok then
-				Library:Notify(('Starting %s (lobby)…'):format(tostring(currentPartyMode() or 'run')), 4)
-			else
-				Library:Notify(tostring(err or 'failed'), 7, true)
-			end
-		end)
-	end)
-
-	WdBox:AddButton('Apply difficulty only', function()
-		task.spawn(function()
-			local mode = flattenOptionValue(Options.BetweenDifficulty and Options.BetweenDifficulty.Value)
-			local applyFn = getgenv().SB2BetweenApplyMode or applyBetweenMode
-			local ok, err = applyFn(mode)
-			if ok then
-				Library:Notify('Mode → ' .. tostring(currentPartyMode() or mode), 3)
-			else
-				Library:Notify(tostring(err or 'failed'), 7, true)
-			end
-		end)
-	end)
-
-	WdBox:AddButton('Open Between party (Travel)', function()
-		task.spawn(function()
-			local ok, err = openBetweenPartyScreen()
-			if ok then
-				Library:Notify('Opened The Between party screen', 3)
-			else
-				Library:Notify(tostring(err or 'failed'), 6, true)
 			end
 		end)
 	end)

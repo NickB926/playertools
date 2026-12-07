@@ -255,6 +255,43 @@ W['TT4 Thunder Vault'] = typed('twinblade', 1.1, {
 	{ t = 1.1, Root = { -360, 0, 0, 0, -0.55, -0.8 }, Waist = { -30, 0, 0 }, RShoulder = { 45, 0, 8 }, LShoulder = { 60, -30, 70 }, RHip = { 60, 0, 0 }, LHip = { -36, 0, 0 } },
 }, { { t = 0.3, fn = 'ghost' }, { t = 0.45, fn = 'spinring' }, { t = 0.62, fn = 'shock' } })
 
+-- Starlight Waltz (Celestial Orrery classic): a comet lance, a spinning orbit waltz, a three-star
+-- constellation of stabs, and a starfall flip that plunges into the ground. Star effects come from
+-- MeshForge_Orrery.lua (comet / starSlash / starburst / starfall events).
+-- the classic Orrery is locked in the fist at an angle; a -56 wrist bend (solved in game) lines the blade
+-- up with the forearm, so every key inherits it from this stance
+S.holds.rapierStar = table.clone(S.holds.rapier); S.holds.rapierStar.RWrist = { -56, 0, 0 }
+W['SW1 Comet Lance'] = typed('rapierStar', 0.75, {
+	{ t = 0.00 },
+	{ t = 0.14, Root = { 0, 0, 0, 0, -0.2, 0.6 }, Waist = { 0, -10, 0 }, RShoulder = { 60, 0, 30 }, RElbow = { 80, 0, 0 }, RHip = { 15, 0, 0 } },
+	{ t = 0.30, Root = { 0, 0, 0, 0, -0.6, -2.6 }, Waist = { 0, -45, 0 }, RShoulder = { 94, 0, 0 }, RElbow = { 0, 0, 0 }, LShoulder = { 20, 0, -70 }, LElbow = { 10, 0, 0 }, RHip = { 80, 0, 0 }, LHip = { -50, 0, 0 } },
+	{ t = 0.75, Root = { 0, 0, 0, 0, -0.45, -2.2 }, Waist = { 0, -40, 0 }, RShoulder = { 88, 0, 2 }, RElbow = { 8, 0, 0 }, LShoulder = { 22, 0, -66 }, LElbow = { 25, 0, 0 }, RHip = { 65, 0, 0 }, LHip = { -40, 0, 0 } },
+}, { { t = 0.12, fn = 'ghost' }, { t = 0.28, fn = 'thrust' }, { t = 0.3, fn = 'comet' } })
+W['SW2 Orbit Waltz'] = typed('rapierStar', 0.85, {
+	{ t = 0.00 },
+	{ t = 0.12, Root = { 0, -40, 0, 0, -0.2, 0 }, Waist = { 0, -20, 0 }, RShoulder = { 90, 0, 70 }, RElbow = { 10, 0, 0 } },
+	{ t = 0.45, Root = { 0, 200, 0, 0, 0.5, 0 }, RShoulder = { 90, 0, 85 }, RElbow = { 0, 0, 0 }, LShoulder = { 90, 0, -80 }, LElbow = { 0, 0, 0 }, RHip = { 20, 0, 0 }, LHip = { -10, 0, 0 } },
+	{ t = 0.65, Root = { 0, 370, 0, 0, 0.1, 0 }, RShoulder = { 90, 0, 40 }, LShoulder = { 40, 0, -60 } },
+	{ t = 0.85, Root = { 0, 360, 0, 0, 0, 0 } },
+}, { { t = 0.3, fn = 'spinring' }, { t = 0.45, fn = 'starSlash' }, { t = 0.55, fn = 'slash' } })
+W['SW3 Constellation'] = typed('rapierStar', 0.8, {
+	{ t = 0.00 },
+	{ t = 0.08, RShoulder = { 70, 0, 15 }, RElbow = { 60, 0, 0 } },
+	{ t = 0.16, Root = { 0, 0, 0, 0, -0.1, -0.8 }, RShoulder = { 125, 0, 10 }, RElbow = { 0, 0, 0 }, RHip = { 40, 0, 0 } },
+	{ t = 0.26, RShoulder = { 70, 0, 0 }, RElbow = { 60, 0, 0 } },
+	{ t = 0.34, Root = { 0, 0, 0, 0, -0.25, -1.1 }, RShoulder = { 92, 0, -8 }, RElbow = { 0, 0, 0 }, RHip = { 50, 0, 0 } },
+	{ t = 0.44, RShoulder = { 65, 0, 5 }, RElbow = { 60, 0, 0 } },
+	{ t = 0.52, Root = { 0, 0, 0, 0, -0.5, -1.6 }, Waist = { 10, -30, 0 }, RShoulder = { 70, 0, 0 }, RElbow = { 0, 0, 0 }, RHip = { 70, 0, 0 }, LHip = { -40, 0, 0 } },
+	{ t = 0.80, Root = { 0, 0, 0, 0, -0.4, -1.4 }, Waist = { 6, -28, 0 }, RShoulder = { 75, 0, 2 }, RElbow = { 10, 0, 0 }, RHip = { 60, 0, 0 }, LHip = { -34, 0, 0 } },
+}, { { t = 0.15, fn = 'thrust' }, { t = 0.16, fn = 'starburst' }, { t = 0.33, fn = 'thrust' }, { t = 0.34, fn = 'starburst' }, { t = 0.51, fn = 'thrust' }, { t = 0.52, fn = 'starburst' } })
+W['SW4 Starfall'] = typed('rapierStar', 1.1, {
+	{ t = 0.00 },
+	{ t = 0.16, Root = { 0, 0, 0, 0, -0.55, 0 }, Waist = { -12, 0, 0 }, RShoulder = { 40, 0, 10 }, RElbow = { 60, 0, 0 }, RHip = { 55, 0, 0 }, LHip = { 45, 0, 0 } },
+	{ t = 0.42, Root = { -200, 0, 0, 0, 3.2, -1.2 }, RShoulder = { 170, 0, 10 }, RElbow = { 10, 0, 0 }, LShoulder = { 150, 0, -20 }, RHip = { 90, 0, 0 }, LHip = { 90, 0, 0 } },
+	{ t = 0.62, Root = { -360, 0, 0, 0, -0.6, -1.8 }, Waist = { -40, 0, 0 }, RShoulder = { 20, 0, 5 }, RElbow = { 0, 0, 0 }, LShoulder = { 30, 0, -40 }, RHip = { 75, 0, 0 }, LHip = { -45, 0, 0 } },
+	{ t = 1.10, Root = { -360, 0, 0, 0, -0.5, -1.6 }, Waist = { -30, 0, 0 }, RShoulder = { 25, 0, 5 }, RHip = { 60, 0, 0 }, LHip = { -36, 0, 0 } },
+}, { { t = 0.3, fn = 'ghost' }, { t = 0.42, fn = 'ghost' }, { t = 0.62, fn = 'starfall' } })
+
 S.m1Sets = {
 	['Crimson Dance'] = { 'CD1 Rising Cut', 'CD2 Return Cut', 'CD3 Pirouette', 'CD4 Piercing Bloom' },
 	['Titan'] = { 'TI1 Overhead Cleave', 'TI2 Wide Sweep', 'TI3 Upheaval', 'TI4 Cataclysm' },
@@ -264,9 +301,12 @@ S.m1Sets = {
 	['Lancer (glaive)'] = { 'LG1 Piercing Thrust', 'LG2 Twin Strike', 'LG3 Crescent Arc', 'LG4 Skyfall Impale' },
 	['Duelist'] = { 'DU1 Lunge', 'DU2 Riposte', 'DU3 Needle Flurry', 'DU4 Fleche' },
 	['Twin Tempest'] = { 'TT1 Helix Cut', 'TT2 Rotor Ascent', 'TT3 Cyclone', 'TT4 Thunder Vault' },
+	['Starlight Waltz'] = { 'SW1 Comet Lance', 'SW2 Orbit Waltz', 'SW3 Constellation', 'SW4 Starfall' },
 }
 S.m1Bases = { ['Crimson Dance'] = STANCE, ['Titan'] = HEAVY, ['Phantom'] = STANCE,
-	['Reaper'] = S.holds.scythe, ['Lancer'] = S.holds.spear, ['Lancer (glaive)'] = S.holds.glaive, ['Duelist'] = S.holds.rapier, ['Twin Tempest'] = S.holds.twinblade }
+	['Reaper'] = S.holds.scythe, ['Lancer'] = S.holds.spear, ['Lancer (glaive)'] = S.holds.glaive, ['Duelist'] = S.holds.rapier, ['Twin Tempest'] = S.holds.twinblade, ['Starlight Waltz'] = S.holds.rapierStar }
+-- designs with a moveset of their own under 'By weapon'
+S.m1ByDesign = { ['Celestial Orrery (classic)'] = 'Starlight Waltz' }
 S.m1ByType = { katana = 'Crimson Dance', greatsword = 'Titan', scythe = 'Reaper', spear = 'Lancer', glaive = 'Lancer (glaive)', rapier = 'Duelist', twinblade = 'Twin Tempest' }
 -- 'By weapon' follows the equipped design's type; greatswords keep their two-handed grip under Titan
 function S.m1Resolve(name)
@@ -274,13 +314,13 @@ function S.m1Resolve(name)
 	if name ~= 'By weapon' then return name, S.m1Sets[name], S.m1Bases[name] end
 	local MF = G.MeshForge
 	local typ = MF and MF.weaponType and MF.weaponType(G.MeshForgeDesign)
-	local set = (typ and S.m1ByType[typ]) or 'Crimson Dance'
+	local set = S.m1ByDesign[G.MeshForgeDesign or ''] or (typ and S.m1ByType[typ]) or 'Crimson Dance'
 	local base = S.m1Bases[set]
 	if typ == 'greatsword' and S.holds.greatsword then base = S.holds.greatsword end
 	if typ == 'katana' and S.holds.katana then base = S.holds.katana end
 	return set, S.m1Sets[set], base
 end
-S.m1Order = { 'By weapon', 'Crimson Dance', 'Titan', 'Phantom', 'Reaper', 'Lancer', 'Duelist', 'Twin Tempest' }
+S.m1Order = { 'By weapon', 'Crimson Dance', 'Titan', 'Phantom', 'Reaper', 'Lancer', 'Duelist', 'Twin Tempest', 'Starlight Waltz' }
 if not G.MFByWeaponDefaulted then G.MFByWeaponDefaulted = true; S.m1Set = 'By weapon' end
 -- coming back after MeshForge_Unload.lua: restore the moveset that was picked before
 if G.MFM1SetSaved ~= nil then S.m1Set = G.MFM1SetSaved or nil; G.MFM1SetSaved = nil end

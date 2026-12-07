@@ -13,7 +13,7 @@
 	  getgenv().SB2ClearVelStop()           — unhook everything
 ]]
 
-local BUILD = 'clearvel-v2-keeporder'
+local BUILD = 'clearvel-v3-chathook'
 local g = getgenv()
 
 if type(g.SB2ClearVelStop) == 'function' then
@@ -333,6 +333,43 @@ local function ensureUIHook()
 	end)
 end
 
+-- The game's chat module makes Vel lines in one function (Chat.ReceivedVel). Swapping it out
+-- means the line is never made, so chat doesn't jump up for it and drop back when it's deleted.
+local function installChatHook()
+	local ok, Chat = pcall(function()
+		return require(game:GetService('ReplicatedStorage').CardinalClient.MainModule.Services.UI.Chat)
+	end)
+	if not ok or type(Chat) ~= 'table' or type(Chat.ReceivedVel) ~= 'function' then
+		return false
+	end
+	if S.chatWrapped and Chat.ReceivedVel == S.chatWrapped then
+		return true
+	end
+	-- A previous copy of this script may have left its wrapper in place: keep the game's original.
+	local prev = g.SB2ClearVelChatOld
+	local old = (type(prev) == 'function' and rawequal(Chat, g.SB2ClearVelChatMod)) and prev or Chat.ReceivedVel
+	g.SB2ClearVelChatOld, g.SB2ClearVelChatMod = old, Chat
+	local function wrapped(...)
+		if S.on then
+			return
+		end
+		return old(...)
+	end
+	Chat.ReceivedVel = wrapped
+	S.chatWrapped, S.chatMod = wrapped, Chat
+	return true
+end
+
+local function restoreChatHook()
+	local Chat = S.chatMod
+	if Chat and S.chatWrapped and Chat.ReceivedVel == S.chatWrapped and type(g.SB2ClearVelChatOld) == 'function' then
+		pcall(function()
+			Chat.ReceivedVel = g.SB2ClearVelChatOld
+		end)
+	end
+	S.chatWrapped, S.chatMod = nil, nil
+end
+
 local function restoreUIHook()
 	if S.uiRetry then
 		pcall(task.cancel, S.uiRetry)
@@ -358,6 +395,7 @@ local function start()
 		return
 	end
 	S.on = true
+	installChatHook()
 	ensureUIHook()
 	local scroll = findChatScroll()
 	if scroll then
@@ -397,8 +435,10 @@ local function start()
 			if sc then
 				bindChat(sc)
 			end
+			installChatHook()
 			-- getgc() is a heavy scan: only retry a few times if the hook never took.
-			if not (S.uiWrapped and S.uiService and S.uiService.ServerEvent == S.uiWrapped) then
+			if not (S.chatWrapped and S.chatMod and S.chatMod.ReceivedVel == S.chatWrapped)
+				and not (S.uiWrapped and S.uiService and S.uiService.ServerEvent == S.uiWrapped) then
 				S.uiMisses = (S.uiMisses or 0) + 1
 				if S.uiMisses <= 5 then
 					installUIHook()
@@ -416,6 +456,7 @@ local function stop()
 		pcall(task.cancel, S.sweep)
 		S.sweep = nil
 	end
+	restoreChatHook()
 	restoreUIHook()
 end
 

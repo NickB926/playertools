@@ -1022,8 +1022,9 @@ local Fullbright = (function()
 	local function applyBright()
 		Lighting.Brightness = 2
 		Lighting.ClockTime = 14
-		Lighting.FogEnd = 100000
-		Lighting.FogStart = 0
+		-- same values as PlayerTools' fog remover, so the two don't flip fog back and forth every frame
+		if Lighting.FogEnd < 1e5 then Lighting.FogEnd = 100000 end
+		if Lighting.FogStart > Lighting.FogEnd then Lighting.FogStart = 0 end
 		Lighting.GlobalShadows = false
 		Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
 	end
@@ -2198,7 +2199,7 @@ local function addDropdown(box, idx, opts)
 		obj:Display()
 	end
 
-	local function syncCanvas()
+	local function syncCanvas(keepPos)
 		local contentH = listLay.AbsoluteContentSize.Y
 		if contentH < 8 then
 			contentH = 0
@@ -2210,7 +2211,13 @@ local function addDropdown(box, idx, opts)
 			contentH += 8
 		end
 		listFrame.CanvasSize = UDim2.fromOffset(0, math.max(contentH, 1))
-		listFrame.CanvasPosition = Vector2.zero
+		if keepPos then
+			-- picking an option keeps the list where you were (clamped to the new content)
+			local maxY = math.max(0, contentH - listFrame.AbsoluteSize.Y)
+			listFrame.CanvasPosition = Vector2.new(0, math.clamp(keepPos.Y, 0, maxY))
+		else
+			listFrame.CanvasPosition = Vector2.zero
+		end
 		listFrame.ScrollBarThickness = contentH > (listFrame.AbsoluteSize.Y + 2) and 5 or 0
 	end
 
@@ -2249,7 +2256,7 @@ local function addDropdown(box, idx, opts)
 					obj.Value[name] = true
 				end
 				obj:Display()
-				rebuild()
+				rebuild(true)
 				fireChanged(obj, obj.Value)
 			else
 				obj.Value = raw
@@ -2261,7 +2268,8 @@ local function addDropdown(box, idx, opts)
 		return item
 	end
 
-	rebuild = function()
+	rebuild = function(keepScroll)
+		local keepPos = keepScroll and listFrame.CanvasPosition or nil
 		for _, ch in ipairs(listFrame:GetChildren()) do
 			if ch:IsA('TextButton') or (ch:IsA('TextLabel') and ch.Name == 'EmptyHint') then
 				ch:Destroy()
@@ -2308,8 +2316,8 @@ local function addDropdown(box, idx, opts)
 			empty.LayoutOrder = 1
 			empty.Parent = listFrame
 		end
-		syncCanvas()
-		task.defer(syncCanvas)
+		syncCanvas(keepPos)
+		task.defer(syncCanvas, keepPos)
 	end
 
 	function obj:SetValues(list)
@@ -2331,7 +2339,7 @@ local function addDropdown(box, idx, opts)
 			end
 		end
 		if self._open then
-			rebuild()
+			rebuild(true)
 			placePopup()
 		end
 		self:Display()
@@ -2339,7 +2347,7 @@ local function addDropdown(box, idx, opts)
 
 	function obj:BuildDropdownList()
 		if self._open then
-			rebuild()
+			rebuild(true)
 			placePopup()
 		end
 		self:Display()
@@ -2353,7 +2361,7 @@ local function addDropdown(box, idx, opts)
 		end
 		self:Display()
 		if self._open then
-			rebuild()
+			rebuild(true)
 		end
 		fireChanged(self, self.Value)
 	end
@@ -2440,17 +2448,36 @@ local function addLabel(box, text)
 		size2 = UDim2.new(1, 0, 1, 0),
 		wrap = true,
 	})
-	-- grow with wrap
-	row.Size = UDim2.new(1, -16, 0, math.max(18, select(2, Library:GetTextBounds(nil, text, nil, 11, 240))))
+	-- Grow with wrap, measured at the row's real width (narrow columns wrap more), and
+	-- re-measured whenever the text or the column width changes.
+	local curText = tostring(text or '')
+	local lastW, lastH = -1, -1
+	local function fit()
+		local w = row.AbsoluteSize.X
+		if w < 40 then
+			w = 240
+		end
+		local h = math.max(18, select(2, Library:GetTextBounds(nil, curText, nil, 11, w)) + 2)
+		if w == lastW and h == lastH then
+			return
+		end
+		lastW, lastH = w, h
+		row.Size = UDim2.new(1, -16, 0, h)
+	end
+	fit()
+	track(row:GetPropertyChangedSignal('AbsoluteSize'):Connect(fit))
 
 	local obj = {
 		Type = 'Label',
-		Text = tostring(text or ''),
+		Text = curText,
 		Destroyed = false,
 	}
 	function obj:SetText(t)
 		self.Text = tostring(t or '')
+		curText = self.Text
 		lab.Text = self.Text
+		lastW = -1
+		fit()
 	end
 
 	function obj:AddKeyPicker(idx, opts)
@@ -3289,17 +3316,23 @@ function Library:CreateWindow(info)
 		if sub == '' then
 			sub = tostring(info.Title or 'Ataraxia') .. ' · custom chrome'
 		end
-		-- Never put a long quote in the chrome — tiny fonts drop glyphs.
-		if #sub > 48 then
-			sub = string.sub(sub, 1, 45) .. '…'
-		end
-		mkLabel(header, sub, {
+		-- Full line (was cut at 48 chars). Shrinks a little if the window is narrow, but never
+		-- below 12 so the small font doesn't drop letters.
+		local subLbl = mkLabel(header, sub, {
 			font = Enum.Font.SourceSans,
 			size = 14,
 			color = C.muted,
 			size2 = UDim2.new(1, -120, 0, 16),
 			pos = UDim2.fromOffset(16, 30),
 		})
+		if typeof(subLbl) == 'Instance' and subLbl:IsA('TextLabel') then
+			subLbl.TextScaled = true
+			subLbl.TextTruncate = Enum.TextTruncate.AtEnd
+			local lim = Instance.new('UITextSizeConstraint')
+			lim.MaxTextSize = 14
+			lim.MinTextSize = 12
+			lim.Parent = subLbl
+		end
 	end
 
 	-- Per-script version (bottom-left): CreateWindow{ Version = "1.2.3" } or
@@ -3581,19 +3614,59 @@ function Library:CreateWindow(info)
 		rightLay.SortOrder = Enum.SortOrder.LayoutOrder
 		rightLay.Parent = right
 
+		-- Columns always fit the page: two side by side while each gets >= MIN_COL, otherwise
+		-- the right column stacks under the left. Gaps shrink on narrow windows, and the
+		-- scrollbar's width is left free so nothing hides under it.
+		local MIN_COL = 200
+		local stacked = false
 		local function layoutCols()
 			local w = page.AbsoluteSize.X
 			if w < 50 then
 				return
 			end
-			local gap = 12
-			local colW = math.max(260, math.floor((w - gap * 3) / 2))
-			left.Size = UDim2.fromOffset(colW, 0)
-			right.Size = UDim2.fromOffset(colW, 0)
-			left.Position = UDim2.fromOffset(gap, gap)
-			right.Position = UDim2.fromOffset(gap * 2 + colW, gap)
+			-- AbsoluteSize is in screen pixels; offsets are unscaled when a UIScale is above us.
+			local scale = 1
+			local anc = page
+			while anc do
+				local us = anc:FindFirstChildOfClass('UIScale')
+				if us then
+					scale *= us.Scale
+				end
+				anc = anc.Parent
+				if anc and anc:IsA('LayerCollector') then
+					break
+				end
+			end
+			if scale > 0 then
+				w = w / scale
+			end
+			w -= page.ScrollBarThickness
+			local gap = (w < 520) and 8 or 12
+			local twoW = math.floor((w - gap * 3) / 2)
+			if twoW >= MIN_COL then
+				stacked = false
+				left.Size = UDim2.fromOffset(twoW, 0)
+				right.Size = UDim2.fromOffset(twoW, 0)
+				left.Position = UDim2.fromOffset(gap, gap)
+				right.Position = UDim2.fromOffset(gap * 2 + twoW, gap)
+			else
+				stacked = true
+				local colW = math.max(120, math.floor(w - gap * 2))
+				left.Size = UDim2.fromOffset(colW, 0)
+				right.Size = UDim2.fromOffset(colW, 0)
+				left.Position = UDim2.fromOffset(gap, gap)
+				local leftH = left.AbsoluteSize.Y / (scale > 0 and scale or 1)
+				local y = gap + ((leftH > 1) and (leftH + leftLay.Padding.Offset) or 0)
+				right.Position = UDim2.fromOffset(gap, math.floor(y))
+			end
 		end
 		track(page:GetPropertyChangedSignal('AbsoluteSize'):Connect(layoutCols))
+		-- Stacked mode: the right column follows the left one as boxes open/close.
+		track(left:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+			if stacked then
+				layoutCols()
+			end
+		end))
 		task.defer(layoutCols)
 		task.delay(0.15, layoutCols)
 		task.delay(0.6, layoutCols)

@@ -15,11 +15,11 @@
 		list(query, limit) -> { {label=, id=, name=}, ... },
 		current(id) -> { name, rarity, level, stats = { {label, value}, ... } }  (game's own values)
 	}
-	override = { name = 'text', rarity = 'Tribute', level = 500,
+	override = { name = 'text', rarity = 'Tribute', level = 500, amount = 999,
 	             stats = { Damage = '999,999', Crit = '100%', ['Health Regeneration'] = '5%' } }
 ]]
 
-local BUILD = 'itemeditor-v5-fastfill'
+local BUILD = 'itemeditor-v12'
 local g = getgenv()
 if type(g.SB2ItemEditor) == 'table' and type(g.SB2ItemEditor.stop) == 'function' then
 	pcall(g.SB2ItemEditor.stop)
@@ -31,7 +31,7 @@ local HS = game:GetService('HttpService')
 local LocalPlayer = Players.LocalPlayer
 local FILE = 'PlayerTools/item_overrides.json'
 
-local S = { on = false, inv = nil, orig = nil, overrides = {} }
+local S = { on = false, inv = nil, orig = nil, overrides = {}, ver = {} }
 
 local function load()
 	S.overrides = {}
@@ -170,6 +170,12 @@ local function applyOverride(data, ov)
 	if type(data) ~= 'table' or type(ov) ~= 'table' then
 		return data
 	end
+	-- Only once per data table: the slot data can already be edited (GetItemData hook), and a
+	-- second pass would add stats again (e.g. Damage listed twice).
+	if data.__itemEditorApplied then
+		return data
+	end
+	data.__itemEditorApplied = true
 	if type(ov.name) == 'string' and ov.name ~= '' then
 		data.name = ov.name
 	end
@@ -187,6 +193,10 @@ local function applyOverride(data, ov)
 	if tonumber(ov.level) then
 		data.level = tonumber(ov.level)
 	end
+	-- Stack amount shown on the slot (e.g. Upgrade Crystals x500). Visual only.
+	if tonumber(ov.amount) and tonumber(ov.amount) >= 0 then
+		data.count = math.floor(tonumber(ov.amount))
+	end
 	if type(ov.stats) == 'table' and next(ov.stats) ~= nil then
 		local out, seen = {}, {}
 		local src = type(data.stats) == 'table' and data.stats or {}
@@ -200,9 +210,14 @@ local function applyOverride(data, ov)
 			local e = src[i]
 			if type(e) == 'table' then
 				local label = e[1]
+				local plain = type(label) == 'string' and (string.match(label, '^%s*(.-)%s*$')) or label
 				local want = ov.stats[label]
+				if want == nil then
+					want = ov.stats[plain]
+				end
 				if want ~= nil then
 					seen[label] = true
+					seen[plain] = true
 					if want ~= '' then
 						out[#out + 1] = { asTyped(label), formatStat(label, want) }
 					end
@@ -221,11 +236,21 @@ local function applyOverride(data, ov)
 	return data
 end
 
+-- Stack number text: exactly what the game itself shows (it sets Text = the number; today that
+-- is the full digits, and the slot label is TextScaled, so very long numbers just get smaller).
+local function amountText(n)
+	return tostring(tonumber(n) or 0)
+end
+
 local function start()
 	if S.on then
 		return true
 	end
 	load()
+	-- Slots built before this (re)load don't carry the edits yet: rebuild edited ones once.
+	for k in pairs(S.overrides) do
+		S.ver[k] = (S.ver[k] or 0) + 1
+	end
 	local inv = inventoryModule()
 	if not inv then
 		return false
@@ -244,6 +269,32 @@ local function start()
 			end
 		end
 		return data
+	end
+	-- The slot's stack number comes from StackItems, which reads the game's own (unhooked) item
+	-- data. Swap in the Amount override there, so the number changes and the game rebuilds the
+	-- slot (it compares Count against the cached slot).
+	if type(inv.StackItems) == 'function' then
+		local origStack = inv.StackItems
+		S.origStack = origStack
+		inv.StackItems = function(holder, list, ...)
+			local stacks = origStack(holder, list, ...)
+			if S.on and type(stacks) == 'table' and not LocalPlayer:GetAttribute('ViewingProfile') then
+				for _, v in pairs(stacks) do
+					local d = type(v) == 'table' and v.Data
+					local ov = type(d) == 'table' and d.id ~= nil and S.overrides[key(d.id)]
+					if ov then
+						-- Slots are built from this data (unhooked), so level/stats/name must be edited here too.
+						pcall(function()
+							v.Data = applyOverride(table.clone(d), ov)
+						end)
+						if tonumber(ov.amount) then
+							v.Count = math.max(0, math.floor(tonumber(ov.amount)))
+						end
+					end
+				end
+			end
+			return stacks
+		end
 	end
 	-- Faster inventory list fill (also used by the "Apply Aura" weapon picker). The game makes
 	-- every missing slot first, then parents 3 per frame and re-measures the canvas after each
@@ -272,6 +323,14 @@ local function start()
 				for _, pair in ipairs(order) do
 					local i, v = pair[1], pair[2]
 					local v75 = u68.LastStack[i]
+					if v75 and v.Data and (v75.EditVer or 0) ~= (S.ver[key(v.Data.id)] or 0) then
+						-- Edited since this slot was made: drop it so it is rebuilt (on the game's own thread).
+						pcall(function()
+							v75.BTN:Destroy()
+						end)
+						u68.LastStack[i] = nil
+						v75 = nil
+					end
 					if not v75 then
 						-- One broken item must not empty the whole list: skip it instead.
 						local okMake = pcall(function()
@@ -284,14 +343,26 @@ local function start()
 						btn.Frame.Favorited.ImageTransparency = fav and 0 or 0.6
 						btn.Frame.Lock.Visible = locked
 						btn.Frame.Count.Text = v.Count > 1 and (v.Count or '') or ''
+						local ovA = S.overrides[key(Data.id)]
+						if ovA and tonumber(ovA.amount) and not LocalPlayer:GetAttribute('ViewingProfile') then
+							btn.Frame.Count.Text = amountText(v.Count)
+						end
 						v.AfterParented = after
 						v.BTN = btn
+						v.EditVer = S.ver[key(Data.id)] or 0
 						u68.LastStack[i] = v
 						end)
 						v75 = okMake and u68.LastStack[i] or nil
 						batch += 1
 					end
 					if v75 then
+					-- Reused slots keep their old text, so refresh the number on edited stacks every time.
+					pcall(function()
+						local ovR = v.Data and S.overrides[key(v.Data.id)]
+						if ovR and tonumber(ovR.amount) and not LocalPlayer:GetAttribute('ViewingProfile') then
+							v75.BTN.Frame.Count.Text = amountText(v.Count)
+						end
+					end)
 					v75.BTN.Name = v.Index
 					v75.BTN.LayoutOrder = v.Index
 					if v75.BTN.Parent ~= u68.iFrame then
@@ -329,7 +400,10 @@ local function stop()
 	if S.inv and S.origIncrement then
 		S.inv.IncrementInventoryPlacement = S.origIncrement
 	end
-	S.inv, S.orig, S.origIncrement = nil, nil, nil
+	if S.inv and S.origStack then
+		S.inv.StackItems = S.origStack
+	end
+	S.inv, S.orig, S.origIncrement, S.origStack = nil, nil, nil, nil
 end
 
 local function itemById(id)
@@ -368,10 +442,8 @@ local function current(id)
 			stats[#stats + 1] = { tostring(e[1]), shownValue(data, e[1], tostring(e[2])) }
 		end
 	end
-	return { name = data.name, classname = data.classname, rarity = data.rarity, level = data.level, stats = stats }
+	return { name = data.name, classname = data.classname, rarity = data.rarity, level = data.level, amount = data.count, stats = stats }
 end
-
-local EDITABLE_TYPES = { Weapon = true, Clothing = true, Accessory = true, Companion = true }
 
 local function list(query, limit)
 	limit = limit or 80
@@ -383,14 +455,16 @@ local function list(query, limit)
 		return out
 	end
 	for _, it in ipairs(inv:GetChildren()) do
-		if it:IsA('ValueBase') and not it:FindFirstChild('Count') then
+		-- Every item type, stackables (Upgrade Crystals, materials, auras) included.
+		if it:IsA('ValueBase') then
 			local db = items:FindFirstChild(it.Name)
-			local t = db and db:FindFirstChild('Type')
-			if t and EDITABLE_TYPES[t.Value] and (query == '' or string.find(string.lower(it.Name), query, 1, true)) then
+			if db and (query == '' or string.find(string.lower(it.Name), query, 1, true)) then
 				local up = it:FindFirstChild('Upgrade')
-				local label = ('%s%s  #%s%s'):format(
+				local cnt = it:FindFirstChild('Count')
+				local label = ('%s%s%s  #%s%s'):format(
 					it.Name,
 					up and (' +' .. up.Value) or '',
+					cnt and (' x' .. tostring(cnt.Value)) or '',
 					tostring(it.Value),
 					S.overrides[key(it.Value)] and '  (edited)' or ''
 				)
@@ -413,6 +487,7 @@ g.SB2ItemEditor = {
 	stop = stop,
 	set = function(id, ov)
 		S.overrides[key(id)] = ov
+		S.ver[key(id)] = (S.ver[key(id)] or 0) + 1
 		save()
 	end,
 	get = function(id)
@@ -420,9 +495,13 @@ g.SB2ItemEditor = {
 	end,
 	clear = function(id)
 		S.overrides[key(id)] = nil
+		S.ver[key(id)] = (S.ver[key(id)] or 0) + 1
 		save()
 	end,
 	clearAll = function()
+		for k in pairs(S.overrides) do
+			S.ver[k] = (S.ver[k] or 0) + 1
+		end
 		S.overrides = {}
 		save()
 	end,

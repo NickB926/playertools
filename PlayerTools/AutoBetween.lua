@@ -7,11 +7,13 @@
 	    is in the server, it starts nothing and the dodge stays off.
 	  • Pyrixl only: sends the mod command ResetMobs;@all by itself on the thunder (Tempest)
 	    wave, the Rift wave, the Bob wave, the Wisp wave and on Rubricatus (see "Auto ResetMobs" below).
+	    v26: also on every new group of mobs that spawns in a run, and only while everyone in the
+	    server is whitelisted.
 	Needs in workspace/PlayerTools: AtaraxiaLibrary.lua, BetweenParty.lua, AutoFloorDodge.lua.
 	Autoload: autoexec/02_autobetween.lua (every account except NickB926, which runs PlayerTools).
 ]]
 
-local BUILD = 'auto-between-v25'
+local BUILD = 'auto-between-v31-allhit'
 local G = getgenv()
 local compile = loadstring or load
 
@@ -1383,7 +1385,11 @@ end
 --   Elite boss waves (ELITE_BOSS_WAVES below): as soon as the wave's boss(es) have spawned.
 --   Vaelith, the Riftborn (any wave, also after the Rift wave's own reset): as soon as he has spawned.
 --   Rubricatus: once he has finished spawning (stopped descending), plus a delay (2s).
--- Sent once per wave on the command bar's own remote, so the bar is never opened.
+--   v26 every mob group: each time a new batch of mobs spawns (any wave), once the batch has
+--     settled (GROUP_SETTLE), at most once per GROUP_MIN_GAP. On the special waves it waits for
+--     that wave's own first send; Rubricatus, Saurus, Vaelith and Elite bosses keep their own timing.
+--   Nothing is sent while a player who is not on the whitelist is in the server.
+-- Sent on the command bar's own remote, so the bar is never opened.
 -- To add more waves later: add another branch in step() that calls fire() when its moment comes.
 ---------------------------------------------------------------------------
 local RESET_MOBS_USER_ID = 475975042 -- Pyrixl
@@ -1415,6 +1421,9 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 		if type(settings.resetRubDelay) ~= 'number' then
 			settings.resetRubDelay = 2
 		end
+		if settings.resetGroups == nil then
+			settings.resetGroups = true
+		end
 		saveSettings()
 
 		-- Same call the command bar makes when you press Enter.
@@ -1431,9 +1440,17 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 		ModBox:AddToggle('ABResetMobs', {
 			Text = 'Auto ResetMobs',
 			Default = settings.resetMobs == true,
-			Tooltip = 'Sends ' .. RESET_COMMAND .. ' by itself on: the thunder, Rift, Bob and Wisp waves, Saurus (Elite 23), the Elite boss waves (38-98), Vaelith and Rubricatus.',
+			Tooltip = 'Sends ' .. RESET_COMMAND .. ' by itself on: the thunder, Rift, Bob and Wisp waves, Saurus (Elite 23), the Elite boss waves (38-98), Vaelith and Rubricatus. Only while everyone here is whitelisted.',
 		}):OnChanged(function(v)
 			settings.resetMobs = v == true
+			saveSettings()
+		end)
+		ModBox:AddToggle('ABResetGroups', {
+			Text = 'Every mob group',
+			Default = settings.resetGroups ~= false,
+			Tooltip = 'Also sends ' .. RESET_COMMAND .. ' each time a new group of mobs spawns in a run (needs Auto ResetMobs on). Only while everyone here is whitelisted.',
+		}):OnChanged(function(v)
+			settings.resetGroups = v == true
 			saveSettings()
 		end)
 		ModBox:AddSlider('ABResetRubDelay', {
@@ -1560,6 +1577,17 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 			G.SB2AutoResetBossCovered = nil
 		end
 		local bobNotes = 0
+
+		-- v26 every mob group: mobs that were alive when a reset went out (any send) count as covered;
+		-- a new uncovered batch gets its own send once it stops growing.
+		local GROUP_SETTLE = 0.6 -- seconds with no new mob joining the batch
+		local GROUP_MAX = 2 -- send anyway this long after the batch's first mob
+		local GROUP_MIN_GAP = 1.5 -- never two group sends closer than this
+		local groupInst = (type(G.SB2AutoResetGroupInst) == 'table' and G.SB2AutoResetGroupInst)
+			or setmetatable({}, { __mode = 'k' })
+		G.SB2AutoResetGroupInst = groupInst
+		local groupFirstAt, groupLastNewAt, groupLastCount = nil, nil, 0
+		local lastGroupSendAt = -math.huge
 
 		-- Every wave's mobs go to the log when the wave ends, so "what was wave N?" has an answer.
 		local seenNames, seenOrder, seenEnv = {}, {}, nil
@@ -1770,9 +1798,18 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 			return nil
 		end
 
-		local function fire(why, detail)
-			firedWave = wave
-			G.SB2AutoResetFiredWave = wave
+		local function fire(why, detail, keepWaveOpen)
+			-- keepWaveOpen: group sends don't count as "this wave's send" (special waves still get theirs)
+			if not keepWaveOpen then
+				firedWave = wave
+				G.SB2AutoResetFiredWave = wave
+			end
+			-- everything alive right now is covered by this send
+			local mobsF = workspace:FindFirstChild('Mobs')
+			for _, mob in ipairs(mobsF and mobsF:GetChildren() or {}) do
+				groupInst[mob] = true
+			end
+			groupFirstAt, groupLastNewAt, groupLastCount = nil, nil, 0
 			local ok, err = runCommand(RESET_COMMAND)
 			local dry = G.SB2AutoResetDryRun == true and ' (dry run, not sent)' or ''
 			resetLog(('%s %s%s%s'):format(ok and 'SENT' or ('FAILED ' .. tostring(err)), why, detail and (' ' .. detail) or '', dry))
@@ -1837,8 +1874,191 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 			return true
 		end
 
+		-- True if this mob keeps its own reset timing (so the group send leaves it alone).
+		local function ownTiming(mob, bossSpec)
+			local low = string.lower(tostring(mob.Name))
+			if string.find(low, 'rubricatus', 1, true) or string.sub(low, 1, 7) == 'vaelith' then
+				return true
+			end
+			if wave == 23 and string.sub(low, 1, 6) == 'saurus' and workspace:GetAttribute('WaveDefenseMode') == 'Elite' then
+				return true
+			end
+			if bossSpec then
+				for _, need in ipairs(bossSpec) do
+					local pat = need[1]
+					if string.sub(pat, 1, 1) == '^' then
+						if string.sub(low, 1, #pat - 1) == string.sub(pat, 2) then
+							return true
+						end
+					elseif string.find(low, pat, 1, true) then
+						return true
+					end
+				end
+			end
+			return false
+		end
+
+		-- Every mob group. Returns true when it sent this tick.
+		local function groupStep(now)
+			if settings.resetMobs ~= true or settings.resetGroups == false then
+				groupFirstAt, groupLastNewAt, groupLastCount = nil, nil, 0
+				return false
+			end
+			local envNow = workspace:GetAttribute('WaveDefenseEnvironment')
+			local special = envNow == 'Tempest' or envNow == 'Rift' or envNow == 'Bob' or envNow == 'Wisp'
+			if special and firedWave ~= wave then
+				return false -- that wave's own first send decides the moment
+			end
+			local bossSpec = workspace:GetAttribute('WaveDefenseMode') == 'Elite' and ELITE_BOSS_WAVES[wave] or nil
+			local fresh = {}
+			local mobsF = workspace:FindFirstChild('Mobs')
+			for _, mob in ipairs(mobsF and mobsF:GetChildren() or {}) do
+				if not groupInst[mob] and mob.Name ~= 'Reward Chest' and mob.Name ~= 'DamageText' and not mobGone(mob) then
+					if ownTiming(mob, bossSpec) then
+						groupInst[mob] = true -- handled by its own branch
+					else
+						fresh[#fresh + 1] = mob.Name
+					end
+				end
+			end
+			if #fresh == 0 then
+				groupFirstAt, groupLastNewAt, groupLastCount = nil, nil, 0
+				return false
+			end
+			if not groupFirstAt then
+				groupFirstAt, groupLastNewAt, groupLastCount = now, now, #fresh
+			elseif #fresh > groupLastCount then
+				groupLastNewAt, groupLastCount = now, #fresh
+			end
+			local ready = now - groupLastNewAt >= GROUP_SETTLE or now - groupFirstAt >= GROUP_MAX
+			if ready and now - lastGroupSendAt >= GROUP_MIN_GAP then
+				lastGroupSendAt = now
+				local shown = {}
+				for i = 1, math.min(#fresh, 6) do
+					shown[i] = fresh[i]
+				end
+				fire('mob group', ('%d new, %.1fs into the wave: %s%s'):format(#fresh, now - waveAt, table.concat(shown, ' + '), #fresh > 6 and ' …' or ''), true)
+				return true
+			end
+			return false
+		end
+
+		-- v28 Spooky Dungeon: once any mob has been hit in a run (NickB926 is the one fighting), send
+		-- ResetMobs nonstop (every frame, own loop) until the run is over, then wait for a hit again.
+		local SPOOKY_PLACE = 90146846345660
+		local dgArmed, dgSends, dgStartAt = false, 0, nil
+		-- v31: every one of these that is in the server must hit a mob first (mob.Entity.Health.<name>)
+		local DG_HITTERS = { 'NickB926', 'aormai', '62qx' }
+		local dgHitBy = {}
+		local function dungeonRunActive()
+			if workspace:GetAttribute('DungeonTimeLimitFormatted') == nil then
+				return false
+			end
+			-- rewards screen up = run over (even if the timer attribute hasn't cleared yet)
+			local ok, shown = pcall(function()
+				return LocalPlayer.PlayerGui.CardinalUI.PlayerUI.Popups.Dungeon.Rewards.Visible
+			end)
+			return not (ok and shown == true)
+		end
+		local function mobHit(mob)
+			-- dungeon mobs lose HitLives per hit (Health can stay full); either one dropping = hit
+			local entity = mob:FindFirstChild('Entity')
+			for _, key in ipairs({ 'HitLives', 'Health' }) do
+				local v = entity and entity:FindFirstChild(key)
+				if v then
+					local ok, hit = pcall(function()
+						return v.MaxValue ~= nil and v.Value < v.MaxValue
+					end)
+					if ok and hit == true then
+						return true
+					end
+				end
+			end
+			return false
+		end
+		local function dgAllowed()
+			return settings.resetMobs == true and #listStrangers() == 0 and Players:FindFirstChild('NickB926') ~= nil
+		end
+		local function disarm(why)
+			if dgArmed then
+				resetLog(('dungeon: stopped after %d sends, %.1fs (%s)'):format(dgSends, os.clock() - (dgStartAt or os.clock()), why))
+			end
+			dgArmed, dgSends, dgStartAt = false, 0, nil
+			dgHitBy = {}
+		end
+		local function dungeonStep(now)
+			if settings.resetMobs ~= true then
+				disarm('turned off')
+				setResetStatus('dungeon — off')
+				return
+			end
+			if #listStrangers() > 0 then
+				disarm('non-whitelisted player')
+				setResetStatus('paused — non-whitelisted player here')
+				return
+			end
+			if not Players:FindFirstChild('NickB926') then
+				disarm('NickB926 left')
+				setResetStatus('dungeon — waiting for NickB926')
+				return
+			end
+			if not dungeonRunActive() then
+				disarm('run over')
+				setResetStatus('dungeon — waiting for a run')
+				return
+			end
+			if dgArmed then
+				setResetStatus(('dungeon — spamming (%d sent)'):format(dgSends))
+				return
+			end
+			local mobsF = workspace:FindFirstChild('Mobs')
+			for _, mob in ipairs(mobsF and mobsF:GetChildren() or {}) do
+				local hp = mob:FindFirstChild('Entity') and mob.Entity:FindFirstChild('Health')
+				for _, name in ipairs(DG_HITTERS) do
+					if hp and hp:FindFirstChild(name) then
+						dgHitBy[name] = true
+					end
+				end
+			end
+			local waiting = {}
+			for _, name in ipairs(DG_HITTERS) do
+				if Players:FindFirstChild(name) and not dgHitBy[name] then
+					waiting[#waiting + 1] = name
+				end
+			end
+			if #waiting > 0 then
+				setResetStatus('dungeon — waiting for ' .. table.concat(waiting, ', ') .. ' to hit a mob')
+				return
+			end
+			for _, mob in ipairs(mobsF and mobsF:GetChildren() or {}) do
+				if mob.Name ~= 'Reward Chest' and not mobGone(mob) and mobHit(mob) then
+					dgArmed, dgSends, dgStartAt = true, 0, now
+					resetLog(('dungeon: NickB926/aormai/62qx (those here) all hit a mob — spamming %s until the run ends'):format(RESET_COMMAND))
+					local myToken = G.SB2AutoResetToken
+					task.spawn(function()
+						while dgArmed and alive and G.SB2AutoResetToken == myToken do
+							if dungeonRunActive() and dgAllowed() then
+								-- several per frame: getgenv().SB2ResetPerFrame (default 10)
+								for _ = 1, math.clamp(tonumber(G.SB2ResetPerFrame) or 10, 1, 20) do
+									dgSends += 1
+									runCommand(RESET_COMMAND)
+								end
+							end
+							RunService.Heartbeat:Wait() -- every frame
+						end
+					end)
+					return
+				end
+			end
+			setResetStatus('dungeon — waiting for NickB926 to hit a mob')
+		end
+
 		local function step()
 			local now = os.clock()
+			if game.PlaceId == SPOOKY_PLACE then
+				dungeonStep(now)
+				return
+			end
 			onWaveChanged()
 			if wave ~= nil then
 				for _, name in ipairs(waveMobNames()) do
@@ -1860,6 +2080,17 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 			end
 			if wave == nil or not inRun() then
 				setResetStatus('not in a run')
+				return
+			end
+			-- Whitelist: nothing is sent while someone not on it is in the server.
+			if #listStrangers() > 0 then
+				bossPending = nil
+				groupFirstAt, groupLastNewAt, groupLastCount = nil, nil, 0
+				setResetStatus('paused — non-whitelisted player here')
+				return
+			end
+			if groupStep(now) then
+				setResetStatus(('sent for a new mob group on wave %s'):format(tostring(wave)))
 				return
 			end
 			-- Elite boss waves. (Above the "already sent this wave" stop: late bosses get their own send.)

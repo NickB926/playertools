@@ -120,13 +120,7 @@ getgenv().SB2AutoBlockIyOwner = true
 getgenv().SB2AutoBlockIyReady = false
 
 local function say(text)
-	pcall(function()
-		StarterGui:SetCore('SendNotification', {
-			Title = 'AutoBlock',
-			Text = tostring(text),
-			Duration = 4,
-		})
-	end)
+	-- toasts muted (console only)
 	warn('[AutoBlock.iy] ' .. tostring(text))
 end
 

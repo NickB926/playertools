@@ -69,18 +69,18 @@ local catalog = {
 
 -- Fallback only if Database.Locations can't be required this session.
 local HARD_STORY_FLOORS = {
-	{ placeId = 542351431, name = 'Virhst Woodlands', floor = 1 },
-	{ placeId = 548231754, name = 'Redveil Grove', floor = 2 },
-	{ placeId = 555980327, name = 'Avalanche Expanse', floor = 3 },
-	{ placeId = 572487908, name = 'Hidden Wilds', floor = 4 },
-	{ placeId = 580239979, name = 'Desolate Dunes', floor = 5 },
-	{ placeId = 566212942, name = 'Helmfirth', floor = 6 },
-	{ placeId = 582198062, name = 'Entoloma Gloomlands', floor = 7 },
-	{ placeId = 548878321, name = 'Blooming Plateau', floor = 8 },
-	{ placeId = 573267292, name = "Va' Rok", floor = 9 },
-	{ placeId = 2659143505, name = 'Transylvania', floor = 10 },
-	{ placeId = 5287433115, name = 'Hypersiddia', floor = 11 },
-	{ placeId = 6144637080, name = 'Sector - 235', floor = 12 },
+	{ placeId = 542351431, name = 'Virhst Woodlands', floor = 1, category = 'Main' },
+	{ placeId = 548231754, name = 'Redveil Grove', floor = 2, category = 'Main' },
+	{ placeId = 555980327, name = 'Avalanche Expanse', floor = 3, category = 'Main' },
+	{ placeId = 572487908, name = 'Hidden Wilds', floor = 4, category = 'Main' },
+	{ placeId = 580239979, name = 'Desolate Dunes', floor = 5, category = 'Main' },
+	{ placeId = 566212942, name = 'Helmfirth', floor = 6, category = 'Main' },
+	{ placeId = 582198062, name = 'Entoloma Gloomlands', floor = 7, category = 'Main' },
+	{ placeId = 548878321, name = 'Blooming Plateau', floor = 8, category = 'Main' },
+	{ placeId = 573267292, name = "Va' Rok", floor = 9, category = 'Main' },
+	{ placeId = 2659143505, name = 'Transylvania', floor = 10, category = 'Main' },
+	{ placeId = 5287433115, name = 'Hypersiddia', floor = 11, category = 'Main' },
+	{ placeId = 6144637080, name = 'Sector - 235', floor = 12, category = 'Main' },
 }
 
 -- Event / extra places that should always appear even if Database.Locations is stale.
@@ -90,6 +90,13 @@ local EXTRA_PLACES = {
 		name = 'Wave Defense',
 		category = 'Event',
 		aliases = { 'wd', 'wave', 'wavedefense', 'wave defence' },
+	},
+	{
+		-- SB2's original 2016 place named "Swordburst 2" (not the current main place, 659222129).
+		placeId = 541825693,
+		name = 'Old Swordburst 2',
+		category = 'Main',
+		aliases = { 'oldsb2', 'old sb2', 'sb2old' },
 	},
 }
 
@@ -107,8 +114,10 @@ end
 
 local function requireLocationsModule()
 	local rs = game:GetService('ReplicatedStorage')
-	local db = rs:FindFirstChild('Database') or rs:WaitForChild('Database', 5)
-	local loc = db and (db:FindFirstChild('Locations') or db:WaitForChild('Locations', 5))
+	-- No WaitForChild: on a stuck load these never replicate, and waiting here froze the Join
+	-- panel for up to 10s per call. Callers fall back to hardcoded floors and retry later.
+	local db = rs:FindFirstChild('Database')
+	local loc = db and db:FindFirstChild('Locations')
 	if not loc then
 		return nil, 'Database.Locations missing'
 	end
@@ -260,7 +269,24 @@ local function rebuildCategories()
 	end
 end
 
+local dbLoaded = false -- true once Database.Locations was read; later opens skip the reload
+
 local function loadLocations()
+	if dbLoaded and #catalog.all > 0 then
+		return true, #catalog.all
+	end
+	local prev = {
+		byAlias = catalog.byAlias,
+		floors = catalog.floors,
+		all = catalog.all,
+		byCategory = catalog.byCategory,
+		placeIds = catalog.placeIds,
+	}
+	local function restore()
+		for k, v in pairs(prev) do
+			catalog[k] = v
+		end
+	end
 	catalog.byAlias = {}
 	catalog.floors = {}
 	catalog.all = {}
@@ -269,6 +295,7 @@ local function loadLocations()
 
 	local data, err = requireLocationsModule()
 	if not data then
+		restore()
 		return false, err or 'Database.Locations missing'
 	end
 
@@ -312,8 +339,10 @@ local function loadLocations()
 	rebuildCategories()
 
 	if #catalog.all == 0 then
+		restore()
 		return false, 'Locations module empty'
 	end
+	dbLoaded = true
 	return true, #catalog.all
 end
 
@@ -525,7 +554,7 @@ local function joinPlaceInstance(placeId, jobId, label)
 	if type(getgenv().SB2CloseAllPillPanels) == 'function' then
 		pcall(getgenv().SB2CloseAllPillPanels)
 	end
-	say('joining ' .. tostring(label or jobId:sub(1, 8)) .. '…')
+	say('joining ' .. tostring(label or jobId) .. '…')
 	local ok = teleportToJob(placeId, jobId)
 	if not ok then
 		joinBusyUntil = 0
@@ -569,11 +598,23 @@ local function joinRandomOnPlace(placeId, name)
 	return teleported
 end
 
+local joinOtherServerSamePlace -- set after fetchPublicServersPage
+
 local function joinPlace(target)
 	if not target or not target.placeId then
 		return false
 	end
 	if tonumber(target.placeId) == game.PlaceId then
+		-- Same floor: pick a different public server from the list (a plain Teleport
+		-- usually drops you back into this server). Falls back to the old random join.
+		if type(joinOtherServerSamePlace) == 'function' then
+			task.spawn(function()
+				if not joinOtherServerSamePlace(target) then
+					joinRandomOnPlace(target.placeId, target.name)
+				end
+			end)
+			return true
+		end
 		return joinRandomOnPlace(target.placeId, target.name)
 	end
 	local label = target.floor and ('F' .. target.floor .. ' ' .. target.name) or target.name
@@ -656,6 +697,40 @@ local function fetchPublicServersPage(placeId, cursor)
 		end
 	end
 	return nil, lastErr, nil
+end
+
+joinOtherServerSamePlace = function(target)
+	local placeId = tonumber(target and target.placeId)
+	if not placeId then
+		return false
+	end
+	say('finding another server on ' .. tostring(target.name or placeId) .. '…')
+	local picks = {}
+	local cursor = nil
+	for _ = 1, 3 do
+		local rows, _, nextCursor = fetchPublicServersPage(placeId, cursor)
+		if type(rows) ~= 'table' then
+			break
+		end
+		for _, srv in ipairs(rows) do
+			local id = serverInstanceId(srv)
+			local playing = tonumber(srv.playing or srv.Playing) or 0
+			local maxP = tonumber(srv.maxPlayers or srv.MaxPlayers) or 20
+			if id and id ~= game.JobId and playing < maxP then
+				picks[#picks + 1] = { id = id, playing = playing }
+			end
+		end
+		if #picks >= 5 or not nextCursor then
+			break
+		end
+		cursor = nextCursor
+	end
+	if #picks == 0 then
+		say('no other open server found — trying a random join')
+		return false
+	end
+	local pick = picks[math.random(1, #picks)]
+	return joinPlaceInstance(placeId, pick.id, (target.name or 'server') .. ' · ' .. pick.playing .. ' players')
 end
 
 local function collectFriendIds(maxN)
@@ -967,11 +1042,12 @@ local function fillServerList(list, rec, nextCursor, accumulated)
 			row.TextXAlignment = Enum.TextXAlignment.Left
 			row.TextYAlignment = Enum.TextYAlignment.Top
 			row.TextColor3 = Color3.fromRGB(235, 238, 245)
+			row.RichText = true -- full server id, smaller font
 			row.Text = ('  %d/%d players%s\n  %s%s'):format(
 				playing,
 				maxP,
 				suffix,
-				job:sub(1, 8) .. '…',
+				'<font size="10">' .. job .. '</font>',
 				friendLine
 			)
 			row.LayoutOrder = rowOrder
@@ -1808,18 +1884,21 @@ do
 	end)
 	task.spawn(function()
 		-- Fill floor list once DB is ready; chip already visible.
-		for _ = 1, 80 do
+		for _ = 1, 240 do -- ~2 min at 0.5s; each check is instant now
 			local loaded = select(1, loadLocations())
-			finishCatalogLoad()
-			if loaded and (#catalog.floors > 0 or #catalog.all > 0) then
+			if loaded then
+				okLoad, loadInfo = true, #catalog.all
+				finishCatalogLoad()
+				warn(('[Join] Database.Locations arrived — %d places'):format(#catalog.all))
 				local gui = getgenv().SB2ServerHopGui
 				local list = gui and gui:FindFirstChild('Root') and gui.Root:FindFirstChild('List')
-				if list then
+				-- Don't yank you out of a server list you're browsing.
+				if list and getgenv().SB2ServerHopListMode ~= 'servers' then
 					pcall(fillFloorList, list)
 				end
 				return
 			end
-			task.wait(0.15)
+			task.wait(0.5)
 		end
 		finishCatalogLoad()
 		local gui = getgenv().SB2ServerHopGui

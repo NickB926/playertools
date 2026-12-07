@@ -516,7 +516,7 @@ G.MFSwingConn = RunService.Stepped:Connect(function()
 					local off = toCF(v)
 					local target = cur.replace and off or (base * off)
 					-- designs held by the hand (S.gripHand) stay locked in the fist while the arms swing
-					local gh = name == 'Grip' and hold and S.gripHand[hold]
+					local gh = name == 'Grip' and hold and not (S.gripIdleOnly and S.gripIdleOnly[hold]) and S.gripHand[hold]
 					if gh then target = gripFromHand(j, gh) or target end
 					local from = cur.from[j]
 					if w < 1 then target = (from or base):Lerp(target, w) end

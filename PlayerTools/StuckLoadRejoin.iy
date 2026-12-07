@@ -3,7 +3,7 @@
 
     Owns "rejoin if stuck loading" (moved out of PlayerTools so it runs early with IY).
     Same overlay checks as PlayerTools LoadSkip. If the session loader stays up for
-    more than 15s (after ready grace), hop off and back to the same JobId.
+    more than 30s (after ready grace), hop off and back to the same JobId.
 
     Install: IY Plugins → Add → StuckLoadRejoin.iy
     Commands: stuckloadon | stuckloadoff | stuckloadnow | stuckloadstatus
@@ -25,12 +25,20 @@ local FOLDER = 'PlayerTools'
 local PATH = FOLDER .. '/autoskip_load'
 local AUTOBLOCK_PATH = FOLDER .. '/autoblock'
 
-local STUCK_SECS = 15
-local STUCK_SECS_AUTOBLOCK = 28
+local STUCK_SECS = 30
+local HARD_SECS = 30 -- loader up this long (after the game loaded) = rejoin, no matter what else is loading
+local SKIP_PLACES = { [659222129] = true, [1818] = true } -- the rejoin hop places themselves
+local STUCK_SECS_AUTOBLOCK = 30
 local STUCK_SECS_FRESH = 9
 local READY_GRACE = 8
 local READY_GRACE_AUTOBLOCK = 12
 local READY_GRACE_FRESH = 3
+local NOSPAWN_SECS = 60 -- no character and none of the game's HUD this long = the server never spawned us
+local RUN_PLACE, RUN_FALLBACK = 78945654064532, 540240728 -- a Wave Defense run is a reserved server: go to Floor 6 instead of rejoining it
+local RUN_STUCK_SECS = 75 -- runs load slowly; 20s pulled you out of healthy runs
+local RUN_NOSPAWN_SECS = 120 -- a fresh run server can take over 60s to spawn you; 60s pulled you out of a run that had just started
+local function inRun() return tonumber(game.PlaceId) == RUN_PLACE end
+local function runLimit(n) if inRun() then return math.max(n, RUN_STUCK_SECS) end return n end
 
 local TELEPORT_STUB =
 	"if isfile and isfile('PlayerTools/manual_unload') then local ok,b=pcall(readfile,'PlayerTools/manual_unload'); if ok and tostring(b)=='true' then return end end;"
@@ -240,11 +248,14 @@ local function nameLooksLoader(name)
 		or n == 'loadingring'
 end
 
+-- what made overlayUp() say "loading" last time (logged on every rejoin so false alarms can be found)
+local overlayWhy, loaderHit = nil, nil
 local function instLooksLoader(inst)
 	if not inst or skipGuiName(inst.Name) then
 		return false
 	end
 	if nameLooksLoader(inst.Name) and isShown(inst) then
+		loaderHit = inst:GetFullName()
 		return true
 	end
 	if (inst:IsA('TextLabel') or inst:IsA('TextButton') or inst:IsA('TextBox')) and isShown(inst) then
@@ -255,6 +266,7 @@ local function instLooksLoader(inst)
 			end
 		end)
 		if textLooksLoading(raw) then
+			loaderHit = inst:GetFullName() .. ' "' .. string.sub(tostring(raw), 1, 60) .. '"'
 			return true
 		end
 	end
@@ -287,15 +299,18 @@ local function treeLooksLoading(root, budget)
 end
 
 local function overlayUp()
+	overlayWhy = nil
 	local loaded = true
 	pcall(function()
 		loaded = game:IsLoaded()
 	end)
 	if not loaded then
+		overlayWhy = 'game not loaded'
 		return true
 	end
 	local pg = LocalPlayer:FindFirstChild('PlayerGui')
 	if not pg then
+		overlayWhy = 'no PlayerGui'
 		return true
 	end
 	local gui = pg:FindFirstChild('Gui')
@@ -304,9 +319,11 @@ local function overlayUp()
 
 	if gui and gui:IsA('LayerCollector') then
 		if treeLooksLoading(gui) then
+			overlayWhy = 'loading text: ' .. tostring(loaderHit)
 			return true
 		end
 		if gui.Enabled and not hudOn then
+			overlayWhy = 'Gui on but CardinalUI HUD ' .. (cui and 'off' or 'missing')
 			return true
 		end
 	end
@@ -320,9 +337,11 @@ local function overlayUp()
 				or string.find(n, 'fade', 1, true)
 				or string.find(n, 'splash', 1, true)
 			then
+				overlayWhy = 'screen GUI named ' .. g.Name
 				return true
 			end
 			if treeLooksLoading(g, 250) then
+				overlayWhy = 'loading text: ' .. tostring(loaderHit)
 				return true
 			end
 		end
@@ -336,6 +355,7 @@ local function overlayUp()
 				local n = string.lower(g.Name)
 				if string.find(n, 'load', 1, true) or string.find(n, 'teleport', 1, true) then
 					coreHit = true
+					overlayWhy = 'CoreGui ' .. g.Name
 					return
 				end
 			end
@@ -344,24 +364,96 @@ local function overlayUp()
 	return coreHit
 end
 
-local function rejoin(reason)
+local logRejoin -- defined below
+local function toFloor6(reason)
+	if getgenv().SB2LoadRejoining then return false end
+	getgenv().SB2LoadRejoining = true
+	if logRejoin then pcall(logRejoin, 'to Floor 6 (' .. tostring(reason or '?') .. ') saw: ' .. tostring(overlayWhy or '?')) end
+	say('Stuck in the Wave Defense run (' .. tostring(reason or '?') .. ') — going to Floor 6')
+	if queueTeleport then pcall(queueTeleport, TELEPORT_STUB) end
+	local ok = pcall(function() TeleportService:Teleport(RUN_FALLBACK, LocalPlayer) end)
+	if not ok then getgenv().SB2LoadRejoining = false end
+	task.delay(15, function() getgenv().SB2LoadRejoining = false end)
+	return ok
+end
+
+-- Loop guard: a rejoin returns you to the same server, so a false "loading" reading (F11 did this)
+-- would bounce you forever. After 2 rejoins in a row back into one server, stop rejoining there.
+local STREAK_PATH = FOLDER .. '/stuckload_streak'
+local LOG_PATH = FOLDER .. '/stuckload_log.txt'
+local STREAK_MAX, STREAK_WINDOW = 2, 180
+local loopWarned = false
+local function serverKey()
+	return tostring(game.PlaceId) .. ':' .. tostring(game.JobId or '')
+end
+local function readStreak()
+	if type(isfile) ~= 'function' or type(readfile) ~= 'function' then return nil end
+	local ok, body = pcall(function() return isfile(STREAK_PATH) and readfile(STREAK_PATH) end)
+	if not ok or type(body) ~= 'string' then return nil end
+	local key, count, t = string.match(body, '^(.-)|(%d+)|(%d+)')
+	if not key then return nil end
+	return key, tonumber(count), tonumber(t)
+end
+local function writeStreak(key, count)
+	if type(writefile) ~= 'function' then return end
+	ensureFolder()
+	pcall(writefile, STREAK_PATH, key .. '|' .. tostring(count) .. '|' .. tostring(os.time()))
+end
+function logRejoin(line)
+	line = os.date('%Y-%m-%d %H:%M:%S') .. ' place ' .. tostring(game.PlaceId) .. ' ' .. line .. '\n'
+	ensureFolder()
+	if type(appendfile) == 'function' then
+		if pcall(appendfile, LOG_PATH, line) then return end
+	end
+	if type(writefile) == 'function' then
+		local old = ''
+		pcall(function() if isfile(LOG_PATH) then old = readfile(LOG_PATH) end end)
+		pcall(writefile, LOG_PATH, string.sub(old, -20000) .. line)
+	end
+end
+
+local function rejoin(reason, force)
 	if getgenv().SB2LoadRejoining then
 		return false
 	end
-	if getgenv().SB2PlayerToolsLoading == true
+	if getgenv().SB2StuckLoadLoopPaused == serverKey() then
+		return false
+	end
+	if inRun() then
+		return toFloor6(reason)
+	end
+	if force ~= true and (getgenv().SB2PlayerToolsLoading == true
 		or getgenv().SB2AutoBlockBusy == true
 		or (autoBlockWanted() and getgenv().SB2AutoBlockIyOwner ~= true)
-		or (autoBlockWanted() and not getgenv().SB2AutoBlockJoinConn and not getgenv().SB2AutoBlockIyReady)
+		or (autoBlockWanted() and not getgenv().SB2AutoBlockJoinConn and not getgenv().SB2AutoBlockIyReady))
 	then
 		warn('[StuckLoadRejoin] deferred (tools/block not ready)')
 		return false
 	end
+	local why = tostring(overlayWhy or '?')
+	local key = serverKey()
+	local lastKey, lastCount, lastT = readStreak()
+	local count = 1
+	if lastKey == key and lastT and (os.time() - lastT) < STREAK_WINDOW then
+		count = (lastCount or 0) + 1
+	end
+	if count > STREAK_MAX then
+		getgenv().SB2StuckLoadLoopPaused = key
+		logRejoin('LOOP — not rejoining again (' .. tostring(reason or '?') .. ') saw: ' .. why)
+		if not loopWarned then
+			loopWarned = true
+			say(('Rejoined this server %d times in a row — auto-rejoin paused here. Saw: %s'):format(STREAK_MAX, why))
+		end
+		return false
+	end
+	writeStreak(key, count)
+	logRejoin(('rejoin #%d (%s) saw: %s'):format(count, tostring(reason or '?'), why))
 	getgenv().SB2LoadRejoining = true
 	if type(getgenv().SB2CloseAllPillPanels) == 'function' then
 		pcall(getgenv().SB2CloseAllPillPanels)
 	end
-	local limit = stuckLimit()
-	say(('Stuck loading >%ds — rejoining (%s)'):format(limit, tostring(reason or '?')))
+	local limit = force == true and HARD_SECS or stuckLimit()
+	say(('Stuck loading >%ds — rejoining (%s) — saw: %s'):format(limit, tostring(reason or '?'), why))
 	local placeId = game.PlaceId
 	local jobId = tostring(game.JobId or '')
 	local hopPlace = 659222129
@@ -407,6 +499,23 @@ local function rejoin(reason)
 	return true
 end
 
+-- the server never spawned us: no character and none of the game's own HUD. No loading screen shows
+-- in this state, so the overlay checks miss it.
+local function noSpawn()
+	if LocalPlayer.Character then return false end
+	local pg = LocalPlayer:FindFirstChild('PlayerGui')
+	if not pg then return true end
+	for _, g in ipairs(pg:GetChildren()) do
+		if g:IsA('LayerCollector') and string.sub(g.Name, 1, 3) ~= 'SB2' then return false end
+	end
+	return true
+end
+
+local function rescueNoSpawn()
+	overlayWhy = 'no character and no game HUD'
+	return rejoin('never spawned', true)
+end
+
 local function stopWatch()
 	enabled = false
 	if watchThread then
@@ -424,8 +533,41 @@ local function startWatch()
 		local overlaySince = nil
 		local clearSince = nil
 		local readyAt = nil
+		local hardSince = nil
+		local noSpawnSince = nil
 		while getgenv().SB2StuckLoadIyOwner == true and enabled do
-			if getgenv().SB2AutoSkipLoad == false or getgenv().SB2LoadRejoining then
+			-- Hard rule, checked before every soft gate below.
+			local gameLoaded = false
+			pcall(function()
+				gameLoaded = game:IsLoaded()
+			end)
+			if getgenv().SB2AutoSkipLoad ~= false and not getgenv().SB2LoadRejoining
+				and not SKIP_PLACES[game.PlaceId] and gameLoaded and noSpawn()
+			then
+				noSpawnSince = noSpawnSince or os.clock()
+				if os.clock() - noSpawnSince >= (inRun() and RUN_NOSPAWN_SECS or NOSPAWN_SECS) then
+					noSpawnSince = nil
+					rescueNoSpawn()
+				end
+			else
+				noSpawnSince = nil
+			end
+			if getgenv().SB2AutoSkipLoad ~= false and not getgenv().SB2LoadRejoining
+				and not SKIP_PLACES[game.PlaceId] and gameLoaded and overlayUp()
+			then
+				hardSince = hardSince or os.clock()
+				if os.clock() - hardSince >= runLimit(HARD_SECS) then
+					hardSince = nil
+					overlaySince = nil
+					readyAt = nil
+					rejoin('stuck ' .. HARD_SECS .. 's', true)
+				end
+			else
+				hardSince = nil
+			end
+			if SKIP_PLACES[game.PlaceId] then
+				task.wait(1)
+			elseif getgenv().SB2AutoSkipLoad == false or getgenv().SB2LoadRejoining then
 				overlaySince = nil
 				clearSince = nil
 				readyAt = nil
@@ -446,7 +588,7 @@ local function startWatch()
 				else
 					if not overlaySince then
 						overlaySince = os.clock()
-					elseif (os.clock() - overlaySince) >= stuckLimit() then
+					elseif (os.clock() - overlaySince) >= runLimit(stuckLimit()) then
 						if getgenv().SB2AutoBlockBusy == true then
 							overlaySince = os.clock()
 						else
@@ -534,7 +676,7 @@ end
 
 local Plugin = {
 	['PluginName'] = 'StuckLoadRejoin',
-	['PluginDescription'] = 'Rejoin same server if session loading hangs >15s (IY-owned)',
+	['PluginDescription'] = 'Rejoin same server if session loading hangs >30s (IY-owned)',
 	['Commands'] = {
 		['stuckloadon'] = {
 			['ListName'] = 'stuckloadon / slron',

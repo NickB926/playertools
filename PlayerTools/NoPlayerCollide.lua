@@ -35,15 +35,7 @@ return function(env)
 		return getgenv().SB2FriendDefaultsOff ~= true
 	end
 
-	if not (type(Toggles) == 'table' and Toggles.NoWhitelistCollide) then
-		box:AddToggle('NoWhitelistCollide', {
-			Text = 'No collision with whitelisted players',
-			Default = savedOn(),
-			Tooltip = 'You pass through whitelisted players (your other accounts). Pauses while someone not on the whitelist is in the server, resumes when they leave.',
-		}):OnChanged(function(v)
-			pcall(writefile, path, v and 'true' or 'false')
-		end)
-	end
+	-- No toggle of its own any more: it follows "Auto dodge floor circles".
 
 	-- Old copy (reload): restore its parts and stop it.
 	if type(G.SB2NoCollideStop) == 'function' then
@@ -172,7 +164,7 @@ return function(env)
 	end
 	local watchedRoots = setmetatable({}, { __mode = 'k' })
 	local function apply()
-		local t = Toggles and Toggles.NoWhitelistCollide
+		local t = Toggles and Toggles.AutoFloorDodge
 		local want = type(t) == 'table' and t.Value == true and not strangers()
 		if not want then
 			if active then

@@ -220,18 +220,7 @@ end
 local function say(msg)
 	msg = tostring(msg)
 	print('[CCI] ' .. msg)
-	pcall(function()
-		if type(notify) == 'function' then
-			notify(msg)
-		end
-	end)
-	pcall(function()
-		game:GetService('StarterGui'):SetCore('SendNotification', {
-			Title = 'CCI',
-			Text = msg,
-			Duration = 4,
-		})
-	end)
+	-- toasts muted (console only)
 end
 
 local function runFullbright()

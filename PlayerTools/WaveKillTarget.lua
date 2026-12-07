@@ -791,30 +791,15 @@ return function(env)
 		end)
 	end
 
-	WdBox:AddToggle('WaveKillTarget', {
-		Text = 'Highlight ordered kill (WD)',
-		Default = false,
-		Tooltip = 'Wave Defense kill order. Phantom waves lock onto the copy wrapped in yellow dust, and killaura hits that one first.',
-	}):OnChanged(function(value)
-		getgenv().SB2WaveKillTargetOn = value == true
-		getgenv().SB2WaveKillTargetLastName = nil
-		local prev = getgenv().SB2WaveKillTargetConn
-		if prev then
-			pcall(function()
-				prev:Disconnect()
-			end)
-			getgenv().SB2WaveKillTargetConn = nil
-		end
-		if not value then
-			clearAllWaveKillTargetOverlays()
-			return
-		end
-		startWaveKillTargetLoop()
-	end)
-	task.defer(function()
-		local t = Toggles.WaveKillTarget
-		if type(t) == 'table' and t.Value == true and getgenv().SB2WaveKillTargetConn == nil then
-			startWaveKillTargetLoop()
-		end
-	end)
+	-- "Highlight ordered kill (WD)" was removed from the menu; the feature stays off.
+	getgenv().SB2WaveKillTargetOn = false
+	getgenv().SB2WaveKillTargetLastName = nil
+	local prev = getgenv().SB2WaveKillTargetConn
+	if prev then
+		pcall(function()
+			prev:Disconnect()
+		end)
+		getgenv().SB2WaveKillTargetConn = nil
+	end
+	pcall(clearAllWaveKillTargetOverlays)
 end
