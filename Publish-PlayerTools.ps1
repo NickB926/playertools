@@ -71,7 +71,7 @@ New-Item -ItemType Directory -Force -Path $ptDst | Out-Null
 # Build the file list from what is actually on this PC (so friends get exactly your version).
 # Only code + whitelist ship. Saved settings/toggles (flag files, *.json prefs, profiles,
 # hive webhooks, logs) never leave this PC.
-$excludeName = '^(_|ForgeTools\.lua$|EggCodeDoorProbe\.lua$|slow_corr_probe\.lua$)'
+$excludeName = '^(_|ForgeTools\.lua$|EggCodeDoorProbe\.lua$|slow_corr_probe\.lua$|PlayerTools_event_dive\.lua$)'
 $excludeLike = @('*.backup.*', '*.bak', '*.pending.*', '*.before-*', '*backup*', '*.v[0-9]*.*')
 $shipExtra = @('whitelist.txt', 'whitelist.example.txt')
 $names = New-Object System.Collections.Generic.List[string]

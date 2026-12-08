@@ -1,6 +1,6 @@
 {
-    "version":  "1.0.48",
-    "message":  "MeshForge custom weapons + per-type combos, AutoFloorDodge/BetweenParty/HitFx updates",
+    "version":  "1.0.49",
+    "message":  "Drop broken event_dive file; Wind Blast in Killaura; whitelist box on Home",
     "files":  [
                   "PlayerTools/Ataraxia.iy",
                   "PlayerTools/AtaraxiaLibrary.lua",
@@ -76,7 +76,6 @@
                   "PlayerTools/OriginInfo.lua",
                   "PlayerTools/PillDock.lua",
                   "PlayerTools/PlayerTools.lua",
-                  "PlayerTools/PlayerTools_event_dive.lua",
                   "PlayerTools/PlayerTools_Obsidian.lua",
                   "PlayerTools/ReviveStuckRestart.lua",
                   "PlayerTools/ServerHop.iy",
@@ -106,5 +105,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261208022436"
+    "build":  "20261208023019"
 }
