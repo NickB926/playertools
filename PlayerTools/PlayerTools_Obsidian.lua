@@ -13500,6 +13500,31 @@ local ok, err = pcall(function()
 				end
 			end
 
+			-- Wind Blast in Killaura: for ~2.6s after a Wind Blast cast the server takes
+			-- 'Wind Blast'-tagged hits (~2.4M each vs ~2.2M CTS, ~1M plain). Tag is dead outside it.
+			do
+				local wbUntil = tonumber(getgenv().SB2WindBlastUntil) or 0
+				if wbUntil > os.clock()
+					and RequiredServices and RequiredServices.Combat
+					and type(RequiredServices.Combat.DealDamage) == 'function'
+				then
+					local cfg = getgenv().SB2WindBlastCfg or {}
+					local me = getMyBringPart()
+					local mr = mob:FindFirstChild('HumanoidRootPart') or (mob:IsA('Model') and mob.PrimaryPart)
+					if me and mr then
+						local off = mr.Position - me.Position
+						local flat = Vector3.new(off.X, 0, off.Z)
+						if off.Magnitude <= (tonumber(cfg.range) or 45) then
+							local dir = flat.Magnitude > 0.001 and flat.Unit or Vector3.new(0, 0, 1)
+							if pcall(RequiredServices.Combat.DealDamage, mob, 'Wind Blast', { Direction = dir }) then
+								hit = true
+								getgenv().SB2WindBlastHits = (tonumber(getgenv().SB2WindBlastHits) or 0) + 1
+							end
+						end
+					end
+				end
+			end
+
 			-- WD *hub* only — event instances (SB2WaveDefensePlace) need Attack remotes for CTF/skill reach.
 			if isWdHubKillauraCap() then
 				if RequiredServices
@@ -14568,6 +14593,55 @@ local ok, err = pcall(function()
 			Default = false,
 			Tooltip = 'Far mobs (past melee, within 65 studs): skill-tagged hits only (CTS). Close mobs: plain melee hits, which Cursed Enhancement boosts.',
 		})
+
+		getgenv().SB2WindBlastCfg = getgenv().SB2WindBlastCfg or { range = 45, window = 2.6, every = 5.3 }
+		CombatBox:AddToggle('WindBlastKillaura', {
+			Text = 'Wind Blast in Killaura',
+			Default = false,
+			Tooltip = 'Casts Wind Blast every ~5s while Killaura has a mob within 45 studs, then Killaura adds Wind Blast hits (the strongest tag) for the 2.6s window after each cast.',
+		})
+		task.spawn(function()
+			local gen = (getgenv().SB2WindBlastGen or 0) + 1
+			getgenv().SB2WindBlastGen = gen
+			local lastCast = 0
+			while getgenv().SB2WindBlastGen == gen do
+				task.wait(0.2)
+				local cfg = getgenv().SB2WindBlastCfg or {}
+				if isToggleOn('WindBlastKillaura') and isToggleOn('AutoAttack')
+					and os.clock() - lastCast >= (tonumber(cfg.every) or 5.3)
+					and getgenv().SB2LowHpSkillHold ~= true
+					and os.clock() >= (tonumber(getgenv().SB2ReviveGraceUntil) or 0)
+					and getPlayerStamina() >= 15
+				then
+					local me = getMyBringPart()
+					local mobs = workspace:FindFirstChild('Mobs')
+					local found = false
+					if me and mobs then
+						local range = tonumber(cfg.range) or 45
+						for _, m in ipairs(mobs:GetChildren()) do
+							if m:IsA('Model') then
+								local r = m:FindFirstChild('HumanoidRootPart') or m.PrimaryPart
+								if r and (r.Position - me.Position).Magnitude <= range and not shouldSkipMob(m) then
+									found = true
+									break
+								end
+							end
+						end
+					end
+					if found then
+						local ev = ReplicatedStorage:FindFirstChild('Event')
+						if ev then
+							lastCast = os.clock()
+							pcall(function()
+								ev:FireServer('Skills', { 'UseSkill', 'Wind Blast', { TimeStarted = workspace:GetServerTimeNow() } })
+							end)
+							getgenv().SB2WindBlastUntil = os.clock() + (tonumber(cfg.window) or 2.6)
+							getgenv().SB2WindBlastCasts = (tonumber(getgenv().SB2WindBlastCasts) or 0) + 1
+						end
+					end
+				end
+			end
+		end)
 
 		CombatBox:AddSlider('KillauraSpeed', {
 			Text = 'Killaura speed',
@@ -33620,6 +33694,103 @@ local ok, err = pcall(function()
 			repairObsidianTabCanvas()
 		end
 	end)
+
+	-- Whitelist adder: type usernames (or UserIds), press Add. Saves to PlayerTools/whitelist.txt
+	-- (same "# name" + UserId format) and whitelists them live, no reload needed.
+	;(function()
+		local WlBox = HomeTab:AddRightGroupbox('Whitelist')
+		WlBox:AddInput('WhitelistAddName', {
+			Text = 'Add to whitelist',
+			Default = '',
+			Placeholder = 'username (or several, comma separated)',
+			Finished = false,
+			ClearTextOnFocus = false,
+			AllowEmpty = true,
+			Tooltip = 'Roblox usernames or UserIds. Press "Add to whitelist" below.',
+		})
+		local WL_FILE = 'PlayerTools/whitelist.txt'
+		local function fileIds()
+			local set = {}
+			pcall(function()
+				if isfile(WL_FILE) then
+					for line in string.gmatch(readfile(WL_FILE), '[^\r\n]+') do
+						local id = tonumber((line:gsub('^%s+', ''):gsub('%s+$', '')))
+						if id then
+							set[id] = true
+						end
+					end
+				end
+			end)
+			return set
+		end
+		local busy = false
+		WlBox:AddButton('Add to whitelist', function()
+			if busy then
+				return
+			end
+			local raw = Options.WhitelistAddName and tostring(Options.WhitelistAddName.Value or '') or ''
+			local tokens = {}
+			for t in string.gmatch(raw, '[^,%s]+') do
+				tokens[#tokens + 1] = (t:gsub('^@', ''))
+			end
+			if #tokens == 0 then
+				Library:Notify('Type a username first.', 3)
+				return
+			end
+			busy = true
+			task.spawn(function()
+				local have = fileIds()
+				local added, already, failed = {}, {}, {}
+				for _, tok in ipairs(tokens) do
+					local id, name = tonumber(tok), tok
+					if id then
+						pcall(function()
+							name = PlayersService:GetNameFromUserIdAsync(id)
+						end)
+					else
+						local ok, uid = pcall(function()
+							return PlayersService:GetUserIdFromNameAsync(tok)
+						end)
+						id = ok and tonumber(uid) or nil
+						if id then
+							pcall(function()
+								name = PlayersService:GetNameFromUserIdAsync(id)
+							end)
+						end
+					end
+					if not id then
+						failed[#failed + 1] = tok
+					else
+						pcall(addOwnAltUserId, id)
+						if have[id] then
+							already[#already + 1] = name
+						else
+							local ok = pcall(function()
+								local body = isfile(WL_FILE) and readfile(WL_FILE) or '# Extra whitelisted players (Roblox username or UserId, one per line).\n'
+								local sep = body:sub(-1) == '\n' and '' or '\n'
+								writefile(WL_FILE, body .. sep .. '\n# ' .. name .. '\n' .. tostring(id) .. '\n')
+							end)
+							if ok then
+								have[id] = true
+								added[#added + 1] = name
+							else
+								failed[#failed + 1] = tok
+							end
+						end
+					end
+				end
+				local msg = {}
+				if #added > 0 then msg[#msg + 1] = 'Whitelisted: ' .. table.concat(added, ', ') end
+				if #already > 0 then msg[#msg + 1] = 'Already on it: ' .. table.concat(already, ', ') end
+				if #failed > 0 then msg[#msg + 1] = 'Not found: ' .. table.concat(failed, ', ') end
+				Library:Notify(table.concat(msg, ' | '), 6)
+				if #failed == 0 and Options.WhitelistAddName and type(Options.WhitelistAddName.SetValue) == 'function' then
+					pcall(function() Options.WhitelistAddName:SetValue('') end)
+				end
+				busy = false
+			end)
+		end)
+	end)()
 
 	-- Home keybind vs AutoFarm (End).
 	HomeBox:AddLabel('Menu keybind'):AddKeyPicker('MenuKeybind', { Default = 'Home', NoUI = true })

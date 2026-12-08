@@ -13,7 +13,7 @@
 	Autoload: autoexec/02_autobetween.lua (every account except NickB926, which runs PlayerTools).
 ]]
 
-local BUILD = 'auto-between-v31-allhit'
+local BUILD = 'auto-between-v33-everyonehit'
 local G = getgenv()
 local compile = loadstring or load
 
@@ -1947,9 +1947,18 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 		-- ResetMobs nonstop (every frame, own loop) until the run is over, then wait for a hit again.
 		local SPOOKY_PLACE = 90146846345660
 		local dgArmed, dgSends, dgStartAt = false, 0, nil
-		-- v31: every one of these that is in the server must hit a mob first (mob.Entity.Health.<name>)
-		local DG_HITTERS = { 'NickB926', 'aormai', '62qx' }
+		-- v33: arms once EVERY other player in the server (whoever is here, no fixed names) has hit
+		-- a mob (their name shows up under mob.Entity.Health). v31 used a fixed list of 3 names.
 		local dgHitBy = {}
+		local function othersHere()
+			local n = 0
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= LocalPlayer then
+					n += 1
+				end
+			end
+			return n
+		end
 		local function dungeonRunActive()
 			if workspace:GetAttribute('DungeonTimeLimitFormatted') == nil then
 				return false
@@ -1977,7 +1986,7 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 			return false
 		end
 		local function dgAllowed()
-			return settings.resetMobs == true and #listStrangers() == 0 and Players:FindFirstChild('NickB926') ~= nil
+			return settings.resetMobs == true and #listStrangers() == 0 and othersHere() > 0
 		end
 		local function disarm(why)
 			if dgArmed then
@@ -1997,9 +2006,9 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 				setResetStatus('paused — non-whitelisted player here')
 				return
 			end
-			if not Players:FindFirstChild('NickB926') then
-				disarm('NickB926 left')
-				setResetStatus('dungeon — waiting for NickB926')
+			if othersHere() == 0 then
+				disarm('nobody else here')
+				setResetStatus('dungeon — waiting for someone to join')
 				return
 			end
 			if not dungeonRunActive() then
@@ -2014,26 +2023,33 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 			local mobsF = workspace:FindFirstChild('Mobs')
 			for _, mob in ipairs(mobsF and mobsF:GetChildren() or {}) do
 				local hp = mob:FindFirstChild('Entity') and mob.Entity:FindFirstChild('Health')
-				for _, name in ipairs(DG_HITTERS) do
-					if hp and hp:FindFirstChild(name) then
-						dgHitBy[name] = true
+				if hp then
+					for _, plr in ipairs(Players:GetPlayers()) do
+						if plr ~= LocalPlayer and hp:FindFirstChild(plr.Name) then
+							dgHitBy[plr.Name] = true
+						end
 					end
 				end
 			end
-			local waiting = {}
-			for _, name in ipairs(DG_HITTERS) do
-				if Players:FindFirstChild(name) and not dgHitBy[name] then
-					waiting[#waiting + 1] = name
+			local waiting, hitters = {}, {}
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= LocalPlayer then
+					if dgHitBy[plr.Name] then
+						hitters[#hitters + 1] = plr.Name
+					else
+						waiting[#waiting + 1] = plr.Name
+					end
 				end
 			end
 			if #waiting > 0 then
 				setResetStatus('dungeon — waiting for ' .. table.concat(waiting, ', ') .. ' to hit a mob')
 				return
 			end
-			for _, mob in ipairs(mobsF and mobsF:GetChildren() or {}) do
-				if mob.Name ~= 'Reward Chest' and not mobGone(mob) and mobHit(mob) then
+			local firstHitter = table.concat(hitters, ', ')
+			do
+				do
 					dgArmed, dgSends, dgStartAt = true, 0, now
-					resetLog(('dungeon: NickB926/aormai/62qx (those here) all hit a mob — spamming %s until the run ends'):format(RESET_COMMAND))
+					resetLog(('dungeon: everyone here (%s) hit a mob — spamming %s until the run ends'):format(firstHitter, RESET_COMMAND))
 					local myToken = G.SB2AutoResetToken
 					task.spawn(function()
 						while dgArmed and alive and G.SB2AutoResetToken == myToken do
@@ -2050,7 +2066,6 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 					return
 				end
 			end
-			setResetStatus('dungeon — waiting for NickB926 to hit a mob')
 		end
 
 		local function step()
