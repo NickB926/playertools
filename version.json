@@ -1,6 +1,6 @@
 {
-    "version":  "1.0.50",
-    "message":  "Spooky float, dungeon end-ground and Terror rules work for everyone",
+    "version":  "1.0.51",
+    "message":  "Trick or Treat works for everyone; stops when a non-whitelisted player joins",
     "files":  [
                   "PlayerTools/Ataraxia.iy",
                   "PlayerTools/AtaraxiaLibrary.lua",
@@ -105,5 +105,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261208023548"
+    "build":  "20261208030430"
 }

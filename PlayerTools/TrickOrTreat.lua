@@ -13,10 +13,6 @@
 
 	  getgenv().SB2TrickOrTreat.set(true/false)
 ]]
-if game:GetService('Players').LocalPlayer.Name ~= 'NickB926' then
-	return
-end
-
 local VERSION = 'trick-or-treat-v3'
 local MIMIC_AVOID = 45 -- studs: keep this far from any Mimic
 local KNOCK_WAIT = 6 -- seconds to wait for the next door after a knock
@@ -192,6 +188,10 @@ local function loop(token)
 						local lastTry = os.clock()
 						while S.on and token == runToken and os.clock() - t0 < KNOCK_WAIT do
 							task.wait(0.05)
+							-- someone off the whitelist joined: stop right here, no more teleports
+							if strangersPresent() then
+								break
+							end
 							if dodgeMimic() then
 								break
 							end
