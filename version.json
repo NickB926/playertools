@@ -1,6 +1,6 @@
 {
-    "version":  "1.0.49",
-    "message":  "Drop broken event_dive file; Wind Blast in Killaura; whitelist box on Home",
+    "version":  "1.0.50",
+    "message":  "Spooky float, dungeon end-ground and Terror rules work for everyone",
     "files":  [
                   "PlayerTools/Ataraxia.iy",
                   "PlayerTools/AtaraxiaLibrary.lua",
@@ -105,5 +105,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261208023019"
+    "build":  "20261208023548"
 }

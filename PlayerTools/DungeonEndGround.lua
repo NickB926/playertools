@@ -8,10 +8,6 @@
 	v2: optional auto retry in the Spooky Dungeon (Retry + Start, 3s after the rewards screen).
 	  getgenv().SB2DungeonEndGround.dropNow() / .setAutoRetry(true/false) / .unload()
 ]]
-if game:GetService('Players').LocalPlayer.Name ~= 'NickB926' then
-	return
-end
-
 local VERSION = 'dungeon-end-ground-v6-partywait'
 local G = getgenv()
 if type(G.SB2DungeonEndGround) == 'table' and type(G.SB2DungeonEndGround.unload) == 'function' then

@@ -17,10 +17,6 @@
 	  getgenv().SB2SpookyFloat.speed = 120    -- glide speed, studs/second (only when teleport = false)
 	  getgenv().SB2SpookyFloat.teleport = true -- v7: teleport to each group (default)
 ]]
-if game:GetService('Players').LocalPlayer.Name ~= 'NickB926' then
-	return
-end
-
 local VERSION = 'spooky-float-v8-bosslift'
 local SPOOKY_PLACE = 90146846345660
 local GROUP_RADIUS = 70 -- mobs within this of the group's centre count as one group

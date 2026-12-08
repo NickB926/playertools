@@ -10,10 +10,6 @@
     has Entity.Immortal (its invincible phase).
 	Only active in the Spooky Dungeon. Remove: getgenv().SB2TerrorRulesOff()
 ]]
-if game:GetService('Players').LocalPlayer.Name ~= 'NickB926' then
-	return
-end
-
 local VERSION = 'terror-rules-v3'
 local SPOOKY_PLACE = 90146846345660
 local G = getgenv()
