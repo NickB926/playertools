@@ -1,6 +1,7 @@
 -- KillHour: counts mob + boss kills for one hour, starting at wave 1 of the next Wave Defense run.
 -- State lives in PlayerTools/_kill_hour.json so it survives teleports between runs.
 -- Arm it:   writefile('PlayerTools/_kill_hour.json','{"armed":true}')
+-- Start the hour as soon as it loads (no wave-1 wait): '{"armed":true,"now":true}'
 local G = getgenv()
 if G.SB2KillHourRunning then return end
 G.SB2KillHourRunning = true
@@ -46,7 +47,7 @@ task.spawn(function()
 	-- wait for wave 1 of a new run
 	if not st.startUnix then
 		lbl.Text = 'Kill hour: waiting for next run'
-		while true do
+		while not st.now do
 			local w = tonumber(workspace:GetAttribute('Wave'))
 			if w and w <= 1 and workspace:GetAttribute('WaveDefenseMode') then break end
 			task.wait(1)

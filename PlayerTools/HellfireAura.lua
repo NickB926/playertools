@@ -1,7 +1,7 @@
 --[[
 	PlayerTools/HellfireAura.lua (hellfire-aura-v1)
 	Hellfire Chains as extra damage next to Killaura: every cooldown it sends the skill straight to
-	the server at the best mob within reach (bosses first, then the most health). The server does
+	the server at the best boss within reach (bosses only by default; the most health first). The server does
 	the 6 swipes (100% each) + kick (800%) by itself — no hook, no animation, you don't move.
 	Tested: the server only lands it within ~11 studs of the target (its Damage Range is 8 + hitbox).
 	  getgenv().SB2HellfireAura.set(true|false)
@@ -26,7 +26,7 @@ local S = {
 	token = 0,
 	reach = 12,
 	interval = 5.15, -- skill cooldown is 5s
-	strangers = true, -- true = keep going with strangers here (you asked to ignore them)
+	strangers = false, -- v9: false = pause while a non-whitelisted player is here (whitelist rule)
 	casts = 0,
 	goTo = true, -- v2: no mob in reach -> go next to the best one within goRange for the cast
 	goRange = 300,
@@ -36,7 +36,8 @@ local S = {
 	hookRange = 70, -- hook reaches 80; farther targets get a hop to 30 studs first
 	status = 'off',
 	killauraDuringCast = true, -- v6: Killaura on while the combo hits, off after (if it was off)
-	build = 'hellfire-aura-v8-voidfix',
+	bossOnly = true, -- v9: only cast at mobs tagged Boss (set false for any mob)
+	build = 'hellfire-aura-v9-bossonly',
 }
 G.SB2HellfireAura = S
 
@@ -79,7 +80,9 @@ local function pick(maxDist)
 			and os.clock() >= (S.skip[m] or 0)
 		then
 			local boss = CS:HasTag(m, 'Boss')
-			if not best or (boss and not bestBoss) or (boss == bestBoss and hp > bestHp) then
+			if S.bossOnly and not boss then
+				-- v9: bosses only
+			elseif not best or (boss and not bestBoss) or (boss == bestBoss and hp > bestHp) then
 				best, bestBoss, bestHp = m, boss, hp
 			end
 		end
@@ -324,7 +327,7 @@ function S.set(on, keepFile)
 						end
 						task.wait(0.2)
 					else
-						S.status = ('no mob within %d studs'):format(S.goRange)
+						S.status = ((S.bossOnly and 'no boss within %d studs') or 'no mob within %d studs'):format(S.goRange)
 					end
 				end
 			elseif os.clock() - last >= S.interval then

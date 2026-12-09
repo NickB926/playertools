@@ -10949,6 +10949,10 @@ local ok, err = pcall(function()
 				return getMobRoot(mob) ~= nil
 			end
 			local lower = string.lower(tostring(mob.Name or ''))
+			-- Rifts of Chaos (Wave Defense portals) are mobs named "Rift": Killaura leaves them alone.
+			if lower == 'rift' then
+				return false
+			end
 			if (string.find(lower, 'chest', 1, true) or string.find(lower, 'crate', 1, true))
 				and not isRewardChestMob(mob)
 			then
@@ -12864,6 +12868,25 @@ local ok, err = pcall(function()
 			return false
 		end
 
+		-- True when there are live mobs and every one of them is hit-based (HitLives). Damage
+		-- buffs like Cursed Enhancement do nothing there: a hit is a hit.
+		local function onlyHitLivesMobs()
+			local mobs = workspace:FindFirstChild('Mobs')
+			if not mobs then
+				return false
+			end
+			local any = false
+			for _, mob in ipairs(mobs:GetChildren()) do
+				if mob:IsA('Model') and not isDeadMob(mob) then
+					if not mobUsesHitLives(mob) then
+						return false
+					end
+					any = true
+				end
+			end
+			return any
+		end
+
 		local function wantHitLivesRush()
 			-- Game has a hard attack-speed floor; extra delay sliders / rush mode do nothing useful.
 			return false
@@ -13167,7 +13190,8 @@ local ok, err = pcall(function()
 
 			-- Cursed Enhancement outranks other supports only when it is actually selected.
 			local list = getActiveSupportSkillList()
-			if table.find(list, 'Cursed Enhancement') then
+			-- No CE on hit-based mobs (it only adds damage); still cast when any HP mob is around.
+			if table.find(list, 'Cursed Enhancement') and not onlyHitLivesMobs() then
 				local ceInfo = canCast('Cursed Enhancement')
 				if ceInfo then
 					return 'Cursed Enhancement', ceInfo
@@ -13335,6 +13359,26 @@ local ok, err = pcall(function()
 			end)
 		end
 
+		-- Auto support skill on its own: casts the support buff (CE etc.) on cooldown even with
+		-- Auto skill off. When Auto skill is on, its own loop already does this, so this one waits.
+		task.spawn(function()
+			local gen = (tonumber(getgenv().SB2SupportSoloGen) or 0) + 1
+			getgenv().SB2SupportSoloGen = gen
+			while getgenv().SB2SupportSoloGen == gen do
+				task.wait(0.4)
+				if isToggleOn('SupportSkill') and not isToggleOn('AutoSkill')
+					and getgenv().SB2StrangerCombatLock ~= true
+					and not (type(getgenv().SB2OtherPlayersPresent) == 'function' and getgenv().SB2OtherPlayersPresent())
+					and (tonumber(getgenv().SB2CombatBootGraceUntil) or 0) <= os.clock()
+					and getgenv().SB2LowHpSkillHold ~= true
+					and os.clock() >= (tonumber(getgenv().SB2ReviveGraceUntil) or 0)
+					and isLocalAlive()
+				then
+					pcall(castSelectedSupportSkill)
+				end
+			end
+		end)
+
 		local ensureSkillWindow = function()
 			if getgenv().SB2BossComboLock then
 				local name = getgenv().SB2SkillActiveName
@@ -13382,8 +13426,36 @@ local ok, err = pcall(function()
 				return nil
 			end
 
-			-- Support + weapon in the same tick (remote UseSkill; no usingSkill lock).
-			pcall(castSelectedSupportSkill)
+			-- Cursed Enhancement first: while CE is ready, cast it and hold the weapon
+			-- skill until it is out (+0.3s so the buff is on before the damage skill). A support that
+			-- keeps failing only holds things up for 1.5s. Other supports cast alongside without holding.
+			do
+				local okSup, supName = pcall(getSupportCastTarget)
+				if okSup and supName == 'Cursed Enhancement' then
+					local okCast, castRes = pcall(castSelectedSupportSkill)
+					if okCast and castRes == true then
+						getgenv().SB2SupportHoldSince = nil
+						return activeWeaponTag()
+					end
+					local since = getgenv().SB2SupportHoldSince
+					if not since then
+						getgenv().SB2SupportHoldSince = os.clock()
+						return activeWeaponTag()
+					end
+					if os.clock() - since < 1.5 then
+						return activeWeaponTag()
+					end
+				else
+					getgenv().SB2SupportHoldSince = nil
+					if okSup and supName then
+						pcall(castSelectedSupportSkill)
+					end
+				end
+				local lastSup = getgenv().SB2LastSupportCast
+				if type(lastSup) == 'table' and lastSup.skill == 'Cursed Enhancement' and os.clock() - (tonumber(lastSup.at) or 0) < 0.3 then
+					return activeWeaponTag()
+				end
+			end
 
 			if not skillName
 				or skillName == 'Block'
@@ -13479,27 +13551,6 @@ local ok, err = pcall(function()
 			local hit = false
 			local tag = (type(attackName) == 'string' and attackName ~= '') and attackName or nil
 
-			-- Split Killaura: far mobs get only the skill-tagged hit (CTS reach, a melee hit would
-			-- miss anyway); close mobs get plain melee hits (Cursed Enhancement boosts those) unless
-			-- closeMode is 'both'. Settings live in getgenv().SB2SplitKA.
-			local skillOnly = false
-			if tag and isToggleOn('SplitKillaura') then
-				local cfg = getgenv().SB2SplitKA or {}
-				local me = getMyBringPart()
-				local mr = mob:FindFirstChild('HumanoidRootPart') or (mob:IsA('Model') and mob.PrimaryPart)
-				if me and mr then
-					local d = (mr.Position - me.Position).Magnitude
-					if d > (tonumber(cfg.melee) or 14) then
-						if d > (tonumber(cfg.skillRange) or 65) then
-							return false
-						end
-						skillOnly = true
-					elseif (cfg.closeMode or 'melee') == 'melee' then
-						tag = nil
-					end
-				end
-			end
-
 			-- Wind Blast in Killaura: for ~2.6s after a Wind Blast cast the server takes
 			-- 'Wind Blast'-tagged hits (~2.4M each vs ~2.2M CTS, ~1M plain). Tag is dead outside it.
 			do
@@ -13551,11 +13602,9 @@ local ok, err = pcall(function()
 						hit = true
 					end
 				end
-				if not skillOnly then
-					local okBasic = pcall(RequiredServices.Combat.DealDamage, mob, nil)
-					if okBasic then
-						hit = true
-					end
+				local okBasic = pcall(RequiredServices.Combat.DealDamage, mob, nil)
+				if okBasic then
+					hit = true
 				end
 			end
 
@@ -13879,7 +13928,7 @@ local ok, err = pcall(function()
 		CombatBox:AddToggle('AutoSkill', {
 			Text = 'Auto skill damage',
 			Default = false,
-			Tooltip = 'UseSkill once, then tag DealDamage/Attack with that skill (all streamed mobs) for ~1s. Works with or without Event dive.',
+			Tooltip = 'UseSkill once, then tag DealDamage/Attack with that skill (all streamed mobs) for ~1s. Cursed Enhancement goes first. Works with or without Event dive.',
 		})
 
 		local function startAutoSkillLoop()
@@ -14559,6 +14608,15 @@ local ok, err = pcall(function()
 		;(function()
 			local function hfApi()
 				local h = getgenv().SB2HellfireAura
+				-- reload when the file on disk is a newer build than the copy already running
+				if type(h) == 'table' and type(isfile) == 'function' and isfile('PlayerTools/HellfireAura.lua') then
+					local okB, fileBuild = pcall(function()
+						return tostring(readfile('PlayerTools/HellfireAura.lua')):match("build = '([^']+)'")
+					end)
+					if okB and fileBuild and fileBuild ~= h.build then
+						h = nil
+					end
+				end
 				if type(h) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/HellfireAura.lua') then
 					pcall(function()
 						local fn = (loadstring or load)(readfile('PlayerTools/HellfireAura.lua'), '=HellfireAura')
@@ -14576,7 +14634,7 @@ local ok, err = pcall(function()
 			CombatBox:AddToggle('HellfireAura', {
 				Text = 'Auto Hellfire Chains',
 				Default = hfSaved,
-				Tooltip = 'Each time Hellfire Chains comes off cooldown, it hooks the best mob within 300 studs (bosses first) with the normal cast and animation: 6 swipes at 100% + an 800% kick. No click needed; hops you closer if it is past hook range. Needs the skill owned.',
+				Tooltip = 'Each time Hellfire Chains comes off cooldown, it hooks the best boss within 300 studs (bosses only, normal mobs are skipped) with the normal cast and animation: 6 swipes at 100% + an 800% kick. No click needed; hops you closer if it is past hook range. Needs the skill owned.',
 			}):OnChanged(function(on)
 				local h = hfApi()
 				if h then
@@ -14586,13 +14644,6 @@ local ok, err = pcall(function()
 				end
 			end)
 		end)()
-
-		getgenv().SB2SplitKA = getgenv().SB2SplitKA or { melee = 14, skillRange = 65, closeMode = 'melee' }
-		CombatBox:AddToggle('SplitKillaura', {
-			Text = 'Split Killaura by distance',
-			Default = false,
-			Tooltip = 'Far mobs (past melee, within 65 studs): skill-tagged hits only (CTS). Close mobs: plain melee hits, which Cursed Enhancement boosts.',
-		})
 
 		getgenv().SB2WindBlastCfg = getgenv().SB2WindBlastCfg or { range = 45, window = 2.6, every = 5.3 }
 		CombatBox:AddToggle('WindBlastKillaura', {
@@ -14608,10 +14659,25 @@ local ok, err = pcall(function()
 				task.wait(0.2)
 				local cfg = getgenv().SB2WindBlastCfg or {}
 				if isToggleOn('WindBlastKillaura') and isToggleOn('AutoAttack')
+					and not (type(getgenv().SB2OtherPlayersPresent) == 'function' and getgenv().SB2OtherPlayersPresent()) -- whitelist rule
 					and os.clock() - lastCast >= (tonumber(cfg.every) or 5.3)
 					and getgenv().SB2LowHpSkillHold ~= true
 					and os.clock() >= (tonumber(getgenv().SB2ReviveGraceUntil) or 0)
 					and getPlayerStamina() >= 15
+					-- Cursed Enhancement goes first: wait while it is ready, and 0.3s after it is cast
+					and not (function()
+						local okSup, supName = pcall(getSupportCastTarget)
+						if okSup and supName == 'Cursed Enhancement' then
+							getgenv().SB2SupportHoldSince = getgenv().SB2SupportHoldSince or os.clock()
+							if os.clock() - getgenv().SB2SupportHoldSince < 1.5 then
+								return true
+							end
+						else
+							getgenv().SB2SupportHoldSince = nil
+						end
+						local lastSup = getgenv().SB2LastSupportCast
+						return type(lastSup) == 'table' and lastSup.skill == 'Cursed Enhancement' and os.clock() - (tonumber(lastSup.at) or 0) < 0.3
+					end)()
 				then
 					local me = getMyBringPart()
 					local mobs = workspace:FindFirstChild('Mobs')
@@ -20974,6 +21040,8 @@ local ok, err = pcall(function()
 			HiveBossRouteAll = true,
 			SpookyFloat = true,
 			TrickOrTreat = true,
+			WindBlastKillaura = true,
+			HellfireAura = true,
 		}
 
 		-- Remember which combat toggles the whitelist rule switched off, so they come back
@@ -21488,7 +21556,7 @@ local ok, err = pcall(function()
 			CombatBox:AddToggle('SupportSkill', {
 				Text = 'Auto support skill',
 				Default = false,
-				Tooltip = 'Cast the support buff (CE etc.) on its cooldown while Auto skill is on. Saved with your autoload profile.',
+				Tooltip = 'Cast the support buff (CE etc.) on its cooldown whenever there are mobs nearby, with or without Auto skill. Saved with your autoload profile.',
 			})
 			CombatBox:AddButton('Refresh skills', function()
 				refreshSkillDropdown(true)

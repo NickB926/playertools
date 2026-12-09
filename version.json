@@ -1,5 +1,5 @@
 {
-    "version":  "1.0.51",
+    "version":  "1.0.52",
     "message":  "Trick or Treat works for everyone; stops when a non-whitelisted player joins",
     "files":  [
                   "PlayerTools/Ataraxia.iy",
@@ -72,6 +72,7 @@
                   "PlayerTools/MimicAura.lua",
                   "PlayerTools/MobPhoto.lua",
                   "PlayerTools/NoPlayerCollide.lua",
+                  "PlayerTools/NoSelfDamage.lua",
                   "PlayerTools/OmlStat.lua",
                   "PlayerTools/OriginInfo.lua",
                   "PlayerTools/PillDock.lua",
@@ -105,5 +106,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261208030430"
+    "build":  "20261209033953"
 }
