@@ -18,7 +18,7 @@
     any of the 8 dyes on your held weapon, on your screen only, free
 ]]
 
-local VERSION = 'dye-tool-v5-sharedkeeper'
+local VERSION = 'dye-tool-v7-fastswitch'
 local RS = game:GetService('ReplicatedStorage')
 local LP = game:GetService('Players').LocalPlayer
 local G = getgenv()
@@ -322,29 +322,42 @@ local function switchOnce()
 	if #list == 0 then
 		return false, 'Out of dyes', true
 	end
-	local curName = nameFromId(w:GetAttribute('Dye'))
-	-- next dye in the list that isn't the one already on the weapon
+	-- v7 fast: don't wait for the server between switches. Remember the last dye we SENT (the
+	-- weapon's Dye attribute lags behind while calls are in flight) and go to the next one by name.
+	-- (Applying a dye takes it out of the inventory and gives the old one back, so the owned list
+	-- changes size every switch; going by name still reaches every dye you own.)
+	local curName = SW.lastPick or nameFromId(w:GetAttribute('Dye'))
+	if (SW.inflight or 0) >= 4 then
+		return true, 'waiting on server', false
+	end
 	local pick
-	for _ = 1, #list do
-		SW.idx = SW.idx % #list + 1
-		if list[SW.idx] ~= curName or #list == 1 then
-			pick = list[SW.idx]
+	for _, name in ipairs(list) do
+		if (curName == nil or name > curName) and findDyeItem(name) then
+			pick = name
 			break
 		end
 	end
-	if pick == curName then
-		return false, 'Only ' .. tostring(pick) .. ' left and it is already on', true
+	if not pick then
+		for _, name in ipairs(list) do
+			if name ~= curName and findDyeItem(name) then
+				pick = name
+				break
+			end
+		end
 	end
-	local ok, msg = apply(pick)
-	if not ok and w:GetAttribute('Dye') then
-		-- the server may refuse to dye over a dye: take the old one off, then try again
+	if not pick then
+		return false, 'Only ' .. tostring(curName) .. ' left and it is already on', true
+	end
+	local dye = findDyeItem(pick)
+	SW.lastPick = pick
+	SW.inflight = (SW.inflight or 0) + 1
+	task.spawn(function()
 		pcall(function()
-			RS.Function:InvokeServer('Equipment', { 'RemoveDye', w })
+			RS.Function:InvokeServer('Equipment', { 'ApplyDye', dye, w })
 		end)
-		task.wait(0.3)
-		ok, msg = apply(pick)
-	end
-	return ok, msg, false
+		SW.inflight = math.max(0, (SW.inflight or 1) - 1)
+	end)
+	return true, pick, false
 end
 
 local function switcherStop()
@@ -356,6 +369,8 @@ local function switcherStart(onStopped)
 	switcherStop()
 	SW.on = true
 	SW.fails = 0
+	SW.lastPick = nil
+	SW.inflight = 0
 	local my = SW.token
 	task.spawn(function()
 		while SW.on and SW.token == my do
@@ -376,8 +391,8 @@ local function switcherStart(onStopped)
 				return
 			end
 			local t0 = os.clock()
-			while SW.on and SW.token == my and os.clock() - t0 < math.max(1, SW.seconds) do
-				task.wait(0.1)
+			while SW.on and SW.token == my and os.clock() - t0 < math.max(0.05, SW.seconds) do
+				task.wait(0.02)
 			end
 		end
 	end)
@@ -386,7 +401,7 @@ end
 G.SB2DyeSwitcherStart = switcherStart
 G.SB2DyeSwitcherStop = switcherStop
 G.SB2DyeSwitcherSpeed = function(s)
-	SW.seconds = math.clamp(tonumber(s) or 3, 1, 60)
+	SW.seconds = math.clamp(tonumber(s) or 3, 0.05, 60)
 end
 G.SB2DyeSwitcherOn = function()
 	return SW.on
@@ -591,9 +606,9 @@ return function(env)
 	box:AddSlider('DyeToolSwitcherSeconds', {
 		Text = 'Switch every (s)',
 		Default = 3,
-		Min = 1,
+		Min = 0.05,
 		Max = 30,
-		Rounding = 0,
+		Rounding = 2,
 		Tooltip = 'Seconds between dye switches. Faster = dyes run out faster.',
 	}):OnChanged(function(v)
 		G.SB2DyeSwitcherSpeed(v)

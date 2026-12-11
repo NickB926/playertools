@@ -20,7 +20,7 @@
 --     until you stop typing (0.25s) instead of rebuilding on every letter.
 -- Any error falls back to the game's original function. getgenv().SB2InvFixRestore() undoes it.
 
-local BUILD = 'invlagfix-v12-dye'
+local BUILD = 'invlagfix-v13-noclamp'
 local g = getgenv()
 
 -- On/off switch (PlayerTools > Inventory > "Inventory lag fix"), saved for every account.
@@ -948,7 +948,14 @@ local function virtStart()
 		end)
 	end
 
-	table.insert(virtConns, List:GetPropertyChangedSignal('CanvasPosition'):Connect(safeUpdate))
+	-- last position seen while the canvas was at our full virtual height (see CanvasSize below)
+	local goodY = List.CanvasPosition.Y
+	table.insert(virtConns, List:GetPropertyChangedSignal('CanvasPosition'):Connect(function()
+		if wantCanvas and List.CanvasSize == wantCanvas then
+			goodY = List.CanvasPosition.Y
+		end
+		safeUpdate()
+	end))
 	table.insert(virtConns, List:GetPropertyChangedSignal('AbsoluteWindowSize'):Connect(function()
 		dirty = true
 		queue()
@@ -975,6 +982,16 @@ local function virtStart()
 	end))
 	table.insert(virtConns, List:GetPropertyChangedSignal('CanvasSize'):Connect(function()
 		if not settingCanvas and wantCanvas and List.CanvasSize ~= wantCanvas then
+			-- The game's own resize pass (runs 3x while the inventory opens) sets the canvas to
+			-- just the parked buttons' height, which clamps the scroll up and makes it jitter.
+			-- Put our full height back in the same frame and undo the clamp.
+			local y = goodY
+			settingCanvas = true
+			List.CanvasSize = wantCanvas
+			settingCanvas = false
+			if math.abs(List.CanvasPosition.Y - y) > 1 then
+				List.CanvasPosition = Vector2.new(List.CanvasPosition.X, y)
+			end
 			queue()
 		end
 	end))

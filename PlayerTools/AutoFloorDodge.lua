@@ -1,7 +1,7 @@
 --[[
 	Split from PlayerTools_Obsidian.lua (Luau 200-local register cap).
 ]]
-	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v82-chat-lava-skip'
+	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v83-player-gap'
 
 -- Thunder wave recorder: the 8 big lightning bars (VFX parts 116.8 long) that appear on
 -- Tempest waves and tick 2% HP every 0.05s. Logs where they are / how they move and your HP
@@ -908,6 +908,49 @@ return function(env)
 		return nil
 	end
 
+	-- v83: two people running this dodge compute the SAME safe spot from the same circles, both
+	-- teleport there and the physics stacks one on the other's head; the next circle lands on that
+	-- shared spot and both jump again together. Keep every dodge goal >= 10 studs (flat) from
+	-- other players. Exact ties (same spot) break by UserId so the two go opposite ways.
+	-- (Global, not a local: this function is at Luau's 200-local register cap.)
+	getgenv().SB2DodgeSeparate = function(goal)
+		if typeof(goal) ~= 'Vector3' then
+			return goal
+		end
+		local GAP = 10
+		local Players = game:GetService('Players')
+		local me = Players.LocalPlayer
+		local gx, gz = goal.X, goal.Z
+		for _ = 1, 3 do
+			local pushed = false
+			for _, p in ipairs(Players:GetPlayers()) do
+				local ohrp = p ~= me and p.Character and p.Character:FindFirstChild('HumanoidRootPart')
+				if ohrp then
+					local op = ohrp.Position
+					local dx, dz = gx - op.X, gz - op.Z
+					local d = math.sqrt(dx * dx + dz * dz)
+					if d < GAP then
+						local ux, uz = 0, 0
+						if d > 0.5 then
+							ux, uz = dx / d, dz / d
+						else
+							ux = (me.UserId < p.UserId) and 1 or -1
+						end
+						gx, gz = op.X + ux * GAP, op.Z + uz * GAP
+						pushed = true
+					end
+				end
+			end
+			if not pushed then
+				break
+			end
+		end
+		if gx == goal.X and gz == goal.Z then
+			return goal
+		end
+		return Vector3.new(gx, goal.Y, gz)
+	end
+
 	local function resolveFloorDodgeGoal(hrp, fightY)
 		local y = fightY or hrp.Position.Y
 		local laserOut = getgenv().SB2RedLaser and getgenv().SB2RedLaser.escape(hrp.Position, nil)
@@ -1076,7 +1119,7 @@ return function(env)
 
 	-- Lava: stay at fight hover Y; floor circles / beams only move XZ.
 	local function lavaCircleSidestep(hrp, hoverY)
-		return resolveFloorDodgeGoal(hrp, hoverY)
+		return getgenv().SB2DodgeSeparate(resolveFloorDodgeGoal(hrp, hoverY))
 	end
 
 	local function textIsAeganatos(text)
@@ -4472,7 +4515,7 @@ return function(env)
 			goal = tempestLightningDodgeGoal(hrp.Position)
 		end
 		if not goal then
-			goal = resolveFloorDodgeGoal(hrp, y)
+			goal = getgenv().SB2DodgeSeparate(resolveFloorDodgeGoal(hrp, y))
 		end
 		-- Step out of the attack. Do not blink across the arena.
 		-- Storm bolts are ~50 wide: 12-stud steps took ~0.5s to get clear and the bolt

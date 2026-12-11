@@ -1336,6 +1336,9 @@ local function setPanelOpen(open)
 	if main then
 		main.Visible = open
 	end
+	if open and state.listDirty and refreshGui then
+		task.defer(refreshGui)
+	end
 end
 
 local function togglePanel()
@@ -1549,7 +1552,17 @@ local function buildGui()
 	end
 	paintAuto = paintToggles
 
-	refreshGui = function()
+	refreshGui = function(force)
+		-- Closed panel: just note the list changed and keep the chip current. Rebuilding
+		-- every row on each join/leave (even hidden) caused lag spikes in busy servers.
+		local mainFrame = gui and gui:FindFirstChild('Main')
+		if force ~= true and mainFrame and not mainFrame.Visible then
+			state.listDirty = true
+			pcall(paintToggles)
+			title.Text = ('Join Logs  ·  %d'):format(#state.entries)
+			return
+		end
+		state.listDirty = false
 		for _, child in ipairs(list:GetChildren()) do
 			if child:IsA('GuiObject') then
 				child:Destroy()

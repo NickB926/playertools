@@ -2437,14 +2437,18 @@ local function addDropdown(box, idx, opts)
 	return obj
 end
 
-local function addLabel(box, text)
+local function addLabel(box, text, opts)
+	-- opts.Header = true: a section title inside a box (bigger, bold, full brightness).
+	local header = type(opts) == 'table' and opts.Header == true
+	local textSize = header and 15 or 11
 	local row = Instance.new('Frame')
 	row.BackgroundTransparency = 1
 	row.Size = UDim2.new(1, -16, 0, 18)
 	row.Parent = box.Container
 	local lab = mkLabel(row, tostring(text or ''), {
-		size = 11,
-		color = C.muted,
+		size = textSize,
+		color = header and C.text or C.muted,
+		font = header and Enum.Font.SourceSansBold or nil,
 		size2 = UDim2.new(1, 0, 1, 0),
 		wrap = true,
 	})
@@ -2457,7 +2461,7 @@ local function addLabel(box, text)
 		if w < 40 then
 			w = 240
 		end
-		local h = math.max(18, select(2, Library:GetTextBounds(nil, curText, nil, 11, w)) + 2)
+		local h = math.max(header and 22 or 18, select(2, Library:GetTextBounds(nil, curText, nil, textSize, w)) + 2)
 		if w == lastW and h == lastH then
 			return
 		end
@@ -2587,7 +2591,17 @@ local function makeGroupbox(sideParent, title)
 	container.Parent = holder
 	local lay = Instance.new('UIListLayout')
 	lay.Padding = UDim.new(0, 6)
+	lay.SortOrder = Enum.SortOrder.LayoutOrder
 	lay.Parent = container
+	-- Rows keep the order they were added in (equal LayoutOrders let Roblox reorder them,
+	-- which pushed buttons below later inputs).
+	local nextOrder = 0
+	container.ChildAdded:Connect(function(ch)
+		if ch:IsA('GuiObject') and ch.LayoutOrder == 0 then
+			nextOrder += 1
+			ch.LayoutOrder = nextOrder
+		end
+	end)
 
 	local box = {
 		Title = title,
@@ -2654,8 +2668,8 @@ local function makeGroupbox(sideParent, title)
 	function box:AddInput(idx, opts)
 		return addInput(self, idx, opts)
 	end
-	function box:AddLabel(text)
-		return addLabel(self, text)
+	function box:AddLabel(text, opts)
+		return addLabel(self, text, opts)
 	end
 
 	track(lay:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()

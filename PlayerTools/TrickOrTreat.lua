@@ -11,6 +11,7 @@
 	  - knocks with the remote directly after a short settle (SETTLE) instead of a fixed 0.25s
 	  - confirms the knock by the door's _Open attribute and re-knocks fast (RETRY_AFTER)
 	  - skips Mimic dodging while your character is MimicImmune
+	  - protection while on: MimicImmune, undead can't attack, explosions defused (see protectOn)
 	  - records a per-door timeline (CreateDoor -> knock -> open -> outcome) to measure the
 	    server's own cooldown: getgenv().SB2TrickOrTreat.timing()
 
@@ -18,7 +19,7 @@
 
 	  getgenv().SB2TrickOrTreat.set(true/false)
 ]]
-local VERSION = 'trick-or-treat-v4'
+local VERSION = 'trick-or-treat-v4.1-protect'
 local MIMIC_AVOID = 45 -- studs: keep this far from any Mimic (only when not MimicImmune)
 local STAND_OFF = 5 -- studs in front of the door
 local SETTLE = 0.2 -- seconds after teleporting before knocking (0.12 got ignored at ~30ms ping)
@@ -198,6 +199,83 @@ local function knock()
 	Remote:FireServer('Knock')
 end
 
+-- ---------- protection (on while the auto is on) ----------
+-- All of these tricks hurt you from YOUR client, so they can be neutralised locally, no hooks:
+--   Mimic / MimicAlert / SpawnPlayerMimic: the Mimic AI ignores characters with MimicImmune=true
+--   Zombies / Skeletons / ZombieHorde: Door.Events.AI hits for 5% max HP within AttackRange
+--   Explosion / Pumpkins: client-side Explosions that can break your own joints
+local P = { conns = {}, on = false }
+S.protect = P
+local function undeadAI()
+	local ok, AI = pcall(function()
+		return require(RS.Tags.Halloween.Player.Door.Events.AI)
+	end)
+	return ok and type(AI) == 'table' and AI or nil
+end
+
+local function protectOn()
+	if P.on then
+		return
+	end
+	P.on = true
+	local function immuneChar(ch)
+		if not ch then return end
+		ch:SetAttribute('MimicImmune', true)
+		table.insert(P.conns, ch:GetAttributeChangedSignal('MimicImmune'):Connect(function()
+			if P.on and not ch:GetAttribute('MimicImmune') then
+				ch:SetAttribute('MimicImmune', true)
+			end
+		end))
+	end
+	immuneChar(LP.Character)
+	table.insert(P.conns, LP.CharacterAdded:Connect(immuneChar))
+
+	local AI = undeadAI()
+	if AI then
+		if not P.oldRange then P.oldRange = (type(AI.AttackRange) == "number" and AI.AttackRange > 0) and AI.AttackRange or 5 end
+		AI.AttackRange = -1
+	end
+	local ha = workspace:FindFirstChild('HalloweenAssets')
+	local function kill(m)
+		if m:IsA('Model') and (m.Name == 'Zombie' or m.Name == 'Skeleton') then
+			task.defer(function() if m.Parent then m:Destroy() end end)
+		end
+	end
+	if ha then
+		for _, m in ipairs(ha:GetChildren()) do kill(m) end
+		table.insert(P.conns, ha.ChildAdded:Connect(kill))
+	end
+
+	table.insert(P.conns, workspace.DescendantAdded:Connect(function(d)
+		if d:IsA('Explosion') then
+			d.BlastPressure = 0
+			d.DestroyJointRadiusPercent = 0
+		end
+	end))
+end
+
+local function protectOff()
+	if not P.on then
+		return
+	end
+	P.on = false
+	for _, c in ipairs(P.conns) do
+		pcall(function() c:Disconnect() end)
+	end
+	P.conns = {}
+	-- leave undead/Mimic protection alone if NoSelfDamage (PlayerTools/NoSelfDamage.lua) holds it
+	local nsd = getgenv().SB2NoSelfDamage
+	local function held(src)
+		return type(nsd) == 'table' and nsd.on == true and type(nsd.block) == 'table' and nsd.block[src] == true
+	end
+	local AI = undeadAI()
+	if AI and P.oldRange and not held('Undead') then
+		AI.AttackRange = P.oldRange
+	end
+	local ch = LP.Character
+	if ch and not held('Mimic') then ch:SetAttribute('MimicImmune', nil) end
+end
+
 -- ---------- main loop ----------
 local runToken = 0
 local function loop(token)
@@ -304,8 +382,10 @@ function S.set(on)
 	S.on = on == true
 	runToken += 1
 	if S.on then
+		protectOn()
 		task.spawn(loop, runToken)
 	else
+		protectOff()
 		S.status = 'off'
 	end
 	return S.on
@@ -314,6 +394,7 @@ end
 function S.unload()
 	S.on = false
 	runToken += 1
+	protectOff()
 	for _, c in ipairs(S.conns) do
 		pcall(function() c:Disconnect() end)
 	end

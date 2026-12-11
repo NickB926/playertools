@@ -6927,7 +6927,7 @@ local ok, err = pcall(function()
 		return added
 	end
 
-	local unrecordedInventoryWeapons = function()
+	local unrecordedInventoryWeapons = function(includeKnown)
 		local profile = myProfileFolder()
 		local inv = profile and profile:FindFirstChild('Inventory')
 		local database = game:GetService('ReplicatedStorage'):FindFirstChild('Database')
@@ -6938,7 +6938,7 @@ local ok, err = pcall(function()
 			return {}
 		end
 		for _, item in ipairs(inv:GetChildren()) do
-			if item:IsA('ValueBase') and not picked[item.Name] and not known[item.Name] then
+			if item:IsA('ValueBase') and not picked[item.Name] and (includeKnown or not known[item.Name]) then
 				if blitzSkipWeaponName(item.Name) then
 					continue
 				end
@@ -7617,6 +7617,18 @@ local ok, err = pcall(function()
 		-- Live Profiles first, then people who left this server session.
 	})
 	PlayersBox:AddLabel('Left players stay listed until you leave')
+	local function playersRowSet()
+		local set = {}
+		local c = PlayersBox and PlayersBox.Container
+		for _, ch in ipairs(c and c:GetChildren() or {}) do
+			if ch:IsA('GuiObject') then
+				set[ch] = true
+			end
+		end
+		return set
+	end
+	local playersTopRows = playersRowSet()
+	PlayersBox.__ptTopRows = playersTopRows
 	local function refreshPlayerListDropdown()
 		local ok, err = pcall(function()
 			local list = {}
@@ -8107,14 +8119,10 @@ local ok, err = pcall(function()
 			return
 		end
 		task.spawn(function()
-			local stored = blitzKnown.snapshot()
-			local list = unrecordedInventoryWeapons()
+			-- Anytime: try every weapon you own, not just ones Blitz hasn't seen before.
+			local list = unrecordedInventoryWeapons(true)
 			if #list == 0 then
-				if stored > 0 then
-					Library:Notify(('Stored %d current weapons. Blitz will only equip new ones.'):format(stored))
-				else
-					Library:Notify('No new weapons.')
-				end
+				Library:Notify('No weapons to try.')
 				if Toggles.BlitzWeapons then
 					Toggles.BlitzWeapons:SetValue(false)
 				end
@@ -8168,6 +8176,12 @@ local ok, err = pcall(function()
 
 	-- Services can resolve a few seconds after load (late fallback above), so always
 	-- build the toggle and check for the inventory module when it is clicked.
+	local beforeViewRows = {}
+	for _, ch in ipairs(PlayersBox.Container and PlayersBox.Container:GetChildren() or {}) do
+		if ch:IsA('GuiObject') then
+			beforeViewRows[ch] = true
+		end
+	end
 	do
 		PlayersBox:AddToggle('ViewPlayersInventory', { Text = 'Inventory' }):OnChanged(function(value)
 			if not value then
@@ -8385,6 +8399,98 @@ local ok, err = pcall(function()
 				pcall(restoreLocalSpectateView)
 			end
 		end)
+	end)
+	-- Copy weapon: equip the same weapon(s) the selected player holds, from your own inventory.
+	local function copyWeaponApi()
+		local api = getgenv().SB2CopyWeapon
+		if type(api) ~= 'table' then
+			pcall(function()
+				local p = 'PlayerTools/CopyWeapon.lua'
+				if isfile and isfile(p) then
+					loadstring(readfile(p), '=CopyWeapon')()
+				end
+			end)
+			api = getgenv().SB2CopyWeapon
+		end
+		return type(api) == 'table' and api or nil
+	end
+	local function copyWeaponNotify(text)
+		-- Show even when notifications are turned off: this is a direct answer to a click.
+		local gate = rawget(Library, 'IsNotifyEnabled')
+		Library.IsNotifyEnabled = nil
+		pcall(Library.Notify, Library, text, 5)
+		Library.IsNotifyEnabled = gate
+	end
+	PlayersBox:AddButton('Equip their weapon', function()
+		local api = copyWeaponApi()
+		if not api then
+			copyWeaponNotify('CopyWeapon.lua is missing')
+			return
+		end
+		local name = getSelectedProfileName() or resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
+		local _, msg = api.equipFrom(name)
+		copyWeaponNotify(msg)
+	end)
+	PlayersBox:AddToggle('CopyWeaponFollow', {
+		Text = 'Keep copying their weapon',
+		Tooltip = 'Whenever the selected player switches weapons, equip the same one from your inventory',
+	}):OnChanged(function(value)
+		local api = copyWeaponApi()
+		if not api then
+			return
+		end
+		if not value then
+			api.stop()
+			return
+		end
+		local name = getSelectedProfileName() or resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
+		if not name then
+			copyWeaponNotify('Select a player in Profiles first')
+			if Toggles.CopyWeaponFollow then
+				Toggles.CopyWeaponFollow:SetValue(false)
+			end
+			return
+		end
+		copyWeaponNotify('Copying ' .. name .. "'s weapon")
+		api.follow(name, function(_, msg)
+			copyWeaponNotify(msg)
+		end)
+	end)
+
+	-- Show Inventory / Spectate / Spectate (stream) right under the player list (their code stays
+	-- here because it uses helpers defined above).
+	pcall(function()
+		local c = PlayersBox and PlayersBox.Container
+		local playersTopRows = PlayersBox.__ptTopRows
+		if not (c and playersTopRows and beforeViewRows) then
+			return
+		end
+		local rows = {}
+		for _, ch in ipairs(c:GetChildren()) do
+			if ch:IsA("GuiObject") then
+				rows[#rows + 1] = ch
+			end
+		end
+		table.sort(rows, function(a, b)
+			return a.LayoutOrder < b.LayoutOrder
+		end)
+		local top, moved, rest = {}, {}, {}
+		for _, r in ipairs(rows) do
+			if playersTopRows[r] then
+				top[#top + 1] = r
+			elseif not beforeViewRows[r] then
+				moved[#moved + 1] = r
+			else
+				rest[#rest + 1] = r
+			end
+		end
+		local i = 0
+		for _, list in ipairs({ top, moved, rest }) do
+			for _, r in ipairs(list) do
+				i += 1
+				r.LayoutOrder = i
+			end
+		end
 	end)
 
 	-- Join any Roblox username's SB2 server (right column, beside Players).
@@ -9036,14 +9142,6 @@ local ok, err = pcall(function()
 							end
 							return
 						end
-					end
-				end
-			end)
-			pcall(function()
-				if type(isfile) == 'function' and isfile('PlayerTools/GorillaTracer.lua') then
-					local fn = (loadstring or load)(readfile('PlayerTools/GorillaTracer.lua'), 'GorillaTracer')
-					if fn then
-						pcall(fn)
 					end
 				end
 			end)
@@ -9802,6 +9900,57 @@ local ok, err = pcall(function()
 			end
 			Library:Notify('Titling not loaded yet — reload PlayerTools', 6, true)
 		end)
+
+		-- Display: small client-side tweaks, each its own PlayerTools file with a .set(on) API.
+		;(function()
+			local DisplayBox = SelfTab:AddRightGroupbox('Display')
+			if not DisplayBox then
+				return
+			end
+			local function moduleToggle(id, file, genvKey, opts)
+				local function api()
+					local s = getgenv()[genvKey]
+					if type(s) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/' .. file) then
+						pcall(function()
+							local fn = (loadstring or load)(readfile('PlayerTools/' .. file), '=' .. file)
+							if fn then
+								fn()
+							end
+						end)
+						s = getgenv()[genvKey]
+					end
+					return type(s) == 'table' and type(s.set) == 'function' and s or nil
+				end
+				DisplayBox:AddToggle(id, opts):OnChanged(function(on)
+					local s = api()
+					if s then
+						task.spawn(s.set, on == true)
+					elseif on then
+						Library:Notify(file .. ' not found in PlayerTools.', 4)
+					end
+				end)
+				task.defer(function()
+					local s = api()
+					if s and Toggles[id] then
+						task.spawn(s.set, Toggles[id].Value == true)
+					end
+				end)
+			end
+			-- PlayerTools/ChatStickBottom.lua
+			moduleToggle('ChatStickBottom', 'ChatStickBottom.lua', 'SB2ChatStickBottom', {
+				Text = 'Chat stays at bottom',
+				Default = true,
+				Tooltip = 'Keeps the chat box scrolled to the newest message at all times.',
+			})
+			-- PlayerTools/EmpressWings.lua + EmpressWings.rbxmx (NickB926 only: the wings file is local)
+			if game:GetService('Players').LocalPlayer.Name == 'NickB926' then
+				moduleToggle('EmpressWings', 'EmpressWings.lua', 'SB2EmpressWings', {
+					Text = 'Empress wings',
+					Default = true,
+					Tooltip = 'Empress of the Crimson Veil wings on your back with any body aura equipped. Only you see them.',
+				})
+			end
+		end)()
 
 		local FlyBox = SelfTab:AddLeftGroupbox('Fly')
 		assert(FlyBox, 'Fly groupbox nil')
@@ -10949,10 +11098,6 @@ local ok, err = pcall(function()
 				return getMobRoot(mob) ~= nil
 			end
 			local lower = string.lower(tostring(mob.Name or ''))
-			-- Rifts of Chaos (Wave Defense portals) are mobs named "Rift": Killaura leaves them alone.
-			if lower == 'rift' then
-				return false
-			end
 			if (string.find(lower, 'chest', 1, true) or string.find(lower, 'crate', 1, true))
 				and not isRewardChestMob(mob)
 			then
@@ -22380,6 +22525,40 @@ local ok, err = pcall(function()
 					Library:Notify('TrickOrTreat.lua not found in PlayerTools.', 4)
 				end
 			end)
+
+			-- PlayerTools/NoSelfDamage.lua: stops the client-side self-damage (boss skill hits,
+			-- trick-or-treat undead, Mimic, NPC Poof) by patching those game modules. No hooks.
+			local function nsdApi()
+				local n = getgenv().SB2NoSelfDamage
+				if not (type(n) == 'table' and n.version == 'no-self-damage-v2') and type(isfile) == 'function' and isfile('PlayerTools/NoSelfDamage.lua') then
+					pcall(function()
+						local fn = (loadstring or load)(readfile('PlayerTools/NoSelfDamage.lua'), '=NoSelfDamage')
+						if fn then
+							fn()
+						end
+					end)
+					n = getgenv().SB2NoSelfDamage
+				end
+				return type(n) == 'table' and type(n.set) == 'function' and n or nil
+			end
+			TotBox:AddToggle('NoSelfDamage', {
+				Text = 'No self damage',
+				Default = true,
+				Tooltip = 'Blocks damage your own client applies: boss/enemy skill hits, trick-or-treat zombies and skeletons, the Mimic, NPC Poof. Your own skill HP costs are not touched.',
+			}):OnChanged(function(on)
+				local n = nsdApi()
+				if n then
+					n.set(on == true)
+				elseif on then
+					Library:Notify('NoSelfDamage.lua not found in PlayerTools.', 4)
+				end
+			end)
+			task.defer(function()
+				local n = nsdApi()
+				if n and Toggles.NoSelfDamage then
+					n.set(Toggles.NoSelfDamage.Value == true)
+				end
+			end)
 		end)()
 
 		local SoloBox = FarmTab:AddRightGroupbox('Solo resume')
@@ -24718,6 +24897,106 @@ local ok, err = pcall(function()
 		end)
 		getgenv().SB2InvFilterCleanup = nil
 
+		-- Inventory scanner (PlayerTools/InventoryScanner.lua): type part of an item name, pick it
+		-- from the matches, and see who in the server has it and how many.
+		;(function()
+			local ScanBox = InvTab:AddRightGroupbox('Inventory scanner')
+			if not ScanBox then
+				return
+			end
+			local function api()
+				local s = getgenv().SB2InventoryScanner
+				if type(s) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/InventoryScanner.lua') then
+					pcall(function()
+						local fn = (loadstring or load)(readfile('PlayerTools/InventoryScanner.lua'), '=InventoryScanner')
+						if fn then
+							fn()
+						end
+					end)
+					s = getgenv().SB2InventoryScanner
+				end
+				return type(s) == 'table' and type(s.scan) == 'function' and s or nil
+			end
+			local picked = nil
+			local result
+			local MAX_LINES = 15
+			-- Results go out as an Ataraxia notification. You pressed the button, so it shows even
+			-- when the general notifications setting is off.
+			local function notify(text, secs)
+				local gate = rawget(Library, 'IsNotifyEnabled')
+				if gate ~= nil then
+					Library.IsNotifyEnabled = nil
+				end
+				local ok, err = pcall(Library.Notify, Library, text, secs)
+				if gate ~= nil then
+					Library.IsNotifyEnabled = gate
+				end
+				if not ok then
+					warn('[InventoryScanner] notify failed: ' .. tostring(err))
+				end
+			end
+			local function scanNow()
+				local s = api()
+				if not s then
+					notify('Inventory scanner: InventoryScanner.lua not found in PlayerTools.', 5)
+					return
+				end
+				if not picked then
+					notify('Inventory scanner: type part of an item name and pick it from Matches first.', 5)
+					return
+				end
+				local text = s.report(picked)
+				local lines = string.split(text, '\n')
+				if #lines > MAX_LINES + 1 then
+					local more = #lines - 1 - MAX_LINES
+					text = table.concat(lines, '\n', 1, MAX_LINES + 1) .. ('\n…and %d more'):format(more)
+				end
+				notify(text, math.clamp(5 + #lines * 0.75, 6, 20))
+			end
+			ScanBox:AddInput('InvScanQuery', {
+				Text = 'Item name',
+				Default = '',
+				Placeholder = 'Type a few letters…',
+				Tooltip = 'Matches show in the list below as you type.',
+				Callback = function(text)
+					local s = api()
+					local opt = Options.InvScanItem
+					if not (s and opt and type(opt.SetValues) == 'function') then
+						return
+					end
+					local matches = s.search(text, 30)
+					pcall(function()
+						opt:SetValues(matches)
+					end)
+					-- an exact name (or a single match) is picked straight away
+					local exact = s.exact(text) or (#matches == 1 and matches[1]) or nil
+					if exact and exact ~= picked then
+						pcall(function()
+							opt:SetValue(exact)
+						end)
+					end
+				end,
+			})
+			ScanBox:AddDropdown('InvScanItem', {
+				Text = 'Matches',
+				Values = {},
+				AllowNull = true,
+				Tooltip = 'Pick the item to scan everyone in the server for.',
+			})
+			pcall(function()
+				Options.InvScanItem:OnChanged(function(v)
+					if type(v) == 'string' and v ~= '' then
+						picked = v
+						if result then
+							result:SetText('Selected: ' .. v)
+						end
+					end
+				end)
+			end)
+			ScanBox:AddButton('Show who has it', scanNow)
+			result = ScanBox:AddLabel('Type part of an item name, pick it from Matches, then press the button.')
+		end)()
+
 		-- Favorite / lock every copy of one weapon name.
 		local MarkBox = InvTab:AddLeftGroupbox('Favorite / lock')
 		assert(MarkBox, 'Favorite / lock groupbox nil')
@@ -24760,15 +25039,119 @@ local ok, err = pcall(function()
 				return found or raw
 			end
 
-			MarkBox:AddLabel('Type the weapon name, then favorite or lock every copy you own.')
-			MarkBox:AddInput('InvMarkWeaponName', {
+			-- Names you own (one per item), optionally only one Database type ('Weapon', 'Skin').
+			-- Shared with the Apply aura box below through getgenv().SB2OwnedNameSearch.
+			local function ownedNames(wantType)
+				local inv = myInventory()
+				local db = game:GetService('ReplicatedStorage'):FindFirstChild('Database')
+				db = db and db:FindFirstChild('Items')
+				local seen, list = {}, {}
+				for _, item in ipairs(inv and inv:GetChildren() or {}) do
+					local n = item.Name
+					if not seen[n] then
+						seen[n] = true
+						local ok = true
+						if wantType then
+							local ref = db and db:FindFirstChild(n)
+							local t = ref and ref:FindFirstChild('Type')
+							ok = t ~= nil and t.Value == wantType
+						end
+						if ok then
+							list[#list + 1] = n
+						end
+					end
+				end
+				table.sort(list, function(a, b)
+					return a:lower() < b:lower()
+				end)
+				return list
+			end
+			-- Starts-with matches first, then a word starting with it, then anywhere in the name.
+			local function ownedSearch(text, wantType, limit)
+				local q = tostring(text or ''):lower():gsub('^%s+', ''):gsub('%s+$', '')
+				if q == '' then
+					return {}
+				end
+				local starts, word, any = {}, {}, {}
+				for _, n in ipairs(ownedNames(wantType)) do
+					local low = n:lower()
+					local at = low:find(q, 1, true)
+					if at == 1 then
+						starts[#starts + 1] = n
+					elseif at then
+						local isWord = false
+						local pos = at
+						while pos do
+							if low:sub(pos - 1, pos - 1):match("[%s%(%-'’]") then
+								isWord = true
+								break
+							end
+							pos = low:find(q, pos + 1, true)
+						end
+						if isWord then
+							word[#word + 1] = n
+						else
+							any[#any + 1] = n
+						end
+					end
+				end
+				local out = {}
+				for _, l in ipairs({ starts, word, any }) do
+					for _, n in ipairs(l) do
+						if #out >= (limit or 30) then
+							return out
+						end
+						out[#out + 1] = n
+					end
+				end
+				return out
+			end
+			getgenv().SB2OwnedNameSearch = ownedSearch
+
+			-- Type in the input; the Matches list fills as you type; picking a match fills the input.
+			local function autofill(box, inputIdx, matchIdx, wantType, inputOpts)
+				local syncing = false
+				inputOpts.Callback = function(text)
+					if syncing then
+						return
+					end
+					local opt = Options[matchIdx]
+					if opt and type(opt.SetValues) == 'function' then
+						pcall(function()
+							opt:SetValues(ownedSearch(text, wantType, 30))
+						end)
+					end
+				end
+				box:AddInput(inputIdx, inputOpts)
+				box:AddDropdown(matchIdx, {
+					Text = 'Matches',
+					Values = {},
+					AllowNull = true,
+					Tooltip = 'Items you own that match what you typed.',
+				})
+				pcall(function()
+					Options[matchIdx]:OnChanged(function(v)
+						if type(v) == 'string' and v ~= '' and Options[inputIdx] then
+							syncing = true
+							pcall(function()
+								Options[inputIdx]:SetValue(v)
+							end)
+							syncing = false
+						end
+					end)
+				end)
+			end
+			getgenv().SB2OwnedAutofill = autofill
+
+			MarkBox:AddLabel('Type part of an item name, pick it from Matches, then favorite or lock every copy you own.')
+			autofill(MarkBox, 'InvMarkWeaponName', 'InvMarkWeaponMatch', nil, { -- any item you own (armor too)
 				Text = 'Weapon name',
 				Default = '',
-				Placeholder = 'Type the name',
+				Placeholder = 'Type a few letters…',
 				Finished = false,
 				ClearTextOnFocus = false,
 				AllowEmpty = true,
-				Tooltip = 'Exact inventory name. Capitalization does not have to match.',
+				Tooltip = 'Matches show below as you type. Capitalization does not have to match.',
 			})
 
 			local function markAll(action, attr)
@@ -24833,6 +25216,132 @@ local ok, err = pcall(function()
 				markAll('Lock', 'Locked')
 			end)
 		end
+
+		-- Apply aura to all: puts one aura you own on every copy of one weapon, using the game's
+		-- own Equipment ApplySkin(aura, weapon) call (the Apply Aura button in the inventory).
+		-- Auras are not used up: one aura you own can be on any number of weapons.
+		;(function()
+			local AuraBox = InvTab:AddLeftGroupbox('Apply aura to all')
+			local autofill = getgenv().SB2OwnedAutofill
+			if not (AuraBox and type(autofill) == 'function') then
+				return
+			end
+			local busy = false
+			local function myInventory()
+				local profiles = game:GetService('ReplicatedStorage'):FindFirstChild('Profiles')
+				local prof = profiles and profiles:FindFirstChild(game:GetService('Players').LocalPlayer.Name)
+				return prof and prof:FindFirstChild('Inventory')
+			end
+			local function exactOwned(text)
+				local raw = tostring(text or ''):gsub('^%s+', ''):gsub('%s+$', '')
+				if raw == '' then
+					return nil
+				end
+				local low = raw:lower()
+				for _, item in ipairs((myInventory() or Instance.new('Folder')):GetChildren()) do
+					if item.Name:lower() == low then
+						return item.Name
+					end
+				end
+				return nil
+			end
+
+			AuraBox:AddLabel('Pick a weapon and an aura you own, then put that aura on every copy of the weapon.')
+			autofill(AuraBox, 'AuraAllWeaponName', 'AuraAllWeaponMatch', 'Weapon', {
+				Text = 'Weapon name',
+				Default = '',
+				Placeholder = 'Type a few letters…',
+				Finished = false,
+				ClearTextOnFocus = false,
+				AllowEmpty = true,
+			})
+			autofill(AuraBox, 'AuraAllAuraName', 'AuraAllAuraMatch', 'Skin', {
+				Text = 'Aura name',
+				Default = '',
+				Placeholder = 'Type a few letters…',
+				Finished = false,
+				ClearTextOnFocus = false,
+				AllowEmpty = true,
+			})
+			AuraBox:AddToggle('AuraAllReplace', {
+				Text = 'Replace other auras',
+				Default = true,
+				Tooltip = 'On: copies wearing a different aura get this one too. Off: only copies with no aura.',
+			})
+			AuraBox:AddButton('Apply aura to all copies', function()
+				if busy then
+					Library:Notify('Already applying auras', 3)
+					return
+				end
+				local weapon = exactOwned(Options.AuraAllWeaponName and Options.AuraAllWeaponName.Value)
+				local auraName = exactOwned(Options.AuraAllAuraName and Options.AuraAllAuraName.Value)
+				if not weapon then
+					Library:Notify('Pick a weapon you own from Matches', 4)
+					return
+				end
+				if not auraName then
+					Library:Notify('Pick an aura you own from Matches', 4)
+					return
+				end
+				local inv = myInventory()
+				local fn = game:GetService('ReplicatedStorage'):FindFirstChild('Function')
+				if not (inv and fn) then
+					Library:Notify('Inventory or Equipment remote not loaded', 4)
+					return
+				end
+				local aura
+				for _, item in ipairs(inv:GetChildren()) do
+					if item.Name == auraName then
+						aura = item
+						break
+					end
+				end
+				local replace = not Toggles.AuraAllReplace or Toggles.AuraAllReplace.Value ~= false
+				local pending, already, skipped = {}, 0, 0
+				for _, item in ipairs(inv:GetChildren()) do
+					if item.Name == weapon then
+						local skin = item:FindFirstChild('Skin')
+						local cur = skin and skin.Value or ''
+						if cur == auraName then
+							already += 1
+						elseif cur ~= '' and not replace then
+							skipped += 1
+						else
+							pending[#pending + 1] = item
+						end
+					end
+				end
+				if #pending == 0 then
+					Library:Notify(('Nothing to do: %d already have %s, %d have another aura'):format(already, auraName, skipped), 5)
+					return
+				end
+				busy = true
+				task.spawn(function()
+					local done, failed = 0, 0
+					for _, item in ipairs(pending) do
+						local ok = pcall(function()
+							fn:InvokeServer('Equipment', { 'ApplySkin', aura, item })
+						end)
+						local skin = item:FindFirstChild('Skin')
+						if ok and skin and skin.Value == auraName then
+							done += 1
+						else
+							-- the server can take a moment to write the Skin value
+							task.wait(0.3)
+							skin = item:FindFirstChild('Skin')
+							if skin and skin.Value == auraName then
+								done += 1
+							else
+								failed += 1
+							end
+						end
+						task.wait(0.05)
+					end
+					busy = false
+					Library:Notify(('%s on %d %s (%d already had it, %d skipped, %d failed)'):format(auraName, done, weapon, already, skipped, failed), 6)
+				end)
+			end)
+		end)()
 
 		-- Equip presets: save the 6 equip slots (item IDs) into renamable slots and load them
 		-- back with the game's own Equipment remote. Vanities/auras live on the item itself
@@ -25256,28 +25765,7 @@ local ok, err = pcall(function()
 			refreshInfo()
 		end
 
-		-- Blessing reroll panel (PlayerTools/BlessReroll.lua) without going to the shrine.
-		local BlessBox = InvTab:AddLeftGroupbox('Blessing reroll')
-		do
-			BlessBox:AddLabel('Opens the auto-reroll panel without the shrine menu. Auto-accept is a toggle on the panel.', true)
-			BlessBox:AddButton('Open / close panel', function()
-				local fn = getgenv().SB2BlessRerollToggle
-				if type(fn) ~= 'function' then
-					pcall(function()
-						local f = loadstring(readfile('PlayerTools/BlessReroll.lua'), '=BlessReroll')
-						if f then
-							f()
-						end
-					end)
-					fn = getgenv().SB2BlessRerollToggle
-				end
-				if type(fn) == 'function' then
-					fn()
-				else
-					Library:Notify('BlessReroll.lua did not load', 4)
-				end
-			end)
-		end
+		-- Blessing reroll panel: its button now lives in the Stations box.
 
 		-- Weapon visual modifier (held CharacterItems tools — client view only).
 		local WeaponModBox = InvTab:AddRightGroupbox('Weapon modifier')
@@ -28446,6 +28934,25 @@ local ok, err = pcall(function()
 			-- Same forge UI, "Wave Defense" section (Sentinel's Embrace + Corrupted Bursts).
 			openUiStation('openCrystalForge', 'Wave defense forge', 'Wave Defense')
 		end)
+		-- Blessing reroll panel (PlayerTools/BlessReroll.lua) without going to the shrine.
+		-- Auto-accept is a toggle on the panel itself.
+		StationsBox:AddButton('Open blessing reroll', function()
+			local fn = getgenv().SB2BlessRerollToggle
+			if type(fn) ~= 'function' then
+				pcall(function()
+					local f = loadstring(readfile('PlayerTools/BlessReroll.lua'), '=BlessReroll')
+					if f then
+						f()
+					end
+				end)
+				fn = getgenv().SB2BlessRerollToggle
+			end
+			if type(fn) == 'function' then
+				fn()
+			else
+				Library:Notify('BlessReroll.lua did not load', 4)
+			end
+		end)
 		-- Auto craft Tribute Upgrade Crystals (2 Legendary each) via the crystal forge recipe.
 		;(function()
 			local RS = game:GetService('ReplicatedStorage')
@@ -28642,9 +29149,42 @@ local ok, err = pcall(function()
 					Library:Notify('Inventory lag fix off (stock inventory)', 4)
 				end
 			end)
+
+			-- PlayerTools/InventoryScrollKeep.lua: reopen the inventory where you left it scrolled.
+			local function iskApi()
+				local s = getgenv().SB2InvScrollKeep
+				if type(s) ~= 'table' and isfile and isfile('PlayerTools/InventoryScrollKeep.lua') then
+					pcall(function()
+						local fn = (loadstring or load)(readfile('PlayerTools/InventoryScrollKeep.lua'), '=InventoryScrollKeep')
+						if fn then
+							fn()
+						end
+					end)
+					s = getgenv().SB2InvScrollKeep
+				end
+				return type(s) == 'table' and type(s.set) == 'function' and s or nil
+			end
+			InvMenuBox:AddToggle('InventoryScrollKeep', {
+				Text = 'Keep scroll position',
+				Default = true,
+				Tooltip = 'The inventory reopens where you left it instead of jumping back to the top.',
+			}):OnChanged(function(v)
+				local s = iskApi()
+				if s then
+					s.set(v == true)
+				elseif v then
+					Library:Notify('InventoryScrollKeep.lua not found in PlayerTools.', 4)
+				end
+			end)
+			task.defer(function()
+				local s = iskApi()
+				if s and Toggles.InventoryScrollKeep then
+					s.set(Toggles.InventoryScrollKeep.Value == true)
+				end
+			end)
 		end
 
-		local UpgradeBox = InvTab:AddLeftGroupbox('Remote upgrade')
+		local UpgradeBox = InvTab:AddLeftGroupbox('Remote upgrade / dismantle')
 		assert(UpgradeBox, 'Remote upgrade groupbox nil')
 
 		local UPGRADE_MAX = {
@@ -28895,6 +29435,7 @@ local ok, err = pcall(function()
 			return nil
 		end
 
+		UpgradeBox:AddLabel('Upgrade', { Header = true })
 		UpgradeBox:AddInput('RemoteUpgradeQuery', {
 			Text = 'Name contains',
 			Default = '',
@@ -29436,7 +29977,8 @@ local ok, err = pcall(function()
 			end)
 		end)
 
-		local DismantleBox = InvTab:AddLeftGroupbox('Remote dismantle')
+		local DismantleBox = UpgradeBox -- merged into one section with Remote upgrade
+		DismantleBox:AddLabel('Dismantle', { Header = true })
 		assert(DismantleBox, 'Remote dismantle groupbox nil')
 
 		local DISMANTLE_TYPES = {
@@ -33683,6 +34225,7 @@ local ok, err = pcall(function()
 			end
 		end
 	end)
+
 
 	-- Equip PNGs (PlayerTools/EquipPng.lua): saves each equipped item's icon to PlayerTools/EquipPNGs.
 	pcall(function()

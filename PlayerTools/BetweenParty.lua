@@ -1592,9 +1592,13 @@ return function(env)
 		end)
 	end
 
-	-- Follow friend's party was removed from the menu; it stays off.
+	-- Follow friend's party (back in the menu): toggle value, or the saved setting before the menu exists.
 	local function followEnabled()
-		return false
+		local t = env.Toggles and env.Toggles.BetweenFollowFriend
+		if type(t) == 'table' then
+			return t.Value == true
+		end
+		return followCfg.on == true
 	end
 	-- Auto difficulty: Normal until you hold N Normal Shards, then Hard (Hard needs no keys).
 	-- Drops back to Normal by itself if you spend the shards below N.
@@ -2295,6 +2299,16 @@ return function(env)
 						continue
 					end
 				end
+				-- Follow friend's party is on and a friend's party is up: let Follow join it instead
+				-- of making our own (the two used to fight over which party you're in).
+				if LocalPlayer:GetAttribute('PartyID') == nil and followEnabled() then
+					local okF, fp = pcall(findFriendParty)
+					if okF and fp then
+						floorSince = nil
+						acStatus("friend's party up - Follow joins it")
+						continue
+					end
+				end
 				if LocalPlayer:GetAttribute('PartyID') ~= nil then
 					-- Host: keep it Public unless the Private party toggle is on (same as AutoBetween).
 					local priv = T and T.BetweenPrivate
@@ -2402,6 +2416,31 @@ return function(env)
 			end
 		end)
 	end
+
+	WdBox:AddToggle('BetweenFollowFriend', {
+		Text = "Follow friend's party",
+		Default = followCfg.on == true,
+		Tooltip = "Joins a friend's Between party whenever there is one (lobby or mid-run) and waits while you're with them. Friends = your PlayerTools whitelist plus the names below. No friend party in the lobby for 1 minute: starts your own run on the Between difficulty. Saved in PlayerTools/between_follow.json.",
+	}):OnChanged(function(v)
+		followCfg.on = v == true
+		follow.noFriendSince = nil
+		saveFollowCfg()
+	end)
+
+	WdBox:AddInput('BetweenFollowNames', {
+		Text = 'Follow these players',
+		Default = followCfg.names,
+		Placeholder = 'extra usernames, comma separated (whitelist always counts)',
+		Finished = true,
+		ClearTextOnFocus = false,
+		AllowEmpty = true,
+		Callback = function(v)
+			followCfg.names = tostring(v or '')
+			saveFollowCfg()
+		end,
+	})
+
+	followLabel = WdBox:AddLabel('Follow: ' .. follow.status)
 
 	WdBox:AddToggle('BetweenAutoDifficulty', {
 		Text = 'Auto difficulty (Elite → Hard)',
