@@ -7,7 +7,7 @@
 -- No target in range = the game's normal behaviour.
 -- getgenv().SB2MeteorAimOff() restores the original handler.
 -- getgenv().SB2MeteorAimLog = true writes each cast to PlayerTools/_meteor_log.txt.
-local MODULE = 'meteor-aim-v15-hover'
+local MODULE = 'meteor-aim-v18d-lowlift'
 local g = getgenv()
 if type(g.SB2MeteorAimOff) == 'function' then
 	pcall(g.SB2MeteorAimOff)
@@ -282,6 +282,71 @@ g.SB2HitAimPoint = function(mob, root)
 	return rp
 end
 
+-- v16 pitch search (see faceGunTarget). Returns a tilt in degrees, or nil for normal mobs.
+g.SB2GunPitchMemo = type(g.SB2GunPitchMemo) == 'table' and g.SB2GunPitchMemo or {}
+local SWEEP = { 0, -10, 10, -20, 20, -30, 30, -40 } -- around the start angle
+local search = nil
+g.SB2GunPitchSearch = function(mob, hrp)
+	if g.SB2GunPitchSweep == false or not hasNoVisibleBody(mob) then
+		return nil
+	end
+	local now = os.clock()
+	local s = search
+	if not s or s.mob ~= mob or now - s.lastCall > 1.5 then
+		local start = tonumber(g.SB2GunPitchMemo[mob.Name]) or 45
+		s = { mob = mob, start = start, step = 1, stepAt = now, lock = nil, lockHitAt = 0, hist = {}, seen = now }
+		search = s
+	end
+	s.lastCall = now
+	-- my hits since last frame (numbers popping on me are damage I took: skip those)
+	local root = mobRoot(mob)
+	local rp = root and root.Position
+	for i = #recentHits, 1, -1 do
+		local h = recentHits[i]
+		if h.t <= s.seen then
+			break
+		end
+		if (h.p - hrp.Position).Magnitude > 6 and (not rp or Vector3.new(h.p.X - rp.X, 0, h.p.Z - rp.Z).Magnitude < 60) then
+			-- the shot left ~0.2s before its number came back: use the tilt from then
+			local used
+			for j = #s.hist, 1, -1 do
+				used = s.hist[j].p
+				if s.hist[j].t <= h.t - 0.2 then
+					break
+				end
+			end
+			if used then
+				if not s.lock then
+					s.lock = used
+					g.SB2GunPitchMemo[mob.Name] = used
+					print(('[MeteorAim] gun angle found for %s: %.0f deg'):format(mob.Name, used))
+				end
+				s.lockHitAt = now
+			end
+		end
+	end
+	s.seen = now
+	local p
+	if s.lock and now - s.lockHitAt < 1.2 then
+		p = s.lock
+	else
+		if s.lock then
+			-- stopped hitting: search again around the last good angle
+			s.start, s.lock, s.step, s.stepAt = s.lock, nil, 1, now
+		end
+		if now - s.stepAt > 0.35 then
+			s.step = s.step % #SWEEP + 1
+			s.stepAt = now
+		end
+		p = math.clamp(s.start + SWEEP[s.step], 5, 80)
+	end
+	s.hist[#s.hist + 1] = { t = now, p = p }
+	if #s.hist > 90 then
+		table.remove(s.hist, 1)
+	end
+	return p
+end
+
 local function gunTarget(hrp)
 	local mobs = workspace:FindFirstChild('Mobs')
 	if not mobs or not hrp then
@@ -334,6 +399,40 @@ local function faceGunTarget(target)
 		dir = (flatU * horiz + Vector3.new(0, off.Y, 0)).Unit
 		-- v14: full pitch everywhere; the ragdoll this caused on the ground is blocked during the
 		-- gun burst instead (see startHold / endHold).
+		-- v16: a mob with no visible body here (Aeganatos) gives no real aim point: the root part
+		-- sits ~35 up, so aiming at it shot over the boss (74 deg, 0 hits). Sweep the tilt and lock
+		-- the angle that produces my damage numbers; remember it per mob for the next cast.
+		-- v18: Aeganatos' root part IS its hitbox: a 17x77x13 box from the floor up. Shoot at the
+		-- point of that box nearest to me (at my height = nearly level). Test-cast the bullet ray
+		-- (25 studs from my center); only if it can't reach the box fall back to the sweep.
+		local direct = false
+		if hasNoVisibleBody(target) and g.SB2GunBoxAim ~= false then
+			-- v18b: level shots hit the client box low down but never counted on the server; hits only
+			-- counted when the bullet struck it 5-8 studs above me. Aim at the face ~10 up.
+			local lp = r.CFrame:PointToObjectSpace(hrp.Position + Vector3.new(0, tonumber(g.SB2GunBoxAimUp) or 10, 0))
+			local hs = r.Size / 2
+			local inset = 0.8
+			local near = r.CFrame:PointToWorldSpace(Vector3.new(
+				math.clamp(lp.X, -hs.X + inset, hs.X - inset),
+				math.clamp(lp.Y, -hs.Y + inset, hs.Y - inset),
+				math.clamp(lp.Z, -hs.Z + inset, hs.Z - inset)))
+			local toward = near - hrp.Position
+			if toward.Magnitude > 0.5 and toward.Magnitude < 24 then
+				local rp = RaycastParams.new()
+				rp.FilterType = Enum.RaycastFilterType.Exclude
+				rp.FilterDescendantsInstances = { char }
+				local hit = workspace:Raycast(hrp.Position, toward.Unit * 25, rp)
+				if hit and hit.Instance:IsDescendantOf(target) then
+					dir = toward.Unit
+					direct = true
+				end
+			end
+		end
+		local p = (not direct) and g.SB2GunPitchSearch and g.SB2GunPitchSearch(target, hrp)
+		if p then
+			local rad = math.rad(p)
+			dir = (flatU * math.cos(rad) + Vector3.new(0, math.sin(rad), 0)).Unit
+		end
 	end
 	pcall(function()
 		hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + dir)
@@ -500,7 +599,27 @@ local function holdGunFacing(target, sec)
 			ap.Mode = Enum.PositionAlignmentMode.OneAttachment
 			ap.Attachment0 = att
 			ap.RigidityEnabled = true
-			ap.Position = hrp.Position -- held in place (no lift: other players would see it)
+			-- v17: gun bullets are a 25-stud ray from the root part's CENTER. Some arenas have a
+			-- surface just above that center when you stand (Castle Arena 'Hollow Cylinder', 0.5 up):
+			-- every bullet hit it and landed at your feet; jumping cleared it. Lift only as far as the
+			-- surface over your center needs (+0.6), max 3 studs; 0 on open ground.
+			local lift = 0
+			local rp = RaycastParams.new()
+			rp.FilterType = Enum.RaycastFilterType.Exclude
+			local ex = { char }
+			local ci = workspace:FindFirstChild('CharacterItems')
+			if ci then
+				ex[#ex + 1] = ci
+			end
+			rp.FilterDescendantsInstances = ex
+			-- cast UP from the center: bullets hit faces from below (the arena bowl's bottom face
+			-- only blocks rays coming up; a ray from above passes it)
+			local up = workspace:Raycast(hrp.Position, Vector3.new(0, 2.4, 0), rp)
+			if up then
+				lift = math.clamp(up.Position.Y + (tonumber(g.SB2GunLiftMargin) or 0.05) - hrp.Position.Y, 0, 3)
+			end
+			h.lift = lift
+			ap.Position = hrp.Position + Vector3.new(0, lift, 0)
 			ap.Parent = hrp
 			h.hover = ap
 			h.prevPlatform = hum.PlatformStand
