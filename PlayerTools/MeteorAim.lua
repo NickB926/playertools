@@ -7,7 +7,7 @@
 -- No target in range = the game's normal behaviour.
 -- getgenv().SB2MeteorAimOff() restores the original handler.
 -- getgenv().SB2MeteorAimLog = true writes each cast to PlayerTools/_meteor_log.txt.
-local MODULE = 'meteor-aim-v9-gunalign'
+local MODULE = 'meteor-aim-v15-hover'
 local g = getgenv()
 if type(g.SB2MeteorAimOff) == 'function' then
 	pcall(g.SB2MeteorAimOff)
@@ -221,6 +221,67 @@ local GUN_RANGE = 150
 local GUN_CHANNEL = { ['Summon Pistol'] = 1.6, ['Summon Rifle'] = 3.2, ['Summon Minigun'] = 3.2 }
 g.SB2GunAimOriginals = type(g.SB2GunAimOriginals) == 'table' and g.SB2GunAimOriginals or {}
 
+-- Where my hits land: the game sends a 'Damage Text' graphic at each hit position. Keep the
+-- last ~3s of them and match them to a mob by flat distance to its root part.
+local recentHits = {}
+if g.SB2HitAimConn then
+	pcall(function()
+		g.SB2HitAimConn:Disconnect()
+	end)
+end
+g.SB2HitAimConn = ReplicatedStorage.Event.OnClientEvent:Connect(function(kind, data)
+	if kind == 'Graphics' and type(data) == 'table' and data[1] == 'Damage Text'
+		and type(data[2]) == 'table' and typeof(data[2].Position) == 'Vector3' then
+		recentHits[#recentHits + 1] = { p = data[2].Position, t = os.clock() }
+		if #recentHits > 80 then
+			table.remove(recentHits, 1)
+		end
+	end
+end)
+-- Only for mobs whose body never loaded on this client (every part invisible, e.g. Aeganatos):
+-- normal mobs keep aiming at their root part (damage numbers also pop on you when you get hit).
+local invisCache = setmetatable({}, { __mode = 'k' })
+local function hasNoVisibleBody(mob)
+	local c = invisCache[mob]
+	if c and os.clock() - c.at < 2 then
+		return c.v
+	end
+	local v = true
+	for _, d in ipairs(mob:GetDescendants()) do
+		if d:IsA('BasePart') and d.Transparency < 0.95 then
+			v = false
+			break
+		end
+	end
+	invisCache[mob] = { v = v, at = os.clock() }
+	return v
+end
+g.SB2HitAimPoint = function(mob, root)
+	root = root or mobRoot(mob)
+	if not root then
+		return nil
+	end
+	if not hasNoVisibleBody(mob) then
+		return root.Position
+	end
+	local now, sum, n = os.clock(), Vector3.zero, 0
+	local rp = root.Position
+	for i = #recentHits, 1, -1 do
+		local h = recentHits[i]
+		if now - h.t > 3 then
+			break
+		end
+		if Vector3.new(h.p.X - rp.X, 0, h.p.Z - rp.Z).Magnitude < 60 and math.abs(h.p.Y - rp.Y) < 120 then
+			sum += h.p
+			n += 1
+		end
+	end
+	if n >= 2 then
+		return sum / n
+	end
+	return rp
+end
+
 local function gunTarget(hrp)
 	local mobs = workspace:FindFirstChild('Mobs')
 	if not mobs or not hrp then
@@ -257,7 +318,9 @@ local function faceGunTarget(target)
 	if not r then
 		return nil
 	end
-	local off = r.Position - hrp.Position
+	-- v10: aim where my hits on this mob actually land (some bosses, e.g. Aeganatos, keep their
+	-- root part well away from the body), falling back to the root part.
+	local off = (g.SB2HitAimPoint and g.SB2HitAimPoint(target, r) or r.Position) - hrp.Position
 	local flat = Vector3.new(off.X, 0, off.Z)
 	-- v7: guns fire along your full facing, so pitch down/up at the mob (you float over them).
 	-- Directly below: keep the current heading and cap the tilt at ~85 deg so lookAt stays valid.
@@ -269,6 +332,8 @@ local function faceGunTarget(target)
 	if g.SB2GunAimPitch ~= false then
 		local horiz = math.max(flat.Magnitude, math.abs(off.Y) * 0.09)
 		dir = (flatU * horiz + Vector3.new(0, off.Y, 0)).Unit
+		-- v14: full pitch everywhere; the ragdoll this caused on the ground is blocked during the
+		-- gun burst instead (see startHold / endHold).
 	end
 	pcall(function()
 		hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + dir)
@@ -370,10 +435,36 @@ local function endHold()
 	pcall(function()
 		RunService:UnbindFromRenderStep('SB2GunAimHold')
 	end)
+	if h.hover then
+		pcall(function()
+			h.hover:Destroy()
+		end)
+	end
 	if h.hum and h.hum.Parent then
 		h.hum.AutoRotate = (h.prevAuto ~= false)
+		if h.hover then
+			h.hum.PlatformStand = (h.prevPlatform == true)
+			-- stand back up straight
+			pcall(function()
+				local hrp = h.hum.Parent:FindFirstChild('HumanoidRootPart')
+				local lk = hrp.CFrame.LookVector
+				local flat = Vector3.new(lk.X, 0, lk.Z)
+				if flat.Magnitude > 0.05 then
+					hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flat.Unit)
+				end
+				h.hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end)
+		end
+		-- v14: give ragdoll / falling down back
+		for st, was in pairs(h.prevStates or {}) do
+			pcall(function()
+				h.hum:SetStateEnabled(st, was)
+			end)
+		end
 	end
 end
+-- States that knock you over; off for the length of a gun burst.
+local NO_RAGDOLL = { Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll, Enum.HumanoidStateType.Physics }
 local function holdGunFacing(target, sec)
 	gunHoldToken += 1
 	local char = LocalPlayer.Character
@@ -389,7 +480,39 @@ local function holdGunFacing(target, sec)
 	if not hum then
 		return
 	end
-	local h = { target = target, stopAt = os.clock() + sec, hum = hum, prevAuto = hum.AutoRotate }
+	local h = { target = target, stopAt = os.clock() + sec, hum = hum, prevAuto = hum.AutoRotate, prevStates = {} }
+	-- v14: no ragdoll while the gun turns / tilts you
+	for _, st in ipairs(NO_RAGDOLL) do
+		pcall(function()
+			h.prevStates[st] = hum:GetStateEnabled(st)
+			hum:SetStateEnabled(st, false)
+		end)
+	end
+	-- v15: standing on the ground, the floor and the Humanoid's balance fight the tilt (you tip
+	-- over and the server sees a flatter aim). Hold you in place, still, with the Humanoid's
+	-- own control off for the burst: the tilt then works like it does mid-air. No jumping.
+	pcall(function()
+		local hrp = char:FindFirstChild('HumanoidRootPart')
+		local att = hrp and (hrp:FindFirstChild('RootAttachment') or hrp:FindFirstChildWhichIsA('Attachment'))
+		if hrp and att and hum.FloorMaterial ~= Enum.Material.Air and g.SB2GunAimHover ~= false then
+			local ap = Instance.new('AlignPosition')
+			ap.Name = 'SB2GunAimHover'
+			ap.Mode = Enum.PositionAlignmentMode.OneAttachment
+			ap.Attachment0 = att
+			ap.RigidityEnabled = true
+			ap.Position = hrp.Position -- held in place (no lift: other players would see it)
+			ap.Parent = hrp
+			h.hover = ap
+			h.prevPlatform = hum.PlatformStand
+			hum.PlatformStand = true
+		end
+	end)
+	pcall(function()
+		local s = hum:GetState()
+		if s == Enum.HumanoidStateType.FallingDown or s == Enum.HumanoidStateType.Ragdoll then
+			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end
+	end)
 	hold = h
 	publishHoldDir((faceGunTarget(target)))
 	hum.AutoRotate = false

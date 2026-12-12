@@ -1,6 +1,6 @@
 {
-    "version":  "1.0.53",
-    "message":  "Trick or Treat works for everyone; stops when a non-whitelisted player joins",
+    "version":  "1.0.54",
+    "message":  "Dodge v86 (stops sky bouncing when the server snaps you down), freeze timers, no lag on weapon equip, faster weapon recorder, kill-req tracer",
     "files":  [
                   "PlayerTools/Ataraxia.iy",
                   "PlayerTools/AtaraxiaLibrary.lua",
@@ -14,6 +14,7 @@
                   "PlayerTools/BetweenParty.lua",
                   "PlayerTools/BlessReroll.lua",
                   "PlayerTools/BossFxLite.lua",
+                  "PlayerTools/CandyCurrency.lua",
                   "PlayerTools/CCI.iy",
                   "PlayerTools/ChatStickBottom.lua",
                   "PlayerTools/CheaterWatch.iy",
@@ -25,6 +26,7 @@
                   "PlayerTools/EmpressWings.lua",
                   "PlayerTools/EquipPng.lua",
                   "PlayerTools/ForgeTools.pre-pickaxe.lua",
+                  "PlayerTools/FreezeTimers.lua",
                   "PlayerTools/HellfireAura.lua",
                   "PlayerTools/HideAngelWings.lua",
                   "PlayerTools/HideSkills.lua",
@@ -110,5 +112,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261211042142"
+    "build":  "20261212031648"
 }

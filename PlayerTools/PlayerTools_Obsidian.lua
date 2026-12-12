@@ -1348,6 +1348,8 @@ end)
 getgenv().SB2DiveFarmOn = false
 
 local ok, err = pcall(function()
+	-- Top-level settings/state live in one table: Luau allows only 200 locals per function.
+	local PT = {}
 	if not game:IsLoaded() then
 		game.Loaded:Wait()
 	end
@@ -1365,20 +1367,20 @@ local ok, err = pcall(function()
 		end
 		return tostring(v)
 	end
-	local SB2_GAME_ID = '212154879'
+	PT.SB2_GAME_ID = '212154879'
 	-- Wave Defense is its own universe (GameId 8460001097), place 121252145396212.
-	local EXTRA_LAUNCH_PLACE_IDS = {
+	PT.EXTRA_LAUNCH_PLACE_IDS = {
 		['121252145396212'] = true,
 		['2724077776'] = true, -- F1: Catacombs
 	}
-	local EXTRA_LAUNCH_GAME_IDS = {
-		[SB2_GAME_ID] = true,
+	PT.EXTRA_LAUNCH_GAME_IDS = {
+		[PT.SB2_GAME_ID] = true,
 		['8460001097'] = true,
 	}
 	local function isAllowedSb2Session()
 		local placeId = idStr(game.PlaceId)
 		local gameId = idStr(game.GameId)
-		if EXTRA_LAUNCH_PLACE_IDS[placeId] or EXTRA_LAUNCH_GAME_IDS[gameId] then
+		if PT.EXTRA_LAUNCH_PLACE_IDS[placeId] or PT.EXTRA_LAUNCH_GAME_IDS[gameId] then
 			return true
 		end
 		local rs = game:GetService('ReplicatedStorage')
@@ -1445,19 +1447,19 @@ local ok, err = pcall(function()
 	end
 	getgenv().SB2IsWaveDefenseHubLobby = isWaveDefenseHubLobby
 	local wdMode = workspace:GetAttribute('WaveDefenseMode')
-	local nextPlace = readWorkspaceNextPlaceId()
+	PT.nextPlace = readWorkspaceNextPlaceId()
 	getgenv().SB2WaveDefensePlace = idStr(game.PlaceId) == '121252145396212'
 		or idStr(game.GameId) == '8460001097'
 		or (type(wdMode) == 'string' and wdMode ~= '')
-		or nextPlace == 540240728
+		or PT.nextPlace == 540240728
 		or workspace:FindFirstChild('NextPlaceId') ~= nil
 
 	-- Launch allowlist = ReplicatedStorage.Database.Locations (dynamic: events/future floors
 	-- included automatically). Login hub is not a Locations playable place.
-	local LOGIN_PLACE_ID = 659222129
+	PT.LOGIN_PLACE_ID = 659222129
 	local function mergeExtraLaunchPlaces(ids)
 		ids = type(ids) == 'table' and ids or {}
-		for pid in pairs(EXTRA_LAUNCH_PLACE_IDS) do
+		for pid in pairs(PT.EXTRA_LAUNCH_PLACE_IDS) do
 			ids[pid] = true
 			local n = tonumber(pid)
 			if n then
@@ -1510,9 +1512,9 @@ local ok, err = pcall(function()
 		return ids
 	end
 
-	local locationIds = refreshLocationsPlaceIds()
-	local onListedPlace = type(locationIds) == 'table' and locationIds[game.PlaceId] == true
-	if game.PlaceId == LOGIN_PLACE_ID and not onListedPlace then
+	PT.locationIds = refreshLocationsPlaceIds()
+	PT.onListedPlace = type(PT.locationIds) == 'table' and PT.locationIds[game.PlaceId] == true
+	if game.PlaceId == PT.LOGIN_PLACE_ID and not PT.onListedPlace then
 		pcall(function()
 			game:GetService('ReplicatedStorage'):WaitForChild('Function'):InvokeServer('Login')
 		end)
@@ -1522,12 +1524,12 @@ local ok, err = pcall(function()
 	end
 	-- Any Database.Locations id (Arcadia, story, events like Undershroud, rotating, …) is allowed.
 	-- If Locations hasn't loaded yet, still allow non-login SB2 places so event floors aren't blocked.
-	if next(locationIds) ~= nil and not onListedPlace and game.PlaceId ~= LOGIN_PLACE_ID then
+	if next(PT.locationIds) ~= nil and not PT.onListedPlace and game.PlaceId ~= PT.LOGIN_PLACE_ID then
 		-- Rare: brand-new place before Locations module updates — still allow under SB2 GameId.
 		warn('[PlayerTools] PlaceId ' .. tostring(game.PlaceId) .. ' not in Database.Locations yet — launching anyway (SB2)')
 	end
 
-	local WORKSPACE_SCRIPT = 'PlayerTools/PlayerTools_Obsidian.lua'
+	PT.WORKSPACE_SCRIPT = 'PlayerTools/PlayerTools_Obsidian.lua'
 	local function cacheAndMirrorSource()
 		local src
 		if type(readfile) == 'function' then
@@ -1555,7 +1557,7 @@ local ok, err = pcall(function()
 						pcall(makefolder, 'PlayerTools')
 					end
 				end
-				pcall(writefile, WORKSPACE_SCRIPT, src)
+				pcall(writefile, PT.WORKSPACE_SCRIPT, src)
 				-- PlayerTools.lua is the entry shim; never mirror over it.
 			end
 		end
@@ -1614,7 +1616,7 @@ local ok, err = pcall(function()
 		return nil
 	end
 
-	local queueTeleport = (type(queueteleport) == 'function' and queueteleport)
+	PT.queueTeleport = (type(queueteleport) == 'function' and queueteleport)
 		or (type(queue_on_teleport) == 'function' and queue_on_teleport)
 		or (type(queueonteleport) == 'function' and queueonteleport)
 		or (getgenv() and type(getgenv().queueteleport) == 'function' and getgenv().queueteleport)
@@ -1622,7 +1624,7 @@ local ok, err = pcall(function()
 	-- Soft-first: reparent + refresh across floor hops. Full rebuild only after
 	-- retries, and never while another stub/load is already rebuilding (avoids
 	-- load→unload flash from stacked KeepPlayerTools + armTeleport stubs).
-	local TELEPORT_STUB =
+	PT.TELEPORT_STUB =
 		"pcall(function() local p=(isfile and isfile('PlayerTools/JoinLogsEarly.lua') and 'PlayerTools/JoinLogsEarly.lua') or (isfile and isfile('PlayerTools/JoinLogs.iy') and 'PlayerTools/JoinLogs.iy') or (isfile and isfile('JoinLogs.iy') and 'JoinLogs.iy'); if p then local fn=(loadstring or load)(readfile(p),p); if fn then fn() end end end);"
 		.. "if isfile and isfile('PlayerTools/manual_unload') then local ok,b=pcall(readfile,'PlayerTools/manual_unload'); if ok and tostring(b)=='true' then return end end;"
 		.. "if getgenv().SB2PlayerToolsManualUnload then return end;"
@@ -1688,7 +1690,7 @@ local ok, err = pcall(function()
 		if typeof(first) == 'Instance' and first:IsA('Player') and first ~= LocalPlayer then
 			return
 		end
-		if not queueTeleport then
+		if not PT.queueTeleport then
 			return
 		end
 		if isUnloadBlocked() then
@@ -1719,7 +1721,7 @@ local ok, err = pcall(function()
 		end
 
 		pcall(cacheAndMirrorSource)
-		local okArm, armErr = pcall(queueTeleport, TELEPORT_STUB)
+		local okArm, armErr = pcall(PT.queueTeleport, PT.TELEPORT_STUB)
 		if not okArm then
 			warn('[PlayerTools] queueteleport failed: ' .. tostring(armErr))
 		end
@@ -1738,7 +1740,7 @@ local ok, err = pcall(function()
 		getgenv().SB2PlayerToolsArmTeleport = nil
 	end
 
-	if queueTeleport then
+	if PT.queueTeleport then
 		armKeepPlayerTools()
 		local conns = {}
 		pcall(function()
@@ -1882,15 +1884,15 @@ local ok, err = pcall(function()
 			pcall(writefile, 'PlayerTools/manual_unload', 'true')
 		end
 		-- Overwrite teleport queue so a prior stub cannot revive this script.
-		if queueTeleport then
-			pcall(queueTeleport, "if true then return end")
+		if PT.queueTeleport then
+			pcall(PT.queueTeleport, "if true then return end")
 		end
 	end
 
 	-- Session loader (PlayerGui.Gui) can hang. Stuck-load rejoin is owned by
 	-- Infinite Yield plugin StuckLoadRejoin.iy (same checks, 30s default).
 	-- PlayerTools only syncs the toggle / sidecar + forwards manual rejoin.
-	local LoadSkip = (function()
+	PT.LoadSkip = (function()
 		local PATH = joinPath(CONFIG.ConfigFolder, 'autoskip_load')
 
 		local function fileOn()
@@ -1992,21 +1994,21 @@ local ok, err = pcall(function()
 			end,
 		}
 	end)()
-	getgenv().SB2ForceFinishLoad = getgenv().SB2ForceFinishLoad or LoadSkip.rejoin
-	getgenv().SB2LoadOverlayUp = getgenv().SB2LoadOverlayUp or LoadSkip.overlayUp
+	getgenv().SB2ForceFinishLoad = getgenv().SB2ForceFinishLoad or PT.LoadSkip.rejoin
+	getgenv().SB2LoadOverlayUp = getgenv().SB2LoadOverlayUp or PT.LoadSkip.overlayUp
 	getgenv().SB2LoadStuckSecs = getgenv().SB2LoadStuckSecs or 15
 
-	local Character = LocalPlayer.Character
-	if not Character then
+	PT.Character = LocalPlayer.Character
+	if not PT.Character then
 		local deadline = os.clock() + 12
-		while not Character and os.clock() < deadline do
-			Character = LocalPlayer.Character
-			if Character then
+		while not PT.Character and os.clock() < deadline do
+			PT.Character = LocalPlayer.Character
+			if PT.Character then
 				break
 			end
 			task.wait(0.15)
 		end
-		Character = Character or LocalPlayer.Character
+		PT.Character = PT.Character or LocalPlayer.Character
 	end
 	local Camera = workspace.CurrentCamera
 	if not Camera then
@@ -2057,7 +2059,7 @@ local ok, err = pcall(function()
 	end
 
 	local function inGameplayWorld()
-		if LoadSkip and LoadSkip.overlayUp and LoadSkip.overlayUp() then
+		if PT.LoadSkip and PT.LoadSkip.overlayUp and PT.LoadSkip.overlayUp() then
 			return false
 		end
 		if titleMenuVisible() then
@@ -2674,48 +2676,48 @@ local ok, err = pcall(function()
 			cachedMyChar, cachedMyCharAt = lpChar, now
 			return lpChar
 		end
-		if characterModelAlive(Character) then
-			cachedMyChar, cachedMyCharAt = Character, now
-			return Character
+		if characterModelAlive(PT.Character) then
+			cachedMyChar, cachedMyCharAt = PT.Character, now
+			return PT.Character
 		end
 		cachedMyChar, cachedMyCharAt = nil, now
 		return nil
 	end
 
 	local PhysicsService = game:GetService('PhysicsService')
-	local ANCHOR_NOCLIP_ATTR = 'SB2AnchorCol'
-	local ANCHOR_COLGROUP_ATTR = 'SB2PrevColGroup'
+	PT.ANCHOR_NOCLIP_ATTR = 'SB2AnchorCol'
+	PT.ANCHOR_COLGROUP_ATTR = 'SB2PrevColGroup'
 	-- SB2 already has HelperMob: collides with Default (floor), NOT Players/Mobs/MobHitbox.
 	-- Client cannot edit the collision matrix (server-only), but CAN assign parts to this group.
-	local ANCHOR_GHOST_GROUP = 'HelperMob'
+	PT.ANCHOR_GHOST_GROUP = 'HelperMob'
 	local function ghostPartForAnchor(part, enabled)
 		if not part or not part:IsA('BasePart') then
 			return
 		end
 		if enabled then
-			if part:GetAttribute(ANCHOR_COLGROUP_ATTR) == nil then
-				part:SetAttribute(ANCHOR_COLGROUP_ATTR, part.CollisionGroup)
+			if part:GetAttribute(PT.ANCHOR_COLGROUP_ATTR) == nil then
+				part:SetAttribute(PT.ANCHOR_COLGROUP_ATTR, part.CollisionGroup)
 			end
-			if part.CollisionGroup ~= ANCHOR_GHOST_GROUP then
+			if part.CollisionGroup ~= PT.ANCHOR_GHOST_GROUP then
 				pcall(function()
-					part.CollisionGroup = ANCHOR_GHOST_GROUP
+					part.CollisionGroup = PT.ANCHOR_GHOST_GROUP
 				end)
 			end
 			-- Keep CanCollide so floor (Default) still works via HelperMob matrix.
-			if part:GetAttribute(ANCHOR_NOCLIP_ATTR) == nil then
-				part:SetAttribute(ANCHOR_NOCLIP_ATTR, part.CanCollide == true)
+			if part:GetAttribute(PT.ANCHOR_NOCLIP_ATTR) == nil then
+				part:SetAttribute(PT.ANCHOR_NOCLIP_ATTR, part.CanCollide == true)
 			end
 			if not part.CanCollide then
 				part.CanCollide = true
 			end
 		else
-			local prevG = part:GetAttribute(ANCHOR_COLGROUP_ATTR)
+			local prevG = part:GetAttribute(PT.ANCHOR_COLGROUP_ATTR)
 			if prevG ~= nil then
 				pcall(function()
 					part.CollisionGroup = tostring(prevG)
 				end)
-				part:SetAttribute(ANCHOR_COLGROUP_ATTR, nil)
-			elseif part.CollisionGroup == ANCHOR_GHOST_GROUP
+				part:SetAttribute(PT.ANCHOR_COLGROUP_ATTR, nil)
+			elseif part.CollisionGroup == PT.ANCHOR_GHOST_GROUP
 				or part.CollisionGroup == 'NoCollision'
 				or part.CollisionGroup == 'MobsNoCollision'
 			then
@@ -2723,10 +2725,10 @@ local ok, err = pcall(function()
 					part.CollisionGroup = 'Players'
 				end)
 			end
-			local was = part:GetAttribute(ANCHOR_NOCLIP_ATTR)
+			local was = part:GetAttribute(PT.ANCHOR_NOCLIP_ATTR)
 			if was ~= nil then
 				part.CanCollide = was == true
-				part:SetAttribute(ANCHOR_NOCLIP_ATTR, nil)
+				part:SetAttribute(PT.ANCHOR_NOCLIP_ATTR, nil)
 			end
 		end
 	end
@@ -2742,15 +2744,15 @@ local ok, err = pcall(function()
 					-- cannot push the Default-group Handle when the body is HelperMob.
 					if part.Name == 'RightGrip' or part.Name == 'LeftGrip' then
 						if enabled then
-							if part:GetAttribute(ANCHOR_NOCLIP_ATTR) == nil then
-								part:SetAttribute(ANCHOR_NOCLIP_ATTR, part.CanCollide == true)
+							if part:GetAttribute(PT.ANCHOR_NOCLIP_ATTR) == nil then
+								part:SetAttribute(PT.ANCHOR_NOCLIP_ATTR, part.CanCollide == true)
 							end
 							part.CanCollide = false
 						else
-							local was = part:GetAttribute(ANCHOR_NOCLIP_ATTR)
+							local was = part:GetAttribute(PT.ANCHOR_NOCLIP_ATTR)
 							if was ~= nil then
 								part.CanCollide = was == true
-								part:SetAttribute(ANCHOR_NOCLIP_ATTR, nil)
+								part:SetAttribute(PT.ANCHOR_NOCLIP_ATTR, nil)
 							end
 						end
 					else
@@ -2768,18 +2770,18 @@ local ok, err = pcall(function()
 			end
 			for _, part in ipairs(mine:GetDescendants()) do
 				if part:IsA('BasePart') then
-					local prevG = part:GetAttribute(ANCHOR_COLGROUP_ATTR)
+					local prevG = part:GetAttribute(PT.ANCHOR_COLGROUP_ATTR)
 					if prevG ~= nil then
 						pcall(function()
 							part.CollisionGroup = tostring(prevG)
 						end)
-						part:SetAttribute(ANCHOR_COLGROUP_ATTR, nil)
-					elseif part.CollisionGroup == ANCHOR_GHOST_GROUP then
+						part:SetAttribute(PT.ANCHOR_COLGROUP_ATTR, nil)
+					elseif part.CollisionGroup == PT.ANCHOR_GHOST_GROUP then
 						pcall(function()
 							part.CollisionGroup = 'Default'
 						end)
 					end
-					part:SetAttribute(ANCHOR_NOCLIP_ATTR, nil)
+					part:SetAttribute(PT.ANCHOR_NOCLIP_ATTR, nil)
 				end
 			end
 		end)
@@ -2788,7 +2790,7 @@ local ok, err = pcall(function()
 		if type(getgenv().SB2DbgFling) == 'function' then
 			pcall(getgenv().SB2DbgFling, 'I', 'setAnchorPlayerNoclip', 'anchor_body_only_ghost', {
 				enabled = enabled == true,
-				group = ANCHOR_GHOST_GROUP,
+				group = PT.ANCHOR_GHOST_GROUP,
 			})
 		end
 		-- #endregion
@@ -2838,9 +2840,9 @@ local ok, err = pcall(function()
 	-- Hard Anchored + local PivotTo desyncs server position → 0 damage.
 	-- Soft lock: Anchored=false so TPs replicate; zero velocity + snap-back
 	-- kills mob pushes / CTF yeets without freezing replication.
-	local ANCHOR_PUSH_SNAP = 2.5 -- studs off lock before snap-back (not every frame)
-	local ANCHOR_REPLICATE_SEC = 0.65 -- unanchored settle after TP so server gets CFrame
-	local ANCHOR_GHOST_REFRESH = 1.25 -- seconds between full HelperMob rescans
+	PT.ANCHOR_PUSH_SNAP = 2.5 -- studs off lock before snap-back (not every frame)
+	PT.ANCHOR_REPLICATE_SEC = 0.65 -- unanchored settle after TP so server gets CFrame
+	PT.ANCHOR_GHOST_REFRESH = 1.25 -- seconds between full HelperMob rescans
 
 	local function anchorReplicating()
 		return os.clock() < (tonumber(getgenv().SB2AnchorReplicateUntil) or 0)
@@ -2853,7 +2855,7 @@ local ok, err = pcall(function()
 	end
 
 	local function beginAnchorReplicate(seconds)
-		seconds = tonumber(seconds) or ANCHOR_REPLICATE_SEC
+		seconds = tonumber(seconds) or PT.ANCHOR_REPLICATE_SEC
 		local untilT = os.clock() + math.max(0.2, seconds)
 		local prev = tonumber(getgenv().SB2AnchorReplicateUntil) or 0
 		if untilT > prev then
@@ -2871,8 +2873,8 @@ local ok, err = pcall(function()
 		end
 		local now = os.clock()
 		local last = tonumber(getgenv().SB2AnchorGhostAt) or 0
-		local groupOk = hrp and hrp.CollisionGroup == ANCHOR_GHOST_GROUP
-		if not force and groupOk and (now - last) < ANCHOR_GHOST_REFRESH then
+		local groupOk = hrp and hrp.CollisionGroup == PT.ANCHOR_GHOST_GROUP
+		if not force and groupOk and (now - last) < PT.ANCHOR_GHOST_REFRESH then
 			return
 		end
 		getgenv().SB2AnchorGhostAt = now
@@ -2914,7 +2916,7 @@ local ok, err = pcall(function()
 		if opts.skipSnap then
 			return
 		end
-		if dist > ANCHOR_PUSH_SNAP then
+		if dist > PT.ANCHOR_PUSH_SNAP then
 			if model and model.PivotTo then
 				model:PivotTo(lock)
 			else
@@ -2958,7 +2960,7 @@ local ok, err = pcall(function()
 		if untilT > prev then
 			getgenv().SB2AnchorHoldUntil = untilT
 		end
-		beginAnchorReplicate(math.min(seconds, ANCHOR_REPLICATE_SEC + 0.15))
+		beginAnchorReplicate(math.min(seconds, PT.ANCHOR_REPLICATE_SEC + 0.15))
 		local model = getMyCharacterModel() or LocalPlayer.Character
 		if not model then
 			return
@@ -3096,7 +3098,7 @@ local ok, err = pcall(function()
 		getgenv().SB2TpPinActive = true
 		getgenv().SB2TpPinCFrame = cf
 		setAnchorLockCF(cf)
-		beginAnchorReplicate(math.max(seconds, ANCHOR_REPLICATE_SEC))
+		beginAnchorReplicate(math.max(seconds, PT.ANCHOR_REPLICATE_SEC))
 		local gen = (tonumber(getgenv().SB2TpPinGen) or 0) + 1
 		getgenv().SB2TpPinGen = gen
 		local untilT = os.clock() + math.max(0.25, seconds)
@@ -3352,11 +3354,11 @@ local ok, err = pcall(function()
 		end)
 	end)
 
-	local lastStreamRequestAt = 0
-	local lastMapGoneNotifyAt = 0
-	local mapGoneSince = nil
-	local mapGoneReloadTried = false
-	local ESSENTIAL_WORKSPACE = {
+	PT.lastStreamRequestAt = 0
+	PT.lastMapGoneNotifyAt = 0
+	PT.mapGoneSince = nil
+	PT.mapGoneReloadTried = false
+	PT.ESSENTIAL_WORKSPACE = {
 		Camera = true,
 		Terrain = true,
 		Characters = true,
@@ -3364,7 +3366,7 @@ local ok, err = pcall(function()
 		['AntiFall-Maze'] = true,
 	}
 	-- Game death FX — not map. Ignore in delete logs / hollow checks.
-	local IGNORE_WORKSPACE_NAMES = {
+	PT.IGNORE_WORKSPACE_NAMES = {
 		ResetEffect = true,
 		HighlightModel = true,
 		Camera = true,
@@ -3394,7 +3396,7 @@ local ok, err = pcall(function()
 	local function mapLooksGone()
 		local extra = 0
 		for _, child in ipairs(workspace:GetChildren()) do
-			if not ESSENTIAL_WORKSPACE[child.Name] and not IGNORE_WORKSPACE_NAMES[child.Name] then
+			if not PT.ESSENTIAL_WORKSPACE[child.Name] and not PT.IGNORE_WORKSPACE_NAMES[child.Name] then
 				extra += 1
 				if extra >= 2 then
 					return false
@@ -3432,7 +3434,7 @@ local ok, err = pcall(function()
 		local lastDeleteLogAt = 0
 		getgenv().SB2WsDeleteLogConn = safeConnect(workspace.ChildRemoved, function(child)
 			local name = child and child.Name or '?'
-			if IGNORE_WORKSPACE_NAMES[name] then
+			if PT.IGNORE_WORKSPACE_NAMES[name] then
 				return
 			end
 			-- Throttle disk writes — stream storms used to hitch from writefile spam.
@@ -3488,7 +3490,7 @@ local ok, err = pcall(function()
 	-- (visual void: sky + a few mobs, cam/char still "fine").
 	local function requestStreamAround(char, force)
 		local now = os.clock()
-		if not force and (now - lastStreamRequestAt) < 1.25 then
+		if not force and (now - PT.lastStreamRequestAt) < 1.25 then
 			return false
 		end
 		local model = char or getMyCharacterModel() or LocalPlayer.Character
@@ -3496,7 +3498,7 @@ local ok, err = pcall(function()
 		if not hrp then
 			return false
 		end
-		lastStreamRequestAt = now
+		PT.lastStreamRequestAt = now
 		lockReplicationFocus(model)
 		local ok = pcall(function()
 			LocalPlayer:RequestStreamAroundAsync(hrp.Position, mapLooksGone() and 30 or 12)
@@ -3564,8 +3566,8 @@ local ok, err = pcall(function()
 
 	-- High-air farms (saurus Y≈2343) are naturally sparse — absolute part counts lie.
 	-- Track a rolling peak and only treat sudden collapse near ground/spawn as unload.
-	local streamDensityPeak = 0
-	local streamDensityPeakAt = 0
+	PT.streamDensityPeak = 0
+	PT.streamDensityPeakAt = 0
 	local function worldLooksUnloaded(char)
 		if mapLooksGone() then
 			return true
@@ -3581,22 +3583,22 @@ local ok, err = pcall(function()
 			return false
 		end
 		local now = os.clock()
-		if n >= streamDensityPeak or (now - streamDensityPeakAt) > 20 then
-			streamDensityPeak = n
-			streamDensityPeakAt = now
-		elseif n > streamDensityPeak * 0.6 then
-			streamDensityPeak = math.max(streamDensityPeak * 0.92, n)
-			streamDensityPeakAt = now
+		if n >= PT.streamDensityPeak or (now - PT.streamDensityPeakAt) > 20 then
+			PT.streamDensityPeak = n
+			PT.streamDensityPeakAt = now
+		elseif n > PT.streamDensityPeak * 0.6 then
+			PT.streamDensityPeak = math.max(PT.streamDensityPeak * 0.92, n)
+			PT.streamDensityPeakAt = now
 		end
 		-- High sky farms: ignore absolute sparsity (platform + mobs only).
 		if pos.Y > 800 then
-			return streamDensityPeak >= 12 and n <= 2
+			return PT.streamDensityPeak >= 12 and n <= 2
 		end
 		-- Ground/spawn: empty bubble or sudden collapse from a loaded peak.
 		if n < 18 then
 			return true
 		end
-		return streamDensityPeak >= 60 and n < (streamDensityPeak * 0.22)
+		return PT.streamDensityPeak >= 60 and n < (PT.streamDensityPeak * 0.22)
 	end
 
 	local function restoreLocalSpectateView()
@@ -3795,23 +3797,23 @@ local ok, err = pcall(function()
 		return false
 	end
 
-	local Profiles = game:GetService('ReplicatedStorage'):WaitForChild('Profiles', 25)
-	local Profile = Profiles
-		and (Profiles:FindFirstChild(LocalPlayer.Name) or Profiles:WaitForChild(LocalPlayer.Name, 8))
+	PT.Profiles = game:GetService('ReplicatedStorage'):WaitForChild('Profiles', 25)
+	PT.Profile = PT.Profiles
+		and (PT.Profiles:FindFirstChild(LocalPlayer.Name) or PT.Profiles:WaitForChild(LocalPlayer.Name, 8))
 
 	local function getLiveProfile()
-		if Profile and Profile.Parent then
-			return Profile
+		if PT.Profile and PT.Profile.Parent then
+			return PT.Profile
 		end
 		local folder = game:GetService('ReplicatedStorage'):FindFirstChild('Profiles')
 		if not folder then
 			return nil
 		end
-		Profile = folder:FindFirstChild(LocalPlayer.Name) or folder:FindFirstChild(tostring(LocalPlayer.UserId))
-		return Profile
+		PT.Profile = folder:FindFirstChild(LocalPlayer.Name) or folder:FindFirstChild(tostring(LocalPlayer.UserId))
+		return PT.Profile
 	end
 
-	local getExecutorName = function()
+	PT.getExecutorName = function()
 		local fn = type(identifyexecutor) == 'function' and identifyexecutor
 			or type(getexecutorname) == 'function' and getexecutorname
 		if fn then
@@ -3823,8 +3825,8 @@ local ok, err = pcall(function()
 		return 'Unknown'
 	end
 
-	local RequiredServices = (function()
-		if getExecutorName() == 'Xeno' then
+	PT.RequiredServices = (function()
+		if PT.getExecutorName() == 'Xeno' then
 			notify('Player Tools', 'Xeno is not supported')
 			return nil
 		end
@@ -3896,14 +3898,14 @@ local ok, err = pcall(function()
 
 		return nil
 	end)()
-	getgenv().SB2RequiredServices = RequiredServices
-	if not RequiredServices then
+	getgenv().SB2RequiredServices = PT.RequiredServices
+	if not PT.RequiredServices then
 		task.spawn(function()
 			for _ = 1, 25 do
 				task.wait(1)
 				local loaded = getgenv().SB2CardinalServices
 				if type(loaded) == 'table' and loaded.UI then
-					RequiredServices = loaded
+					PT.RequiredServices = loaded
 					getgenv().SB2RequiredServices = loaded
 					pcall(function()
 						local fn = getgenv().SB2InstallCurseSelfDamageBlock
@@ -3917,7 +3919,7 @@ local ok, err = pcall(function()
 		end)
 	end
 
-	local isDead = function(entity)
+	PT.isDead = function(entity)
 		if not (entity and entity.Parent) then
 			return true
 		end
@@ -3942,7 +3944,7 @@ local ok, err = pcall(function()
 		return false
 	end
 
-	local httpGet = function(url)
+	PT.httpGet = function(url)
 		local request = (syn and syn.request)
 			or (http and http.request)
 			or http_request
@@ -3957,7 +3959,7 @@ local ok, err = pcall(function()
 
 	-- Ataraxia chrome only — no Obsidian Library.lua download / cache fallback.
 	getgenv().SB2UseAtaraxiaLib = true
-	local librarySource
+	PT.librarySource = nil
 	do
 		local ataPath = nil
 		for _, path in ipairs({ 'PlayerTools/AtaraxiaLibrary.lua', 'AtaraxiaLibrary.lua' }) do
@@ -3973,16 +3975,16 @@ local ok, err = pcall(function()
 		if not okA or type(ataSrc) ~= 'string' or #ataSrc < 500 or not ataSrc:find('CreateWindow', 1, true) then
 			error('[PlayerTools] AtaraxiaLibrary.lua invalid or unreadable: ' .. tostring(ataSrc), 0)
 		end
-		librarySource = ataSrc
+		PT.librarySource = ataSrc
 		warn('[PlayerTools] using AtaraxiaLibrary (custom chrome)')
 	end
 
-	local libraryFunc = compile(librarySource)
-	assert(libraryFunc, 'AtaraxiaLibrary.lua failed to compile')
+	PT.libraryFunc = compile(PT.librarySource)
+	assert(PT.libraryFunc, 'AtaraxiaLibrary.lua failed to compile')
 
 	-- Force a fresh library instance so AutoFarm can run beside us.
 	getgenv().Library = nil
-	local Library = libraryFunc()
+	local Library = PT.libraryFunc()
 	assert(Library and Library.CreateWindow, 'Ataraxia library failed to initialize')
 	assert(Library.Backend == 'Ataraxia', 'Expected Ataraxia Backend, got ' .. tostring(Library.Backend))
 	do
@@ -4332,7 +4334,7 @@ local ok, err = pcall(function()
 		return okVal and value == true
 	end
 
-	local resolveWindowIcon = function(icon)
+	PT.resolveWindowIcon = function(icon)
 		if icon == nil then
 			return nil
 		end
@@ -4356,7 +4358,7 @@ local ok, err = pcall(function()
 		return ('rbxthumb://type=Asset&id=%d&w=150&h=150'):format(assetId)
 	end
 
-	local applyTitleIcon = function(iconUri)
+	PT.applyTitleIcon = function(iconUri)
 		if not iconUri then
 			return
 		end
@@ -4381,7 +4383,7 @@ local ok, err = pcall(function()
 		end
 	end
 
-	local windowIcon = resolveWindowIcon(CONFIG.Icon)
+	PT.windowIcon = PT.resolveWindowIcon(CONFIG.Icon)
 	local windowWidth, windowHeight = 300, 260
 	if CONFIG.WindowSize then
 		windowWidth = CONFIG.WindowSize.X.Offset
@@ -4393,17 +4395,17 @@ local ok, err = pcall(function()
 		Library.OriginalMinSize = minSize
 		Library.MinSize = minSize
 	end)
-	local paddingX = CONFIG.WindowPaddingX or 12
-	local paddingY = CONFIG.WindowPaddingY or 60
-	local windowSize = UDim2.fromOffset(windowWidth, windowHeight)
-	local defaultWindowPosition = UDim2.new(0.5, -math.floor(windowWidth / 2), 0.5, -math.floor(windowHeight / 2))
-	local windowPosition = defaultWindowPosition
+	PT.paddingX = CONFIG.WindowPaddingX or 12
+	PT.paddingY = CONFIG.WindowPaddingY or 60
+	PT.windowSize = UDim2.fromOffset(windowWidth, windowHeight)
+	PT.defaultWindowPosition = UDim2.new(0.5, -math.floor(windowWidth / 2), 0.5, -math.floor(windowHeight / 2))
+	PT.windowPosition = PT.defaultWindowPosition
 
-	local POSITION_PATH = joinPath(CONFIG.ConfigFolder, 'window_position')
-	local encodeUDim2 = function(u)
+	PT.POSITION_PATH = joinPath(CONFIG.ConfigFolder, 'window_position')
+	PT.encodeUDim2 = function(u)
 		return ('%s,%s,%s,%s'):format(u.X.Scale, u.X.Offset, u.Y.Scale, u.Y.Offset)
 	end
-	local decodeUDim2 = function(raw)
+	PT.decodeUDim2 = function(raw)
 		if type(raw) ~= 'string' then
 			return nil
 		end
@@ -4416,7 +4418,7 @@ local ok, err = pcall(function()
 	end
 
 	-- Reject positions that would place the window fully off-screen.
-	local isPositionOnScreen = function(pos)
+	PT.isPositionOnScreen = function(pos)
 		if typeof(pos) ~= 'UDim2' then
 			return false
 		end
@@ -4437,30 +4439,30 @@ local ok, err = pcall(function()
 		return true
 	end
 
-	local loadSavedWindowPosition = function()
+	PT.loadSavedWindowPosition = function()
 		if type(isfile) ~= 'function' or type(readfile) ~= 'function' then
 			return nil
 		end
-		local okExists, exists = pcall(isfile, POSITION_PATH)
+		local okExists, exists = pcall(isfile, PT.POSITION_PATH)
 		if not (okExists and exists) then
 			return nil
 		end
-		local okRead, body = pcall(readfile, POSITION_PATH)
+		local okRead, body = pcall(readfile, PT.POSITION_PATH)
 		if not okRead then
 			return nil
 		end
-		local pos = decodeUDim2(body)
-		if pos and not isPositionOnScreen(pos) then
+		local pos = PT.decodeUDim2(body)
+		if pos and not PT.isPositionOnScreen(pos) then
 			warn('[PlayerTools] saved window was off-screen — resetting')
 			return nil
 		end
 		return pos
 	end
-	local saveWindowPosition = function(pos)
+	PT.saveWindowPosition = function(pos)
 		if type(writefile) ~= 'function' then
 			return
 		end
-		if not isPositionOnScreen(pos) then
+		if not PT.isPositionOnScreen(pos) then
 			return
 		end
 		local folder = CONFIG.ConfigFolder
@@ -4469,22 +4471,22 @@ local ok, err = pcall(function()
 				pcall(makefolder, folder)
 			end
 		end
-		pcall(writefile, POSITION_PATH, encodeUDim2(pos))
+		pcall(writefile, PT.POSITION_PATH, PT.encodeUDim2(pos))
 	end
 
-	local savedPos = loadSavedWindowPosition()
-	if savedPos then
-		windowPosition = savedPos
+	PT.savedPos = PT.loadSavedWindowPosition()
+	if PT.savedPos then
+		PT.windowPosition = PT.savedPos
 	end
 
-	local windowInfo = {
+	PT.windowInfo = {
 		Title = CONFIG.Title,
 		Footer = CONFIG.Footer,
 		Folder = 'PlayerTools',
-		Icon = windowIcon,
-		Size = windowSize,
+		Icon = PT.windowIcon,
+		Size = PT.windowSize,
 		MinSize = minSize,
-		Position = windowPosition,
+		Position = PT.windowPosition,
 		ShowCustomCursor = false, -- Obsidian + crosshair on top of OS mouse
 		Resizable = true,
 		-- Library Settings (Script + Profiles). SaveManager stays the disk backend.
@@ -4494,8 +4496,8 @@ local ok, err = pcall(function()
 			end
 		end,
 	}
-	local Window = Library:CreateWindow(windowInfo)
-	assert(Window, 'CreateWindow returned nil')
+	PT.Window = Library:CreateWindow(PT.windowInfo)
+	assert(PT.Window, 'CreateWindow returned nil')
 
 	-- #region agent log
 	pcall(function()
@@ -4504,7 +4506,7 @@ local ok, err = pcall(function()
 			hypothesisId = 'UI2',
 			location = 'PlayerTools_Obsidian.lua:CreateWindow',
 			message = 'window created',
-			data = { hasWindow = Window ~= nil },
+			data = { hasWindow = PT.Window ~= nil },
 			timestamp = os.time() * 1000,
 		})
 		getgenv().SB2LoadCK = getgenv().SB2LoadCK or {}
@@ -4765,8 +4767,8 @@ local ok, err = pcall(function()
 		end
 		if Library.Backend == 'Ataraxia' then
 			-- Default open size (unchanged). MinSize must stay below this so the grip can shrink.
-			local w = math.max(880, windowSize.X.Offset)
-			local h = math.max(560, windowSize.Y.Offset)
+			local w = math.max(880, PT.windowSize.X.Offset)
+			local h = math.max(560, PT.windowSize.Y.Offset)
 			main.Size = UDim2.fromOffset(w, h)
 			Library.DefaultSize = Vector2.new(w, h)
 			local floor = minSize * (Library.DPIScale or 1)
@@ -4774,7 +4776,7 @@ local ok, err = pcall(function()
 			Library.OriginalMinSize = floor
 			return
 		end
-		main.Size = windowSize
+		main.Size = PT.windowSize
 	end)
 	-- Kill any cursor frames already created before the flag applied.
 	pcall(function()
@@ -4793,7 +4795,7 @@ local ok, err = pcall(function()
 		end
 	end)
 
-	local forceShowWindow = function(resetPos)
+	PT.forceShowWindow = function(resetPos)
 		pcall(repairObsidianTabCanvas)
 		pcall(function()
 			if Library.Unloaded then
@@ -4816,9 +4818,9 @@ local ok, err = pcall(function()
 			end)
 			if main then
 				main.Visible = true
-				if resetPos or not isPositionOnScreen(main.Position) then
-					main.Position = defaultWindowPosition
-					saveWindowPosition(defaultWindowPosition)
+				if resetPos or not PT.isPositionOnScreen(main.Position) then
+					main.Position = PT.defaultWindowPosition
+					PT.saveWindowPosition(PT.defaultWindowPosition)
 				end
 			end
 			-- #region agent log
@@ -4899,7 +4901,7 @@ local ok, err = pcall(function()
 			end
 		end)
 	end
-	getgenv().SB2ForceShowPlayerTools = forceShowWindow
+	getgenv().SB2ForceShowPlayerTools = PT.forceShowWindow
 
 	-- Same as pressing the menu keybind (Home): hide UI, do not Unload.
 	-- DEV copy only: NickB926 keeps the menu; alts still hide.
@@ -4953,16 +4955,16 @@ local ok, err = pcall(function()
 		end
 	end
 
-	local HIDE_MENU_FILE = joinPath(CONFIG.ConfigFolder, '_hide_menu')
-	local HIDE_MENU_FILE_ALT = 'PlayerTools/_hide_menu'
-	local TILE_NOW_FILE = joinPath(CONFIG.ConfigFolder, '_tile_now')
+	PT.HIDE_MENU_FILE = joinPath(CONFIG.ConfigFolder, '_hide_menu')
+	PT.HIDE_MENU_FILE_ALT = 'PlayerTools/_hide_menu'
+	PT.TILE_NOW_FILE = joinPath(CONFIG.ConfigFolder, '_tile_now')
 	getgenv().SB2HideMenuLast = getgenv().SB2HideMenuLast or ''
 
 	local function readHideStamp()
 		if type(readfile) ~= 'function' then
 			return nil
 		end
-		for _, path in ipairs({ HIDE_MENU_FILE, HIDE_MENU_FILE_ALT }) do
+		for _, path in ipairs({ PT.HIDE_MENU_FILE, PT.HIDE_MENU_FILE_ALT }) do
 			local okExists, exists = pcall(function()
 				return type(isfile) == 'function' and isfile(path)
 			end)
@@ -5009,8 +5011,8 @@ local ok, err = pcall(function()
 		local stamp = tostring(os.clock()) .. ':' .. tostring(math.random(1, 1e9))
 		getgenv().SB2HideMenuLast = stamp
 		if type(writefile) == 'function' then
-			pcall(writefile, HIDE_MENU_FILE, stamp)
-			pcall(writefile, HIDE_MENU_FILE_ALT, stamp)
+			pcall(writefile, PT.HIDE_MENU_FILE, stamp)
+			pcall(writefile, PT.HIDE_MENU_FILE_ALT, stamp)
 		end
 		-- Self-hide still goes through SB2HidePlayerToolsMenu (DEV main no-ops).
 		if type(getgenv().SB2HidePlayerToolsMenu) == 'function' then
@@ -5038,7 +5040,7 @@ local ok, err = pcall(function()
 		end
 		if type(writefile) == 'function' then
 			-- Workspace + scripts paths so the Windows watcher sees either.
-			pcall(writefile, TILE_NOW_FILE, stamp)
+			pcall(writefile, PT.TILE_NOW_FILE, stamp)
 			pcall(writefile, 'PlayerTools/_tile_now', stamp)
 			if altsOnly then
 				pcall(writefile, joinPath(CONFIG.ConfigFolder, '_tile_alts_only'), stamp)
@@ -5069,7 +5071,7 @@ local ok, err = pcall(function()
 				local grace = os.clock() < (tonumber(getgenv().SB2MenuHopGraceUntil) or 0)
 				if grace and getgenv().SB2MenuWantOpen == true and after ~= true then
 					-- Something closed us during floor hop — pin back open.
-					pcall(forceShowWindow, false)
+					pcall(PT.forceShowWindow, false)
 				elseif not grace then
 					getgenv().SB2MenuWantOpen = after
 				end
@@ -5086,17 +5088,17 @@ local ok, err = pcall(function()
 		if not main then
 			return
 		end
-		if not isPositionOnScreen(windowPosition) then
-			windowPosition = defaultWindowPosition
+		if not PT.isPositionOnScreen(PT.windowPosition) then
+			PT.windowPosition = PT.defaultWindowPosition
 		end
-		main.Position = windowPosition
+		main.Position = PT.windowPosition
 		local saveToken = 0
 		main:GetPropertyChangedSignal('Position'):Connect(function()
 			saveToken += 1
 			local token = saveToken
 			task.delay(0.2, function()
 				if token == saveToken and main and main.Parent then
-					saveWindowPosition(main.Position)
+					PT.saveWindowPosition(main.Position)
 				end
 			end)
 		end)
@@ -5106,7 +5108,7 @@ local ok, err = pcall(function()
 		getgenv().SB2MenuHopGraceUntil = os.clock() + 20
 		getgenv().SB2UiKeeperQuietUntil = os.clock() + 12
 		getgenv().SB2MenuWantOpen = true
-		forceShowWindow(true)
+		PT.forceShowWindow(true)
 	end)
 
 	-- If ScreenGui gets unparented, put it back immediately (don't wait on protect_gui).
@@ -5136,7 +5138,7 @@ local ok, err = pcall(function()
 				if typeof(gui) == 'Instance' then
 					pcall(ensurePlayerToolsGuiParent, gui)
 					if gui.Parent then
-						pcall(forceShowWindow, false)
+						pcall(PT.forceShowWindow, false)
 					end
 				end
 				return
@@ -5254,7 +5256,7 @@ local ok, err = pcall(function()
 								getgenv().SB2PlayerTools = true
 								getgenv().SB2PlayerToolsGui = gui
 								getgenv().SB2UiOrphanFails = 0
-								pcall(forceShowWindow, false)
+								pcall(PT.forceShowWindow, false)
 								return
 							end
 							task.wait(0.2)
@@ -5332,7 +5334,7 @@ local ok, err = pcall(function()
 							main.Visible = true
 						end
 					end)
-					pcall(forceShowWindow, false)
+					pcall(PT.forceShowWindow, false)
 					if type(getgenv().SB2RefreshAllDropdownDisplays) == 'function' then
 						task.defer(getgenv().SB2RefreshAllDropdownDisplays)
 					end
@@ -5346,7 +5348,7 @@ local ok, err = pcall(function()
 						getgenv().SB2PlayerTools = true
 						getgenv().SB2PlayerToolsGui = gui
 						getgenv().SB2UiOrphanFails = 0
-						pcall(forceShowWindow, false)
+						pcall(PT.forceShowWindow, false)
 					else
 						tryRelaunch('ScreenGui orphaned after floor hop')
 					end
@@ -5406,7 +5408,7 @@ local ok, err = pcall(function()
 					if typeof(g2) == 'Instance' and g2.Parent then
 						getgenv().SB2PlayerTools = true
 						getgenv().SB2UiOrphanFails = 0
-						pcall(forceShowWindow, false)
+						pcall(PT.forceShowWindow, false)
 					end
 				end)
 			end
@@ -5419,7 +5421,7 @@ local ok, err = pcall(function()
 
 	task.spawn(function()
 		for _ = 1, 10 do
-			if applyTitleIcon(windowIcon) then
+			if PT.applyTitleIcon(PT.windowIcon) then
 				break
 			end
 			task.wait(0.1)
@@ -5444,13 +5446,13 @@ local ok, err = pcall(function()
 	end)
 	-- #endregion
 
-	local HomeTab = Window:AddTab('Home', 'home')
-	local HomeBox = HomeTab:AddLeftGroupbox('Ataraxia')
-	assert(HomeBox, 'Home groupbox nil')
+	PT.HomeTab = PT.Window:AddTab('Home', 'home')
+	PT.HomeBox = PT.HomeTab:AddLeftGroupbox('Ataraxia')
+	assert(PT.HomeBox, 'Home groupbox nil')
 
-	local PlayersTab = Window:AddTab('Players', 'users')
-	local PlayersBox = PlayersTab:AddLeftGroupbox('Players')
-	assert(PlayersBox, 'AddLeftGroupbox returned nil')
+	PT.PlayersTab = PT.Window:AddTab('Players', 'users')
+	PT.PlayersBox = PT.PlayersTab:AddLeftGroupbox('Players')
+	assert(PT.PlayersBox, 'AddLeftGroupbox returned nil')
 
 	-- #region agent log
 	pcall(function()
@@ -5459,18 +5461,18 @@ local ok, err = pcall(function()
 	end)
 	-- #endregion
 
-	local selectedPlayer
-	local selectedProfileName
-	local spectateTargetName = nil -- locked username while Spectate / Spectate (stream) is on
+	PT.selectedPlayer = nil
+	PT.selectedProfileName = nil
+	PT.spectateTargetName = nil -- locked username while Spectate / Spectate (stream) is on
 	getgenv().SB2SpectateTargetName = nil
 
-	local getProfilesFolder = function()
-		if Profiles and Profiles.Parent then
-			return Profiles
+	PT.getProfilesFolder = function()
+		if PT.Profiles and PT.Profiles.Parent then
+			return PT.Profiles
 		end
 		local folder = game:GetService('ReplicatedStorage'):FindFirstChild('Profiles')
 		if folder then
-			Profiles = folder
+			PT.Profiles = folder
 		end
 		return folder
 	end
@@ -5478,7 +5480,7 @@ local ok, err = pcall(function()
 	-- Session-only leftover Profiles. Live folder wins; leavers stay listed
 	-- with stats / kills. Inventory is not cloned on leave (10k+ items hitch).
 	-- Wiped when you leave or hop — never written to disk.
-	local profileMem = (function()
+	PT.profileMem = (function()
 		local function store()
 			local env = getgenv()
 			local job = tostring(game.JobId or '')
@@ -5501,7 +5503,7 @@ local ok, err = pcall(function()
 		end
 
 		local function liveInFolder(name)
-			local folder = getProfilesFolder()
+			local folder = PT.getProfilesFolder()
 			if not folder or type(name) ~= 'string' then
 				return nil
 			end
@@ -5635,7 +5637,7 @@ local ok, err = pcall(function()
 			if typeof(snap) == 'Instance' then
 				pcall(snap.Destroy, snap)
 			end
-			local folder = getProfilesFolder()
+			local folder = PT.getProfilesFolder()
 			if folder then
 				for _, child in ipairs(folder:GetChildren()) do
 					if child.Name == name and isSnap(child) then
@@ -5657,7 +5659,7 @@ local ok, err = pcall(function()
 			if typeof(snap) == 'Instance' then
 				return snap
 			end
-			local folder = getProfilesFolder()
+			local folder = PT.getProfilesFolder()
 			if folder then
 				for _, child in ipairs(folder:GetChildren()) do
 					if child.Name == name and isSnap(child) then
@@ -5677,7 +5679,7 @@ local ok, err = pcall(function()
 					names[#names + 1] = name
 				end
 			end
-			local folder = getProfilesFolder()
+			local folder = PT.getProfilesFolder()
 			if folder then
 				for _, child in ipairs(folder:GetChildren()) do
 					if isSnap(child) and not seen[child.Name] and not liveInFolder(child.Name) then
@@ -5742,9 +5744,9 @@ local ok, err = pcall(function()
 			wipe = wipe,
 		}
 	end)()
-	getgenv().SB2KeepLeftover = profileMem.keepLeftover
+	getgenv().SB2KeepLeftover = PT.profileMem.keepLeftover
 
-	local resolveProfileName = function(value)
+	PT.resolveProfileName = function(value)
 		if type(value) == 'string' and value ~= '' then
 			return value
 		end
@@ -5761,39 +5763,39 @@ local ok, err = pcall(function()
 		return nil
 	end
 
-	local resolvePlayerInstance = function(value)
+	PT.resolvePlayerInstance = function(value)
 		if typeof(value) == 'Instance' and value:IsA('Player') then
 			return value
 		end
-		local name = resolveProfileName(value)
+		local name = PT.resolveProfileName(value)
 		if name then
 			return Players:FindFirstChild(name) or Players:FindFirstChild(name:match('^([^%s]+)'))
 		end
 		return nil
 	end
 
-	local getSelectedProfileName = function()
+	PT.getSelectedProfileName = function()
 		-- Prefer live dropdown Value — cached selectedPlayer was sticking spectate
 		-- on the previous pick when the list UI changed.
-		if type(spectateTargetName) == 'string' and spectateTargetName ~= ''
+		if type(PT.spectateTargetName) == 'string' and PT.spectateTargetName ~= ''
 			and (isToggleOn('ViewPlayer') or isToggleOn('ViewPlayerStream'))
 		then
-			return spectateTargetName
+			return PT.spectateTargetName
 		end
 		local fromOpt = Options.PlayerList and Options.PlayerList.Value
-		local name = resolveProfileName(fromOpt)
+		local name = PT.resolveProfileName(fromOpt)
 		if name and name ~= '' then
 			return name
 		end
-		return resolveProfileName(selectedProfileName) or resolveProfileName(selectedPlayer)
+		return PT.resolveProfileName(PT.selectedProfileName) or PT.resolveProfileName(PT.selectedPlayer)
 	end
 
-	local getSelectedProfile = function()
-		return profileMem.resolve(getSelectedProfileName())
+	PT.getSelectedProfile = function()
+		return PT.profileMem.resolve(PT.getSelectedProfileName())
 	end
 
-	local liveOwnProfile = function()
-		local folder = getProfilesFolder()
+	PT.liveOwnProfile = function()
+		local folder = PT.getProfilesFolder()
 		local name = LocalPlayer and LocalPlayer.Name
 		if folder and name then
 			for _, child in ipairs(folder:GetChildren()) do
@@ -5806,14 +5808,14 @@ local ok, err = pcall(function()
 				return fallback
 			end
 		end
-		if typeof(Profile) == 'Instance' then
-			return Profile
+		if typeof(PT.Profile) == 'Instance' then
+			return PT.Profile
 		end
 		return nil
 	end
 
-	local pointInventoryAt = function(profile)
-		local invUI = RequiredServices and RequiredServices.InventoryUI
+	PT.pointInventoryAt = function(profile)
+		local invUI = PT.RequiredServices and PT.RequiredServices.InventoryUI
 		if not (invUI and type(invUI.GetInventoryData) == 'function') then
 			return false
 		end
@@ -5836,36 +5838,36 @@ local ok, err = pcall(function()
 		return true
 	end
 
-	local restoreOwnInventory = function()
+	PT.restoreOwnInventory = function()
 		getgenv().SB2InvViewName = nil
-		return pointInventoryAt(liveOwnProfile())
+		return PT.pointInventoryAt(PT.liveOwnProfile())
 	end
 
-	local applyInventoryView = function(profile)
-		if pointInventoryAt(profile) then
+	PT.applyInventoryView = function(profile)
+		if PT.pointInventoryAt(profile) then
 			return true
 		end
-		restoreOwnInventory()
+		PT.restoreOwnInventory()
 		return false
 	end
 
 	if LocalPlayer then
-		pcall(profileMem.dropSnap, LocalPlayer.Name)
+		pcall(PT.profileMem.dropSnap, LocalPlayer.Name)
 	end
-	task.defer(restoreOwnInventory)
+	task.defer(PT.restoreOwnInventory)
 
-	local getSelectedPlayer = function()
-		local name = getSelectedProfileName()
+	PT.getSelectedPlayer = function()
+		local name = PT.getSelectedProfileName()
 		if name and name ~= '' then
 			local plr = Players:FindFirstChild(name)
 			if plr then
 				return plr
 			end
 		end
-		return resolvePlayerInstance(selectedPlayer)
+		return PT.resolvePlayerInstance(PT.selectedPlayer)
 	end
 
-	local resolvePlayerCharacter = function(player)
+	PT.resolvePlayerCharacter = function(player)
 		if not player then
 			return nil
 		end
@@ -5881,12 +5883,12 @@ local ok, err = pcall(function()
 		return nil
 	end
 
-	local resolveCharacterByName = function(name)
+	PT.resolveCharacterByName = function(name)
 		if type(name) ~= 'string' or name == '' then
 			return nil
 		end
 		local plr = Players:FindFirstChild(name)
-		local char = plr and resolvePlayerCharacter(plr)
+		local char = plr and PT.resolvePlayerCharacter(plr)
 		if char then
 			return char, plr
 		end
@@ -5898,14 +5900,14 @@ local ok, err = pcall(function()
 		return nil, plr
 	end
 
-	local getLevelFromExp = function(exp)
+	PT.getLevelFromExp = function(exp)
 		if type(exp) ~= 'number' or exp < 0 then
 			return 0
 		end
 		return math.floor(exp ^ (1 / 3))
 	end
 
-	local formatNumber = function(n)
+	PT.formatNumber = function(n)
 		if type(n) ~= 'number' then
 			return tostring(n)
 		end
@@ -5938,7 +5940,7 @@ local ok, err = pcall(function()
 		return nil
 	end
 
-	local getInventoryItemNameById = function(profile, id)
+	PT.getInventoryItemNameById = function(profile, id)
 		if not profile or not id or id == 0 then
 			return 'none'
 		end
@@ -5947,7 +5949,7 @@ local ok, err = pcall(function()
 	end
 
 	-- Skin StringValue on inventory items = vanity / body aura / weapon aura.
-	local getInventoryItemSkinById = function(profile, id)
+	PT.getInventoryItemSkinById = function(profile, id)
 		local item = getInventoryItemById(profile, id)
 		if not item then
 			return nil
@@ -5962,25 +5964,25 @@ local ok, err = pcall(function()
 		return nil
 	end
 
-	local formatEquippedWithVanity = function(profile, id)
-		local name = getInventoryItemNameById(profile, id)
+	PT.formatEquippedWithVanity = function(profile, id)
+		local name = PT.getInventoryItemNameById(profile, id)
 		if name == 'none' or name == 'unknown' then
 			return name
 		end
-		local skin = getInventoryItemSkinById(profile, id)
+		local skin = PT.getInventoryItemSkinById(profile, id)
 		if skin then
 			return name .. ' (' .. skin .. ')'
 		end
 		return name
 	end
 
-	local readPlayerStats = function(playerOrName)
-		local name = resolveProfileName(playerOrName)
+	PT.readPlayerStats = function(playerOrName)
+		local name = PT.resolveProfileName(playerOrName)
 			or (typeof(playerOrName) == 'Instance' and playerOrName.Name)
 		if not name then
 			return nil
 		end
-		local profile = profileMem.resolve(name)
+		local profile = PT.profileMem.resolve(name)
 		if not profile then
 			return nil
 		end
@@ -6051,14 +6053,14 @@ local ok, err = pcall(function()
 		return {
 			profile = profile,
 			name = name,
-			level = getLevelFromExp(exp),
+			level = PT.getLevelFromExp(exp),
 			vel = vel,
-			right = formatEquippedWithVanity(profile, rightId),
-			left = formatEquippedWithVanity(profile, leftId),
-			armor = formatEquippedWithVanity(profile, armorId),
-			companion = formatEquippedWithVanity(profile, companionId),
-			accessory1 = formatEquippedWithVanity(profile, accessory1Id),
-			accessory2 = formatEquippedWithVanity(profile, accessory2Id),
+			right = PT.formatEquippedWithVanity(profile, rightId),
+			left = PT.formatEquippedWithVanity(profile, leftId),
+			armor = PT.formatEquippedWithVanity(profile, armorId),
+			companion = PT.formatEquippedWithVanity(profile, companionId),
+			accessory1 = PT.formatEquippedWithVanity(profile, accessory1Id),
+			accessory2 = PT.formatEquippedWithVanity(profile, accessory2Id),
 			staminaRegen = readBuff('StaminaRegeneration'),
 			healthRegen = readBuff('HealthRegeneration'),
 			speedBuff = readBuff('Speed'),
@@ -6127,7 +6129,7 @@ local ok, err = pcall(function()
 		}
 	end
 
-	local copyTextToClipboard = function(text)
+	PT.copyTextToClipboard = function(text)
 		if type(setclipboard) == 'function' and pcall(setclipboard, text) then
 			return true
 		end
@@ -6139,7 +6141,7 @@ local ok, err = pcall(function()
 
 	-- Own function so this chunk's locals do not blow the 200-register limit.
 	local function setupWeaponLengthTools()
-	local WEAPON_CLASS_MAP = {
+	PT.WEAPON_CLASS_MAP = {
 		['1HSword'] = 'Longswords',
 		['SingleSword'] = 'Longswords',
 		['Longsword'] = 'Longswords',
@@ -6151,7 +6153,7 @@ local ok, err = pcall(function()
 		['Scythe'] = 'Scythes',
 	}
 
-	local weaponWikiCategory = function(weaponName)
+	PT.weaponWikiCategory = function(weaponName)
 		local database = game:GetService('ReplicatedStorage'):FindFirstChild('Database')
 		local itemsDb = database and database:FindFirstChild('Items')
 		local entry = itemsDb and itemsDb:FindFirstChild(weaponName)
@@ -6168,10 +6170,10 @@ local ok, err = pcall(function()
 				end
 			end
 		end
-		local category = WEAPON_CLASS_MAP[tostring(classVal or '')]
+		local category = PT.WEAPON_CLASS_MAP[tostring(classVal or '')]
 		if not category and classVal then
 			local lower = string.lower(tostring(classVal))
-			for key, wiki in pairs(WEAPON_CLASS_MAP) do
+			for key, wiki in pairs(PT.WEAPON_CLASS_MAP) do
 				if string.lower(key) == lower or string.lower(wiki) == lower then
 					category = wiki
 					break
@@ -6183,13 +6185,13 @@ local ok, err = pcall(function()
 
 	-- Held RightWeapon.Tool. Blade.Size is the hitbox. The visible weapon is
 	-- other parts under Tool, named differently per item (Trident, Plane.041, …).
-	local resolveHeldWeapon = function()
-		local name = getSelectedProfileName()
+	PT.resolveHeldWeapon = function()
+		local name = PT.getSelectedProfileName()
 		if type(name) ~= 'string' or name == '' then
 			return nil, 'Select a player first'
 		end
 		local userId
-		local plr = getSelectedPlayer()
+		local plr = PT.getSelectedPlayer()
 		if plr and type(plr.UserId) == 'number' then
 			userId = plr.UserId
 		else
@@ -6228,17 +6230,17 @@ local ok, err = pcall(function()
 		return {
 			name = weaponName,
 			tool = tool,
-			category = weaponWikiCategory(weaponName),
+			category = PT.weaponWikiCategory(weaponName),
 		}, nil
 	end
 
-	local partLongest = function(part)
+	PT.partLongest = function(part)
 		local size = part.Size
 		return math.max(size.X, size.Y, size.Z)
 	end
 
 	-- Keep the first 3 decimal digits and drop the rest. 7.283536 -> 7.283.
-	local formatStuds = function(n)
+	PT.formatStuds = function(n)
 		local neg = n < 0
 		local s = string.format('%.12f', math.abs(n))
 		local dot = string.find(s, '.', 1, true)
@@ -6254,7 +6256,7 @@ local ok, err = pcall(function()
 		return whole .. '.' .. frac
 	end
 
-	local partAxis = function(part)
+	PT.partAxis = function(part)
 		local size = part.Size
 		local len, letter, localAxis = size.X, 'X', Vector3.xAxis
 		if size.Y >= len then
@@ -6269,10 +6271,24 @@ local ok, err = pcall(function()
 	-- Mesh corners plus beam ends, along the blade. Beams parented only to the
 	-- Blade are hitbox trails and are skipped. Rei Rei's metal meshes are
 	-- 2.38 studs, but the sword you see is the beam at about 7.8.
-	local visualSpanAlong = function(tool, axis)
+	-- v2 (Crimson's Judgement read 23.6 for an ~18 stud sword): invisible holder parts no
+	-- longer count, and a beam only counts inside the range the visible parts plus the
+	-- Blade hitbox already cover. Beam-drawn blades (Rei Rei) sit in the hitbox and still
+	-- count; wide flame/glow beams sticking out past the weapon don't.
+	PT.visualSpanAlong = function(tool, axis)
 		local lo, hi = math.huge, -math.huge
-		local function consider(pos)
-			local dot = pos:Dot(axis)
+		local function cornersOf(part, fn)
+			local half = part.Size * 0.5
+			local cf = part.CFrame
+			for _, x in ipairs({ -1, 1 }) do
+				for _, y in ipairs({ -1, 1 }) do
+					for _, z in ipairs({ -1, 1 }) do
+						fn((cf * CFrame.new(half.X * x, half.Y * y, half.Z * z)).Position:Dot(axis))
+					end
+				end
+			end
+		end
+		local function consider(dot)
 			if dot < lo then
 				lo = dot
 			end
@@ -6281,16 +6297,11 @@ local ok, err = pcall(function()
 			end
 		end
 		local blade = tool:FindFirstChild('Blade')
+		local beams = {}
 		for _, d in ipairs(tool:GetDescendants()) do
 			if d:IsA('BasePart') and d.Name ~= 'Blade' and d.Name ~= 'Handle' then
-				local half = d.Size * 0.5
-				local cf = d.CFrame
-				for _, x in ipairs({ -1, 1 }) do
-					for _, y in ipairs({ -1, 1 }) do
-						for _, z in ipairs({ -1, 1 }) do
-							consider((cf * CFrame.new(half.X * x, half.Y * y, half.Z * z)).Position)
-						end
-					end
+				if d.Transparency < 0.99 then
+					cornersOf(d, consider)
 				end
 			elseif d:IsA('Beam') then
 				local a, b = d.Attachment0, d.Attachment1
@@ -6298,9 +6309,27 @@ local ok, err = pcall(function()
 					local aOnBlade = a.Parent == blade or a.Parent.Name == 'Blade'
 					local bOnBlade = b.Parent == blade or b.Parent.Name == 'Blade'
 					if not (aOnBlade and bOnBlade) then
-						consider(a.WorldPosition)
-						consider(b.WorldPosition)
+						beams[#beams + 1] = a.WorldPosition:Dot(axis)
+						beams[#beams + 1] = b.WorldPosition:Dot(axis)
 					end
+				end
+			end
+		end
+		if #beams > 0 then
+			local blo, bhi = lo, hi
+			if blade and blade:IsA('BasePart') then
+				cornersOf(blade, function(dot)
+					if dot < blo then
+						blo = dot
+					end
+					if dot > bhi then
+						bhi = dot
+					end
+				end)
+			end
+			if blo <= bhi then
+				for _, dot in ipairs(beams) do
+					consider(math.clamp(dot, blo, bhi))
 				end
 			end
 		end
@@ -6310,36 +6339,130 @@ local ok, err = pcall(function()
 		return lo, hi
 	end
 
+	-- Scythes: the Blade hitbox runs along the head, across the shaft. Measure along the
+	-- shaft instead (handle end to the top of the head).
+	-- v2: candidates are the Blade's two short axes plus the long axis of every slender
+	-- piece that runs across the head (not along it). The one the model reaches furthest
+	-- along wins: that's the pole. (v1 only took the single most slender piece and fell
+	-- back to the head when the pole was part of a bigger mesh.)
+	-- Picked once per tool, then kept in that part's own space: re-picking every frame
+	-- flipped between near-tied candidates and made the preview bar jitter.
+	PT.scytheAxisCache = setmetatable({}, { __mode = 'k' })
+	-- v3: a fresh weapon's parts stream in over a few frames. Picking before the pole had
+	-- loaded locked in the head direction ("keeps reverting"). The pick is redone whenever
+	-- the tool's part count changes.
+	PT.scytheShaftAxis = function(tool)
+		if not tool then
+			return nil
+		end
+		local count = #tool:GetDescendants()
+		local cached = PT.scytheAxisCache[tool]
+		if cached ~= nil and cached.count == count then
+			if cached.notScythe then
+				return nil
+			end
+			if cached.part.Parent then
+				return cached.part.CFrame:VectorToWorldSpace(cached.localAxis), cached.part, cached.letter
+			end
+		end
+		local axis, part, letter = PT.scytheShaftAxisPick(tool)
+		if axis then
+			PT.scytheAxisCache[tool] = {
+				count = count,
+				part = part,
+				localAxis = part.CFrame:VectorToObjectSpace(axis),
+				letter = letter,
+			}
+		elseif type(tool.Parent and tool.Parent:GetAttribute('Name')) == 'string' then
+			PT.scytheAxisCache[tool] = { count = count, notScythe = true }
+		end
+		return axis, part, letter
+	end
+	PT.scytheShaftAxisPick = function(tool)
+		-- v4: every weapon, not just scythes (hammers like Bunny Bonker have the hitbox
+		-- across the head too). Candidates: the Blade's 3 axes and the long axis of every
+		-- visible part; whichever the model reaches furthest along is the weapon's length
+		-- direction. On a normal sword that is still the blade.
+		if not tool then
+			return nil
+		end
+		local cands = {}
+		local function add(axis, part, letter)
+			if not axis or axis.Magnitude < 1e-4 then
+				return
+			end
+			axis = axis.Unit
+			for _, c in ipairs(cands) do
+				if math.abs(c[1]:Dot(axis)) > 0.995 then
+					return
+				end
+			end
+			cands[#cands + 1] = { axis, part, letter }
+		end
+		local blade = tool:FindFirstChild('Blade')
+		if blade and blade:IsA('BasePart') then
+			local cf = blade.CFrame
+			add(cf.RightVector, blade, 'X')
+			add(cf.UpVector, blade, 'Y')
+			add(cf.LookVector, blade, 'Z')
+		end
+		for _, d in ipairs(tool:GetDescendants()) do
+			if d:IsA('BasePart') and d.Name ~= 'Blade' and d.Name ~= 'Handle' and d.Transparency < 0.99 then
+				local len, letter, world = PT.partAxis(d)
+				if len >= 2 then
+					add(world, d, letter)
+				end
+			end
+		end
+		local bestAxis, bestPart, bestLetter, bestSpan = nil, nil, nil, -1
+		for _, c in ipairs(cands) do
+			local lo, hi = PT.visualSpanAlong(tool, c[1])
+			if lo and hi - lo > bestSpan then
+				bestAxis, bestPart, bestLetter, bestSpan = c[1], c[2], c[3], hi - lo
+			end
+		end
+		if not bestAxis then
+			return nil
+		end
+		return bestAxis, bestPart, bestLetter
+	end
+
 	-- End-to-end of the visible weapon along the sword. Blade is the hitbox
 	-- and can stick out past the model on purpose, so it is not part of this
 	-- length. The direction is the blade's long axis.
-	local measureToolLength = function(tool)
+	PT.measureToolLength = function(tool)
 		local meshes = {}
 		local axisPart, axisLen, axisLetter, axis = nil, 0, 'X', nil
 		for _, d in ipairs(tool:GetDescendants()) do
 			if d:IsA('BasePart') and d.Name ~= 'Blade' and d.Name ~= 'Handle' then
 				meshes[#meshes + 1] = d
-				local len, letter, world = partAxis(d)
+				local len, letter, world = PT.partAxis(d)
 				if len > axisLen then
 					axisPart, axisLen, axisLetter, axis = d, len, letter, world
 				end
 			end
 		end
 		local blade = tool:FindFirstChild('Blade')
-		local bladeLen = (blade and blade:IsA('BasePart')) and partLongest(blade) or nil
+		local bladeLen = (blade and blade:IsA('BasePart')) and PT.partLongest(blade) or nil
 		if blade and blade:IsA('BasePart') then
-			local _, letter, world = partAxis(blade)
+			local _, letter, world = PT.partAxis(blade)
 			if world and world.Magnitude > 1e-4 then
 				axis = world
 				axisLetter = letter
 				axisPart = blade
 			end
 		end
+		do
+			local sAxis, sPart, sLetter = PT.scytheShaftAxis(tool)
+			if sAxis then
+				axis, axisPart, axisLetter = sAxis, sPart, sLetter
+			end
+		end
 		if #meshes == 0 or not axis or axis.Magnitude < 1e-4 then
 			return nil
 		end
 		axis = axis.Unit
-		local lo, hi = visualSpanAlong(tool, axis)
+		local lo, hi = PT.visualSpanAlong(tool, axis)
 		if not lo then
 			return nil
 		end
@@ -6347,8 +6470,8 @@ local ok, err = pcall(function()
 	end
 
 	-- Wiki Hitboxes line from selected player's held RightWeapon (Blade only).
-	local readSelectedHitboxLine = function()
-		local held, err = resolveHeldWeapon()
+	PT.readSelectedHitboxLine = function()
+		local held, err = PT.resolveHeldWeapon()
 		if not held then
 			return nil, err
 		end
@@ -6359,16 +6482,16 @@ local ok, err = pcall(function()
 		if type(held.category) ~= 'string' or held.category == '' then
 			return nil, held.name .. ' class not in Database.Items'
 		end
-		local length = partLongest(blade)
-		return ('|%s; %s; %s'):format(held.name, formatStuds(length), held.category), nil
+		local length = PT.partLongest(blade)
+		return ('|%s; %s; %s'):format(held.name, PT.formatStuds(length), held.category), nil
 	end
 
-	local readSelectedWeaponLength = function()
-		local held, err = resolveHeldWeapon()
+	PT.readSelectedWeaponLength = function()
+		local held, err = PT.resolveHeldWeapon()
 		if not held then
 			return nil, err
 		end
-		local full, piece, bladeLen, axisLetter = measureToolLength(held.tool)
+		local full, piece, bladeLen, axisLetter = PT.measureToolLength(held.tool)
 		if type(full) ~= 'number' then
 			return nil, held.name .. ' has no parts on Tool'
 		end
@@ -6380,20 +6503,20 @@ local ok, err = pcall(function()
 		end
 		local line = ('|%s; %s; %s; %s'):format(
 			held.name,
-			formatStuds(bladeLen),
+			PT.formatStuds(bladeLen),
 			held.category,
-			formatStuds(full)
+			PT.formatStuds(full)
 		)
 		return line, nil, piece, axisLetter
 	end
 
-	local weaponLengthPreview = { id = 0, conn = nil }
+	PT.weaponLengthPreview = { id = 0, conn = nil }
 
-	local selectedWeaponTools = function()
-		local plr = getSelectedPlayer()
+	PT.selectedWeaponTools = function()
+		local plr = PT.getSelectedPlayer()
 		local userId = plr and plr.UserId
 		if not userId then
-			local name = getSelectedProfileName()
+			local name = PT.getSelectedProfileName()
 			local prefixed = type(name) == 'string' and string.match(name, '^[Rr]oblox_user_(%d+)$')
 			userId = prefixed and tonumber(prefixed)
 		end
@@ -6416,14 +6539,14 @@ local ok, err = pcall(function()
 		return tools
 	end
 
-	local stopWeaponLengthPreview = function()
-		weaponLengthPreview.id += 1
-		shared.WeaponLengthPreviewId = weaponLengthPreview.id
-		if weaponLengthPreview.conn then
+	PT.stopWeaponLengthPreview = function()
+		PT.weaponLengthPreview.id += 1
+		shared.WeaponLengthPreviewId = PT.weaponLengthPreview.id
+		if PT.weaponLengthPreview.conn then
 			pcall(function()
-				weaponLengthPreview.conn:Disconnect()
+				PT.weaponLengthPreview.conn:Disconnect()
 			end)
-			weaponLengthPreview.conn = nil
+			PT.weaponLengthPreview.conn = nil
 		end
 		local old = workspace:FindFirstChild('WeaponLengthPreview')
 		if old then
@@ -6431,9 +6554,9 @@ local ok, err = pcall(function()
 		end
 	end
 
-	local startWeaponLengthPreview = function()
-		stopWeaponLengthPreview()
-		local myId = weaponLengthPreview.id
+	PT.startWeaponLengthPreview = function()
+		PT.stopWeaponLengthPreview()
+		local myId = PT.weaponLengthPreview.id
 		local folder = Instance.new('Folder')
 		folder.Name = 'WeaponLengthPreview'
 		folder.Parent = workspace
@@ -6610,7 +6733,7 @@ local ok, err = pcall(function()
 			for _, d in ipairs(tool:GetDescendants()) do
 				if d:IsA('BasePart') and d.Name ~= 'Blade' and d.Name ~= 'Handle' then
 					meshes[#meshes + 1] = d
-					local len, _, world = partAxis(d)
+					local len, _, world = PT.partAxis(d)
 					if len > bestLen then
 						bestLen, axis, axisPart = len, world, d
 					end
@@ -6618,10 +6741,16 @@ local ok, err = pcall(function()
 			end
 			local blade = tool:FindFirstChild('Blade')
 			if blade and blade:IsA('BasePart') then
-				local _, _, world = partAxis(blade)
+				local _, _, world = PT.partAxis(blade)
 				if world and world.Magnitude > 1e-4 then
 					axis = world
 					axisPart = blade
+				end
+			end
+			do
+				local sAxis, sPart = PT.scytheShaftAxis(tool)
+				if sAxis then
+					axis, axisPart = sAxis, sPart
 				end
 			end
 			if not axis or not axisPart then
@@ -6635,7 +6764,7 @@ local ok, err = pcall(function()
 			local function at(d)
 				return axisPart.Position + axis * (d - refD)
 			end
-			local mlo, mhi = visualSpanAlong(tool, axis)
+			local mlo, mhi = PT.visualSpanAlong(tool, axis)
 			if not mlo then
 				hideBar(slot.visual)
 			else
@@ -6643,13 +6772,13 @@ local ok, err = pcall(function()
 					slot.visual,
 					at(mlo),
 					at(mhi),
-					'Weapon length\n' .. formatStuds(mhi - mlo) .. ' studs',
+					'Weapon length\n' .. PT.formatStuds(mhi - mlo) .. ' studs',
 					1.7
 				)
 			end
 			if blade and blade:IsA('BasePart') then
 				-- The red line follows the blue Blade box, not the sword mesh.
-				local bladeLen, _, bladeAxis = partAxis(blade)
+				local bladeLen, _, bladeAxis = PT.partAxis(blade)
 				bladeAxis = bladeAxis.Unit
 				local half = bladeLen * 0.5
 				local origin = blade.Position
@@ -6657,7 +6786,7 @@ local ok, err = pcall(function()
 					slot.hitbox,
 					origin - bladeAxis * half,
 					origin + bladeAxis * half,
-					'Hitbox length\n' .. formatStuds(bladeLen) .. ' studs',
+					'Hitbox length\n' .. PT.formatStuds(bladeLen) .. ' studs',
 					-1.15
 				)
 			else
@@ -6665,78 +6794,83 @@ local ok, err = pcall(function()
 			end
 		end
 
-		weaponLengthPreview.conn = game:GetService('RunService').Heartbeat:Connect(function()
+		PT.weaponLengthPreview.conn = game:GetService('RunService').Heartbeat:Connect(function()
 			if shared.WeaponLengthPreviewId ~= myId or not folder.Parent then
-				if weaponLengthPreview.conn then
-					weaponLengthPreview.conn:Disconnect()
-					weaponLengthPreview.conn = nil
+				if PT.weaponLengthPreview.conn then
+					PT.weaponLengthPreview.conn:Disconnect()
+					PT.weaponLengthPreview.conn = nil
 				end
 				return
 			end
-			local tools = selectedWeaponTools()
+			local tools = PT.selectedWeaponTools()
 			drawTool(slots[1], tools[1])
 			drawTool(slots[2], tools[2])
 		end)
 	end
 
-	stopWeaponLengthPreview()
+	PT.stopWeaponLengthPreview()
 
-	local WEAPON_LENGTH_FILE = 'PlayerTools/weapon_lengths.json'
-	local weaponLengthCatalog = nil
+	PT.WEAPON_LENGTH_FILE = 'PlayerTools/weapon_lengths.json'
+	PT.weaponLengthCatalog = nil
 
-	local loadWeaponLengthCatalog = function()
-		if weaponLengthCatalog then
-			return weaponLengthCatalog
+	PT.loadWeaponLengthCatalog = function()
+		if PT.weaponLengthCatalog then
+			return PT.weaponLengthCatalog
 		end
-		weaponLengthCatalog = {}
+		PT.weaponLengthCatalog = {}
 		if type(readfile) ~= 'function' or type(isfile) ~= 'function' then
-			return weaponLengthCatalog
+			return PT.weaponLengthCatalog
 		end
-		local okExists, exists = pcall(isfile, WEAPON_LENGTH_FILE)
+		local okExists, exists = pcall(isfile, PT.WEAPON_LENGTH_FILE)
 		if not (okExists and exists) then
-			return weaponLengthCatalog
+			return PT.weaponLengthCatalog
 		end
-		local okRead, body = pcall(readfile, WEAPON_LENGTH_FILE)
+		local okRead, body = pcall(readfile, PT.WEAPON_LENGTH_FILE)
 		if not (okRead and type(body) == 'string' and body ~= '') then
-			return weaponLengthCatalog
+			return PT.weaponLengthCatalog
 		end
 		local okDec, data = pcall(function()
 			return game:GetService('HttpService'):JSONDecode(body)
 		end)
 		if okDec and type(data) == 'table' then
-			weaponLengthCatalog = data
+			PT.weaponLengthCatalog = data
 		end
-		return weaponLengthCatalog
+		return PT.weaponLengthCatalog
 	end
 
-	local saveWeaponLengthCatalog = function()
+	PT.saveWeaponLengthCatalog = function(force)
+		-- a fast re-record batches its saves (one file write per 25 weapons, not per weapon)
+		if PT.catalogSaveBatching and not force then
+			PT.catalogSaveDirty = true
+			return true
+		end
 		if type(writefile) ~= 'function' then
 			return false
 		end
 		local okEnc, body = pcall(function()
-			return game:GetService('HttpService'):JSONEncode(weaponLengthCatalog or {})
+			return game:GetService('HttpService'):JSONEncode(PT.weaponLengthCatalog or {})
 		end)
 		if not okEnc then
 			return false
 		end
-		local okWrite = pcall(writefile, WEAPON_LENGTH_FILE, body)
+		local okWrite = pcall(writefile, PT.WEAPON_LENGTH_FILE, body)
 		return okWrite
 	end
 
-	local catalogCount = function()
+	PT.catalogCount = function()
 		local n = 0
-		for _ in pairs(loadWeaponLengthCatalog()) do
+		for _ in pairs(PT.loadWeaponLengthCatalog()) do
 			n = n + 1
 		end
 		return n
 	end
 
 	-- First measurement of a weapon name sticks. Later copies are skipped.
-	local recordServerWeapons = function()
-		local catalog = loadWeaponLengthCatalog()
+	PT.recordServerWeapons = function()
+		local catalog = PT.loadWeaponLengthCatalog()
 		local items = workspace:FindFirstChild('CharacterItems')
 		if not items then
-			return 0, catalogCount()
+			return 0, PT.catalogCount()
 		end
 		local added = 0
 		local seenCount = 0
@@ -6749,13 +6883,18 @@ local ok, err = pcall(function()
 				if type(weaponName) == 'string' and weaponName ~= '' and tool and not seen[weaponName] then
 					seen[weaponName] = true
 					seenCount = seenCount + 1
-					if catalog[weaponName] == nil then
-						local full, _, bladeLen = measureToolLength(tool)
+					-- Scythes saved before the shaft fix were head-only: measure them again.
+					local old = catalog[weaponName]
+					local stale = type(old) == 'table' and old.category == 'Scythes' and old.shaft ~= 2
+					if old == nil or stale then
+						local full, _, bladeLen = PT.measureToolLength(tool)
 						if type(full) == 'number' then
+							local cat = PT.weaponWikiCategory(weaponName)
 							catalog[weaponName] = {
-								hitbox = type(bladeLen) == 'number' and formatStuds(bladeLen) or nil,
-								length = formatStuds(full),
-								category = weaponWikiCategory(weaponName),
+								hitbox = type(bladeLen) == 'number' and PT.formatStuds(bladeLen) or nil,
+								length = PT.formatStuds(full),
+								category = cat,
+								shaft = (cat == 'Scythes') and 2 or nil,
 							}
 							added = added + 1
 						end
@@ -6764,13 +6903,13 @@ local ok, err = pcall(function()
 			end
 		end
 		if added > 0 then
-			saveWeaponLengthCatalog()
+			PT.saveWeaponLengthCatalog()
 		end
-		return added, catalogCount(), seenCount
+		return added, PT.catalogCount(), seenCount
 	end
 
-	local recordedWeaponLines = function()
-		local catalog = loadWeaponLengthCatalog()
+	PT.recordedWeaponLines = function()
+		local catalog = PT.loadWeaponLengthCatalog()
 		local names = {}
 		for name in pairs(catalog) do
 			names[#names + 1] = name
@@ -6792,7 +6931,7 @@ local ok, err = pcall(function()
 		return lines
 	end
 
-	local blitzWeaponsRunning = false
+	PT.blitzWeaponsRunning = false
 	-- Names already owned when recording finished. Blitz only equips weapons
 	-- that show up after that snapshot.
 	local blitzKnown = {
@@ -6854,31 +6993,116 @@ local ok, err = pcall(function()
 		blitzKnown.save()
 	end
 
-	local rememberMeasuredTool = function(weaponName, tool)
-		local catalog = loadWeaponLengthCatalog()
-		if catalog[weaponName] ~= nil then
+	PT.rememberMeasuredTool = function(weaponName, tool, force)
+		local catalog = PT.loadWeaponLengthCatalog()
+		local old = catalog[weaponName]
+		local stale = type(old) == 'table' and old.category == 'Scythes' and old.shaft ~= 2
+		if old ~= nil and not stale and not force then
 			return false
 		end
-		local full, _, bladeLen = measureToolLength(tool)
+		local full, _, bladeLen = PT.measureToolLength(tool)
 		if type(full) ~= 'number' then
 			return false
 		end
+		local cat = PT.weaponWikiCategory(weaponName)
 		catalog[weaponName] = {
-			hitbox = type(bladeLen) == 'number' and formatStuds(bladeLen) or nil,
-			length = formatStuds(full),
-			category = weaponWikiCategory(weaponName),
+			hitbox = type(bladeLen) == 'number' and PT.formatStuds(bladeLen) or nil,
+			length = PT.formatStuds(full),
+			category = cat,
+			shaft = (cat == 'Scythes') and 2 or nil,
 		}
-		saveWeaponLengthCatalog()
+		PT.saveWeaponLengthCatalog()
 		return true
 	end
 
-	local myProfileFolder = function()
+	-- Equip every scythe you own once and save its shaft (height) length, then put your
+	-- old weapon back. Returns caught, missed, list of {name, old, new}.
+	-- allWeapons = true: every weapon you own, not just scythes (fresh re-record).
+	PT.remeasureMyScythes = function(onStep, only, allWeapons)
+		if PT.blitzWeaponsRunning then
+			return nil, 'Blitz is already running'
+		end
+		local list = {}
+		for _, item in ipairs(PT.unrecordedInventoryWeapons(true)) do
+			if (allWeapons or PT.weaponWikiCategory(item.Name) == 'Scythes') and (not only or only[item.Name]) then
+				list[#list + 1] = item
+			end
+		end
+		if #list == 0 then
+			return nil, 'You own no scythes'
+		end
+		local profile = PT.myProfileFolder()
+		local right = profile and profile:FindFirstChild('Equip') and profile.Equip:FindFirstChild('Right')
+		local previousItem = right and PT.myInventoryItemById(right.Value)
+		local catalog = PT.loadWeaponLengthCatalog()
+		local caught, missed, changes = 0, 0, {}
+		PT.blitzWeaponsRunning = true
+		PT.catalogSaveBatching = true
+		-- v2 fast: the equip request goes out without waiting for the server's reply; we watch
+		-- for the weapon model by NAME, so a weapon is only ever recorded from its own model.
+		local function tryOne(item, timeout)
+			task.spawn(PT.equipMyWeapon, item)
+			local tool = PT.waitForMyWeaponTool(item.Name, timeout)
+			if not tool then
+				return false
+			end
+			-- measure as soon as the model has stopped arriving (one quiet frame), max 0.15s
+			local tq, last = os.clock(), -1
+			while os.clock() - tq < 0.15 do
+				local c = #tool:GetDescendants()
+				if c > 0 and c == last and tool:FindFirstChildWhichIsA('BasePart', true) then
+					break
+				end
+				last = c
+				task.wait()
+			end
+			local before = type(catalog[item.Name]) == 'table' and catalog[item.Name].length or nil
+			PT.rememberMeasuredTool(item.Name, tool, true)
+			changes[#changes + 1] = { item.Name, before, catalog[item.Name] and catalog[item.Name].length }
+			caught += 1
+			if caught % 25 == 0 then
+				PT.saveWeaponLengthCatalog(true)
+			end
+			return true
+		end
+		local retry = {}
+		for i, item in ipairs(list) do
+			if not PT.blitzWeaponsRunning then
+				break
+			end
+			if onStep then
+				pcall(onStep, i, #list, item.Name)
+			end
+			if not tryOne(item, 1.2) then
+				retry[#retry + 1] = item
+			end
+		end
+		-- second, slower pass for anything the first pass missed
+		for _, item in ipairs(retry) do
+			if not PT.blitzWeaponsRunning then
+				break
+			end
+			if not tryOne(item, 3) then
+				missed += 1
+			end
+		end
+		PT.catalogSaveBatching = false
+		PT.saveWeaponLengthCatalog(true)
+		PT.blitzWeaponsRunning = false
+		if previousItem then
+			PT.equipMyWeapon(previousItem)
+		end
+		return caught, missed, changes
+	end
+	getgenv().SB2RemeasureScythes = PT.remeasureMyScythes
+
+	PT.myProfileFolder = function()
 		local profiles = game:GetService('ReplicatedStorage'):FindFirstChild('Profiles')
 		return profiles and Players.LocalPlayer and profiles:FindFirstChild(Players.LocalPlayer.Name)
 	end
 
-	local myInventoryItemById = function(id)
-		local profile = myProfileFolder()
+	PT.myInventoryItemById = function(id)
+		local profile = PT.myProfileFolder()
 		local inv = profile and profile:FindFirstChild('Inventory')
 		if not inv or id == nil then
 			return nil
@@ -6891,7 +7115,7 @@ local ok, err = pcall(function()
 		return nil
 	end
 
-	local blitzSkipWeaponName = function(name)
+	PT.blitzSkipWeaponName = function(name)
 		if type(name) ~= 'string' then
 			return false
 		end
@@ -6904,7 +7128,7 @@ local ok, err = pcall(function()
 		if blitzKnown.ready then
 			return 0
 		end
-		local profile = myProfileFolder()
+		local profile = PT.myProfileFolder()
 		local inv = profile and profile:FindFirstChild('Inventory')
 		local database = game:GetService('ReplicatedStorage'):FindFirstChild('Database')
 		local itemsDb = database and database:FindFirstChild('Items')
@@ -6913,7 +7137,7 @@ local ok, err = pcall(function()
 		end
 		local added = 0
 		for _, item in ipairs(inv:GetChildren()) do
-			if item:IsA('ValueBase') and not blitzKnown.names[item.Name] and not blitzSkipWeaponName(item.Name) then
+			if item:IsA('ValueBase') and not blitzKnown.names[item.Name] and not PT.blitzSkipWeaponName(item.Name) then
 				local entry = itemsDb:FindFirstChild(item.Name)
 				local typ = entry and entry:FindFirstChild('Type')
 				if typ and typ.Value == 'Weapon' then
@@ -6927,8 +7151,8 @@ local ok, err = pcall(function()
 		return added
 	end
 
-	local unrecordedInventoryWeapons = function(includeKnown)
-		local profile = myProfileFolder()
+	PT.unrecordedInventoryWeapons = function(includeKnown)
+		local profile = PT.myProfileFolder()
 		local inv = profile and profile:FindFirstChild('Inventory')
 		local database = game:GetService('ReplicatedStorage'):FindFirstChild('Database')
 		local itemsDb = database and database:FindFirstChild('Items')
@@ -6939,7 +7163,7 @@ local ok, err = pcall(function()
 		end
 		for _, item in ipairs(inv:GetChildren()) do
 			if item:IsA('ValueBase') and not picked[item.Name] and (includeKnown or not known[item.Name]) then
-				if blitzSkipWeaponName(item.Name) then
+				if PT.blitzSkipWeaponName(item.Name) then
 					continue
 				end
 				local entry = itemsDb:FindFirstChild(item.Name)
@@ -6959,7 +7183,7 @@ local ok, err = pcall(function()
 		return list
 	end
 
-	local equipMyWeapon = function(item)
+	PT.equipMyWeapon = function(item)
 		local fn = game:GetService('ReplicatedStorage'):FindFirstChild('Function')
 		if not (fn and item) then
 			return false
@@ -6970,11 +7194,11 @@ local ok, err = pcall(function()
 		return ok
 	end
 
-	local waitForMyWeaponTool = function(weaponName, timeout)
+	PT.waitForMyWeaponTool = function(weaponName, timeout)
 		local userId = Players.LocalPlayer and tostring(Players.LocalPlayer.UserId)
 		local t0 = os.clock()
 		while os.clock() - t0 < timeout do
-			if not blitzWeaponsRunning then
+			if not PT.blitzWeaponsRunning then
 				return nil
 			end
 			local items = workspace:FindFirstChild('CharacterItems')
@@ -6984,18 +7208,18 @@ local ok, err = pcall(function()
 			if tool then
 				return tool
 			end
-			task.wait(0.05)
+			task.wait() -- every frame (was 0.05s)
 		end
 		return nil
 	end
 
-	local readPlayerMobKills = function(playerOrName)
-		local name = resolveProfileName(playerOrName)
+	PT.readPlayerMobKills = function(playerOrName)
+		local name = PT.resolveProfileName(playerOrName)
 			or (typeof(playerOrName) == 'Instance' and playerOrName.Name)
 		if not name then
 			return nil
 		end
-		local profile = profileMem.resolve(name)
+		local profile = PT.profileMem.resolve(name)
 		local mobs = profile and profile:FindFirstChild('Mobs')
 		if not mobs then
 			return nil
@@ -7022,7 +7246,7 @@ local ok, err = pcall(function()
 	-- Red skull (BossIcon) / orange skull (MinibossIcon), plus newer bosses, ones you confirmed
 	-- (Rekindled Unborn, Wa) and name aliases. No skull = regular mob (Floor 10 Minion/Grunt/Guard
 	-- Hound..., the Ramseis food mobs). Matching is exact: Werewolf / Ghost / Wingless Hippogriff don't count.
-	local BOSS_KILL_NAME_LIST = {
+	PT.BOSS_KILL_NAME_LIST = {
 	'Aeganatos, The Sunken Sovereign',
 	'Aegor, Warden of the Deep',
 	'Alpha Killer Bunny',
@@ -7066,7 +7290,7 @@ local ok, err = pcall(function()
 	'Vyroth, The Frostflame',
 	'Wintula the Punisher',
 	}
-	local MINIBOSS_KILL_NAME_LIST = {
+	PT.MINIBOSS_KILL_NAME_LIST = {
 	'Alpha Icewhal',
 	'Alpha Werewolf',
 	'Baal, The Tormentor',
@@ -7131,20 +7355,20 @@ local ok, err = pcall(function()
 		s = string.gsub(s, '[%p%s]+', '')
 		return s
 	end
-	local BOSS_KILL_KEYS = {} -- key -> 'boss' | 'mini'
-	for _, n in ipairs(MINIBOSS_KILL_NAME_LIST) do
-		BOSS_KILL_KEYS[normBossKillKey(n)] = 'mini'
+	PT.BOSS_KILL_KEYS = {} -- key -> 'boss' | 'mini'
+	for _, n in ipairs(PT.MINIBOSS_KILL_NAME_LIST) do
+		PT.BOSS_KILL_KEYS[normBossKillKey(n)] = 'mini'
 	end
-	for _, n in ipairs(BOSS_KILL_NAME_LIST) do
-		BOSS_KILL_KEYS[normBossKillKey(n)] = 'boss'
+	for _, n in ipairs(PT.BOSS_KILL_NAME_LIST) do
+		PT.BOSS_KILL_KEYS[normBossKillKey(n)] = 'boss'
 	end
-	BOSS_KILL_KEYS[''] = nil
+	PT.BOSS_KILL_KEYS[''] = nil
 	local function bossKillKind(mobName)
-		return BOSS_KILL_KEYS[normBossKillKey(mobName)]
+		return PT.BOSS_KILL_KEYS[normBossKillKey(mobName)]
 	end
 
-	local readPlayerBossKills = function(playerOrName)
-		local total, rows, name = readPlayerMobKills(playerOrName)
+	PT.readPlayerBossKills = function(playerOrName)
+		local total, rows, name = PT.readPlayerMobKills(playerOrName)
 		if total == nil then
 			return nil
 		end
@@ -7161,7 +7385,7 @@ local ok, err = pcall(function()
 	end
 
 	-- Egg Realm only. Exact names — "Killer Bunny" must not also count "Alpha Killer Bunny".
-	local EGG_REALM_KILL_NAMES = {
+	PT.EGG_REALM_KILL_NAMES = {
 		'Gemulite',
 		'Crystalite',
 		'Easterian Knight',
@@ -7169,25 +7393,25 @@ local ok, err = pcall(function()
 		'Killer Bunny',
 		'Alpha Killer Bunny',
 	}
-	local EGG_REALM_KILL_KEYS = {}
-	for _, eggName in ipairs(EGG_REALM_KILL_NAMES) do
-		EGG_REALM_KILL_KEYS[normBossKillKey(eggName)] = eggName
+	PT.EGG_REALM_KILL_KEYS = {}
+	for _, eggName in ipairs(PT.EGG_REALM_KILL_NAMES) do
+		PT.EGG_REALM_KILL_KEYS[normBossKillKey(eggName)] = eggName
 	end
-	local readPlayerEggRealmKills = function(playerOrName)
-		local total, rows, name = readPlayerMobKills(playerOrName)
+	PT.readPlayerEggRealmKills = function(playerOrName)
+		local total, rows, name = PT.readPlayerMobKills(playerOrName)
 		if total == nil then
 			return nil
 		end
 		local byKey = {}
 		for _, row in ipairs(rows) do
 			local key = normBossKillKey(row.name)
-			if EGG_REALM_KILL_KEYS[key] then
+			if PT.EGG_REALM_KILL_KEYS[key] then
 				byKey[key] = (byKey[key] or 0) + row.count
 			end
 		end
 		local eggRows = {}
 		local eggTotal = 0
-		for _, eggName in ipairs(EGG_REALM_KILL_NAMES) do
+		for _, eggName in ipairs(PT.EGG_REALM_KILL_NAMES) do
 			local count = byKey[normBossKillKey(eggName)] or 0
 			eggTotal += count
 			eggRows[#eggRows + 1] = { name = eggName, count = count }
@@ -7195,66 +7419,66 @@ local ok, err = pcall(function()
 		return eggTotal, eggRows, name
 	end
 
-	local mobKillsBtn = nil
-	local bossKillsBtn = nil
-	local eggKillsBtn = nil
-	local refreshMobKillsButton = function()
-		if not (mobKillsBtn and mobKillsBtn.Parent) then
+	PT.mobKillsBtn = nil
+	PT.bossKillsBtn = nil
+	PT.eggKillsBtn = nil
+	PT.refreshMobKillsButton = function()
+		if not (PT.mobKillsBtn and PT.mobKillsBtn.Parent) then
 			return
 		end
-		local name = getSelectedProfileName()
-			or resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
+		local name = PT.getSelectedProfileName()
+			or PT.resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
 		if not name then
-			mobKillsBtn.Text = 'Mob kills'
+			PT.mobKillsBtn.Text = 'Mob kills'
 			return
 		end
-		local total = readPlayerMobKills(name)
+		local total = PT.readPlayerMobKills(name)
 		if type(total) ~= 'number' then
-			mobKillsBtn.Text = 'Mob kills'
+			PT.mobKillsBtn.Text = 'Mob kills'
 			return
 		end
-		mobKillsBtn.Text = 'Mob kills: ' .. formatNumber(total)
+		PT.mobKillsBtn.Text = 'Mob kills: ' .. PT.formatNumber(total)
 	end
 
-	local refreshBossKillsButton = function()
-		if not (bossKillsBtn and bossKillsBtn.Parent) then
+	PT.refreshBossKillsButton = function()
+		if not (PT.bossKillsBtn and PT.bossKillsBtn.Parent) then
 			return
 		end
-		local name = getSelectedProfileName()
-			or resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
+		local name = PT.getSelectedProfileName()
+			or PT.resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
 		if not name then
-			bossKillsBtn.Text = 'Boss kills'
+			PT.bossKillsBtn.Text = 'Boss kills'
 			return
 		end
-		local total = readPlayerBossKills(name)
+		local total = PT.readPlayerBossKills(name)
 		if type(total) ~= 'number' then
-			bossKillsBtn.Text = 'Boss kills'
+			PT.bossKillsBtn.Text = 'Boss kills'
 			return
 		end
-		bossKillsBtn.Text = 'Boss kills: ' .. formatNumber(total)
+		PT.bossKillsBtn.Text = 'Boss kills: ' .. PT.formatNumber(total)
 	end
 
-	local refreshEggKillsButton = function()
-		if not (eggKillsBtn and eggKillsBtn.Parent) then
+	PT.refreshEggKillsButton = function()
+		if not (PT.eggKillsBtn and PT.eggKillsBtn.Parent) then
 			return
 		end
-		local name = getSelectedProfileName()
-			or resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
+		local name = PT.getSelectedProfileName()
+			or PT.resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
 		if not name then
-			eggKillsBtn.Text = 'Egg realm kills'
+			PT.eggKillsBtn.Text = 'Egg realm kills'
 			return
 		end
-		local total = readPlayerEggRealmKills(name)
+		local total = PT.readPlayerEggRealmKills(name)
 		if type(total) ~= 'number' then
-			eggKillsBtn.Text = 'Egg realm kills'
+			PT.eggKillsBtn.Text = 'Egg realm kills'
 			return
 		end
-		eggKillsBtn.Text = 'Egg realm kills: ' .. formatNumber(total)
+		PT.eggKillsBtn.Text = 'Egg realm kills: ' .. PT.formatNumber(total)
 	end
 
-	local showPlayerMobKills = function()
-		local name = getSelectedProfileName()
-		local player = getSelectedPlayer()
+	PT.showPlayerMobKills = function()
+		local name = PT.getSelectedProfileName()
+		local player = PT.getSelectedPlayer()
 		-- #region agent log
 		pcall(function()
 			local payload = game:GetService('HttpService'):JSONEncode({
@@ -7278,7 +7502,7 @@ local ok, err = pcall(function()
 			Library:Notify('Select a player first', 8, true)
 			return
 		end
-		local total, rows = readPlayerMobKills(name)
+		local total, rows = PT.readPlayerMobKills(name)
 		if total == nil then
 			Library:Notify(name .. ' — mob kills unavailable', 8, true)
 			return
@@ -7292,9 +7516,9 @@ local ok, err = pcall(function()
 			lines[#lines + 1] = ('%s(%d)'):format(row.name, row.count)
 		end
 		local text = table.concat(lines, '\n')
-		local copied = copyTextToClipboard(text)
+		local copied = PT.copyTextToClipboard(text)
 		Library:Notify(name .. ' — mob kills\n' .. text, 14, true)
-		refreshMobKillsButton()
+		PT.refreshMobKillsButton()
 		if copied then
 			task.defer(function()
 				Library:Notify('Copied mob kills to clipboard', 4)
@@ -7306,8 +7530,8 @@ local ok, err = pcall(function()
 		end
 	end
 
-	local showAllProfilesMobKills = function()
-		local folder = getProfilesFolder()
+	PT.showAllProfilesMobKills = function()
+		local folder = PT.getProfilesFolder()
 		if not folder then
 			Library:Notify('Profiles folder unavailable', 8, true)
 			return
@@ -7321,14 +7545,14 @@ local ok, err = pcall(function()
 					continue
 				end
 				seen[child.Name] = true
-				local total = readPlayerMobKills(child.Name)
+				local total = PT.readPlayerMobKills(child.Name)
 				if type(total) == 'number' then
 					rankings[#rankings + 1] = { name = child.Name, total = total }
 				end
 			end
-			for _, leftName in ipairs(profileMem.leftoverNames()) do
+			for _, leftName in ipairs(PT.profileMem.leftoverNames()) do
 				if not seen[leftName] then
-					local total = readPlayerMobKills(leftName)
+					local total = PT.readPlayerMobKills(leftName)
 					if type(total) == 'number' then
 						rankings[#rankings + 1] = { name = leftName, total = total }
 					end
@@ -7346,30 +7570,30 @@ local ok, err = pcall(function()
 			end)
 			local top = rankings[1]
 			local lines = {
-				('Highest: %s — %s kills'):format(top.name, formatNumber(top.total)),
+				('Highest: %s — %s kills'):format(top.name, PT.formatNumber(top.total)),
 				('All profiles (%d):'):format(#rankings),
 			}
 			local limit = math.min(20, #rankings)
 			for i = 1, limit do
 				local row = rankings[i]
-				lines[#lines + 1] = ('#%d %s — %s'):format(i, row.name, formatNumber(row.total))
+				lines[#lines + 1] = ('#%d %s — %s'):format(i, row.name, PT.formatNumber(row.total))
 			end
 			if #rankings > limit then
 				lines[#lines + 1] = ('… +%d more'):format(#rankings - limit)
 			end
 			local text = table.concat(lines, '\n')
-			copyTextToClipboard(text)
+			PT.copyTextToClipboard(text)
 			Library:Notify(text, 16, true)
 		end)
 	end
 
-	local showPlayerBossKills = function()
-		local name = getSelectedProfileName()
+	PT.showPlayerBossKills = function()
+		local name = PT.getSelectedProfileName()
 		if not name then
 			Library:Notify('Select a player first', 8, true)
 			return
 		end
-		local total, rows = readPlayerBossKills(name)
+		local total, rows = PT.readPlayerBossKills(name)
 		if total == nil then
 			Library:Notify(name .. ' — boss kills unavailable', 8, true)
 			return
@@ -7389,9 +7613,9 @@ local ok, err = pcall(function()
 		end
 		section('BOSS TOTAL', total, rows, 15)
 		local text = table.concat(lines, '\n')
-		local copied = copyTextToClipboard(text)
+		local copied = PT.copyTextToClipboard(text)
 		Library:Notify(name .. ' — boss kills\n' .. text, 14, true)
-		refreshBossKillsButton()
+		PT.refreshBossKillsButton()
 		if copied then
 			task.defer(function()
 				Library:Notify('Copied boss kills to clipboard', 4)
@@ -7403,8 +7627,8 @@ local ok, err = pcall(function()
 		end
 	end
 
-	local showAllProfilesBossKills = function()
-		local folder = getProfilesFolder()
+	PT.showAllProfilesBossKills = function()
+		local folder = PT.getProfilesFolder()
 		if not folder then
 			Library:Notify('Profiles folder unavailable', 8, true)
 			return
@@ -7418,14 +7642,14 @@ local ok, err = pcall(function()
 					continue
 				end
 				seen[child.Name] = true
-				local total = readPlayerBossKills(child.Name)
+				local total = PT.readPlayerBossKills(child.Name)
 				if type(total) == 'number' then
 					rankings[#rankings + 1] = { name = child.Name, total = total }
 				end
 			end
-			for _, leftName in ipairs(profileMem.leftoverNames()) do
+			for _, leftName in ipairs(PT.profileMem.leftoverNames()) do
 				if not seen[leftName] then
-					local total = readPlayerBossKills(leftName)
+					local total = PT.readPlayerBossKills(leftName)
 					if type(total) == 'number' then
 						rankings[#rankings + 1] = { name = leftName, total = total }
 					end
@@ -7443,27 +7667,27 @@ local ok, err = pcall(function()
 			end)
 			local top = rankings[1]
 			local lines = {
-				('Highest bosses: %s — %s'):format(top.name, formatNumber(top.total)),
+				('Highest bosses: %s — %s'):format(top.name, PT.formatNumber(top.total)),
 				('All profiles (%d):'):format(#rankings),
 			}
 			local limit = math.min(20, #rankings)
 			for i = 1, limit do
 				local row = rankings[i]
-				lines[#lines + 1] = ('#%d %s — %s'):format(i, row.name, formatNumber(row.total))
+				lines[#lines + 1] = ('#%d %s — %s'):format(i, row.name, PT.formatNumber(row.total))
 			end
 			if #rankings > limit then
 				lines[#lines + 1] = ('… +%d more'):format(#rankings - limit)
 			end
 			local text = table.concat(lines, '\n')
-			copyTextToClipboard(text)
+			PT.copyTextToClipboard(text)
 			Library:Notify(text, 16, true)
 		end)
 	end
 
-	local showPlayerStatsNotify = function()
-		local name = getSelectedProfileName()
+	PT.showPlayerStatsNotify = function()
+		local name = PT.getSelectedProfileName()
 			or (Players.LocalPlayer and Players.LocalPlayer.Name)
-		local player = getSelectedPlayer()
+		local player = PT.getSelectedPlayer()
 			or Players.LocalPlayer
 		-- #region agent log
 		pcall(function()
@@ -7488,7 +7712,7 @@ local ok, err = pcall(function()
 			Library:Notify('Select a player first', 8, true)
 			return
 		end
-		local info = readPlayerStats(name)
+		local info = PT.readPlayerStats(name)
 		if not info then
 			Library:Notify(name .. ' — profile unavailable', 8, true)
 			return
@@ -7511,7 +7735,7 @@ local ok, err = pcall(function()
 		local lines = {
 			label .. ' — stats',
 			'Level ' .. tostring(info.level),
-			'Vel ' .. formatNumber(info.vel),
+			'Vel ' .. PT.formatNumber(info.vel),
 			(function()
 				local s = math.max(0, math.floor(tonumber(info.boostSeconds) or 0))
 				if s <= 0 then
@@ -7519,9 +7743,9 @@ local ok, err = pcall(function()
 				end
 				return ('Boost: %.1f h (%dh %02dm)'):format(s / 3600, s // 3600, (s % 3600) // 60)
 			end)(),
-			'Total items: ' .. formatNumber(info.itemEntries or 0)
-				.. ' (' .. formatNumber(info.itemTotal or 0) .. ' incl. stacks)',
-			'OMLs: ' .. formatNumber(info.omls or 0),
+			'Total items: ' .. PT.formatNumber(info.itemEntries or 0)
+				.. ' (' .. PT.formatNumber(info.itemTotal or 0) .. ' incl. stacks)',
+			'OMLs: ' .. PT.formatNumber(info.omls or 0),
 			(function()
 				local v = info.leaderboardBanned
 				if v == nil then
@@ -7537,7 +7761,7 @@ local ok, err = pcall(function()
 				end
 				local years = left / 31556952
 				if years >= 100 then
-					return ('LB banned: YES (permanent, %s years left)'):format(formatNumber(math.floor(years)))
+					return ('LB banned: YES (permanent, %s years left)'):format(PT.formatNumber(math.floor(years)))
 				end
 				return ('LB banned: YES (%dd %02dh left)'):format(left // 86400, (left % 86400) // 3600)
 			end)(),
@@ -7566,9 +7790,9 @@ local ok, err = pcall(function()
 			'Companion: ' .. info.companion,
 			'',
 			'— currencies —',
-			'Floor Remnants: ' .. formatNumber(info.floorRemnants or 0),
-			'Elite Keys: ' .. formatNumber(info.eliteKeys or 0),
-			'Rune Catalyst: ' .. formatNumber(info.runeCatalyst or 0),
+			'Floor Remnants: ' .. PT.formatNumber(info.floorRemnants or 0),
+			'Elite Keys: ' .. PT.formatNumber(info.eliteKeys or 0),
+			'Rune Catalyst: ' .. PT.formatNumber(info.runeCatalyst or 0),
 		}
 		if type(info.gamepasses) == 'table' and #info.gamepasses > 0 then
 			lines[#lines + 1] = ''
@@ -7610,16 +7834,16 @@ local ok, err = pcall(function()
 		Library:Notify(table.concat(lines, '\n'), 14, true)
 	end
 
-	local playerListDropdown = PlayersBox:AddDropdown('PlayerList', {
+	PT.playerListDropdown = PT.PlayersBox:AddDropdown('PlayerList', {
 		Text = 'Profiles',
 		Values = {},
 		AllowNull = true,
 		-- Live Profiles first, then people who left this server session.
 	})
-	PlayersBox:AddLabel('Left players stay listed until you leave')
+	PT.PlayersBox:AddLabel('Left players stay listed until you leave')
 	local function playersRowSet()
 		local set = {}
-		local c = PlayersBox and PlayersBox.Container
+		local c = PT.PlayersBox and PT.PlayersBox.Container
 		for _, ch in ipairs(c and c:GetChildren() or {}) do
 			if ch:IsA('GuiObject') then
 				set[ch] = true
@@ -7628,11 +7852,11 @@ local ok, err = pcall(function()
 		return set
 	end
 	local playersTopRows = playersRowSet()
-	PlayersBox.__ptTopRows = playersTopRows
+	PT.PlayersBox.__ptTopRows = playersTopRows
 	local function refreshPlayerListDropdown()
 		local ok, err = pcall(function()
 			local list = {}
-			local folder = getProfilesFolder()
+			local folder = PT.getProfilesFolder()
 			if folder then
 				for _, child in ipairs(folder:GetChildren()) do
 					if not child:GetAttribute('SB2Snap')
@@ -7647,7 +7871,7 @@ local ok, err = pcall(function()
 					return a:lower() < b:lower()
 				end)
 			end
-			local left = profileMem.leftoverNames()
+			local left = PT.profileMem.leftoverNames()
 			table.sort(left, function(a, b)
 				return a:lower() < b:lower()
 			end)
@@ -7657,14 +7881,14 @@ local ok, err = pcall(function()
 			if #list == 0 then
 				return
 			end
-			if not playerListDropdown or type(playerListDropdown.SetValues) ~= 'function' then
+			if not PT.playerListDropdown or type(PT.playerListDropdown.SetValues) ~= 'function' then
 				return
 			end
 			-- Capture BEFORE SetValues — Obsidian often clears/changes Value during rebuild.
-			local keep = resolveProfileName(playerListDropdown.Value)
-				or resolveProfileName(selectedProfileName)
-				or spectateTargetName
-			playerListDropdown:SetValues(list)
+			local keep = PT.resolveProfileName(PT.playerListDropdown.Value)
+				or PT.resolveProfileName(PT.selectedProfileName)
+				or PT.spectateTargetName
+			PT.playerListDropdown:SetValues(list)
 			local stillHere = false
 			if keep then
 				for _, n in ipairs(list) do
@@ -7676,10 +7900,10 @@ local ok, err = pcall(function()
 			end
 			if stillHere then
 				pcall(function()
-					if playerListDropdown.Value ~= keep then
-						playerListDropdown:SetValue(keep)
-					elseif type(playerListDropdown.Display) == 'function' then
-						playerListDropdown:Display()
+					if PT.playerListDropdown.Value ~= keep then
+						PT.playerListDropdown:SetValue(keep)
+					elseif type(PT.playerListDropdown.Display) == 'function' then
+						PT.playerListDropdown:Display()
 					end
 				end)
 			else
@@ -7696,7 +7920,7 @@ local ok, err = pcall(function()
 				end
 				if pick then
 					pcall(function()
-						playerListDropdown:SetValue(pick)
+						PT.playerListDropdown:SetValue(pick)
 					end)
 				end
 			end
@@ -7709,20 +7933,20 @@ local ok, err = pcall(function()
 	task.delay(1, refreshPlayerListDropdown)
 	task.delay(3, refreshPlayerListDropdown)
 	task.spawn(function()
-		local folder = getProfilesFolder()
+		local folder = PT.getProfilesFolder()
 			or game:GetService('ReplicatedStorage'):WaitForChild('Profiles', 60)
 		if not folder then
 			return
 		end
-		Profiles = folder
+		PT.Profiles = folder
 		refreshPlayerListDropdown()
 		folder.ChildAdded:Connect(function(child)
 			if child:GetAttribute('SB2Snap') then
 				return
 			end
-			pcall(profileMem.dropSnap, child.Name)
+			pcall(PT.profileMem.dropSnap, child.Name)
 			if getgenv().SB2InvViewName == child.Name then
-				applyInventoryView(child)
+				PT.applyInventoryView(child)
 			end
 			task.defer(refreshPlayerListDropdown)
 		end)
@@ -7730,40 +7954,40 @@ local ok, err = pcall(function()
 			if child:GetAttribute('SB2Snap') then
 				return
 			end
-			local keep = getgenv().SB2KeepLeftover or profileMem.keepLeftover
+			local keep = getgenv().SB2KeepLeftover or PT.profileMem.keepLeftover
 			pcall(keep, child)
-			if isToggleOn('ViewPlayersInventory') and getSelectedProfileName() == child.Name then
-				local parked = profileMem.park(child.Name)
-				if not applyInventoryView(parked) then
-					restoreOwnInventory()
+			if isToggleOn('ViewPlayersInventory') and PT.getSelectedProfileName() == child.Name then
+				local parked = PT.profileMem.park(child.Name)
+				if not PT.applyInventoryView(parked) then
+					PT.restoreOwnInventory()
 				end
 			end
 			task.defer(refreshPlayerListDropdown)
 		end)
 	end)
 
-	playerListDropdown:OnChanged(function(value)
-		local name = resolveProfileName(value)
-		selectedProfileName = name
-		selectedPlayer = name and Players:FindFirstChild(name) or nil
+	PT.playerListDropdown:OnChanged(function(value)
+		local name = PT.resolveProfileName(value)
+		PT.selectedProfileName = name
+		PT.selectedPlayer = name and Players:FindFirstChild(name) or nil
 		if isToggleOn('ViewPlayer') or isToggleOn('ViewPlayerStream') then
-			spectateTargetName = name
+			PT.spectateTargetName = name
 			getgenv().SB2SpectateTargetName = name
 		end
 
 		if isToggleOn('ViewPlayersInventory') then
 			getgenv().SB2InvViewName = name
-			local profile = name and profileMem.park(name) or profileMem.resolve(name)
-			if not applyInventoryView(profile) then
+			local profile = name and PT.profileMem.park(name) or PT.profileMem.resolve(name)
+			if not PT.applyInventoryView(profile) then
 				Library:Notify((name or 'That player') .. ' — no saved inventory')
 			end
 		end
-		refreshMobKillsButton()
-		refreshBossKillsButton()
-		refreshEggKillsButton()
+		PT.refreshMobKillsButton()
+		PT.refreshBossKillsButton()
+		PT.refreshEggKillsButton()
 	end)
 
-	PlayersBox:AddButton('Refresh profiles', refreshPlayerListDropdown)
+	PT.PlayersBox:AddButton('Refresh profiles', refreshPlayerListDropdown)
 
 	-- Rebuild dropdown option rows after load / floor-hop UI recovery.
 	-- Obsidian can leave Values in memory while the visible list stays empty/"---".
@@ -7856,9 +8080,9 @@ local ok, err = pcall(function()
 		pcall(repairObsidianTabCanvas)
 	end)
 
-	PlayersBox:AddButton('Copy selected username', function()
-		local name = getSelectedProfileName()
-			or resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
+	PT.PlayersBox:AddButton('Copy selected username', function()
+		local name = PT.getSelectedProfileName()
+			or PT.resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
 		if not name then
 			Library:Notify('Select a player first')
 			return
@@ -7877,51 +8101,51 @@ local ok, err = pcall(function()
 		end
 	end)
 
-	PlayersBox:AddButton('View stats', function()
-		showPlayerStatsNotify()
+	PT.PlayersBox:AddButton('View stats', function()
+		PT.showPlayerStatsNotify()
 	end)
 
-	mobKillsBtn = PlayersBox:AddButton('Mob kills', function()
-		showPlayerMobKills()
+	PT.mobKillsBtn = PT.PlayersBox:AddButton('Mob kills', function()
+		PT.showPlayerMobKills()
 	end)
 	pcall(function()
-		mobKillsBtn.TextTruncate = Enum.TextTruncate.AtEnd
+		PT.mobKillsBtn.TextTruncate = Enum.TextTruncate.AtEnd
 	end)
-	task.defer(refreshMobKillsButton)
+	task.defer(PT.refreshMobKillsButton)
 	task.spawn(function()
-		while mobKillsBtn and mobKillsBtn.Parent do
-			refreshMobKillsButton()
+		while PT.mobKillsBtn and PT.mobKillsBtn.Parent do
+			PT.refreshMobKillsButton()
 			task.wait(2)
 		end
 	end)
-	PlayersBox:AddButton('All kills', function()
-		showAllProfilesMobKills()
+	PT.PlayersBox:AddButton('All kills', function()
+		PT.showAllProfilesMobKills()
 	end)
 
-	bossKillsBtn = PlayersBox:AddButton('Boss kills', function()
-		showPlayerBossKills()
+	PT.bossKillsBtn = PT.PlayersBox:AddButton('Boss kills', function()
+		PT.showPlayerBossKills()
 	end)
 	pcall(function()
-		bossKillsBtn.TextTruncate = Enum.TextTruncate.AtEnd
+		PT.bossKillsBtn.TextTruncate = Enum.TextTruncate.AtEnd
 	end)
-	task.defer(refreshBossKillsButton)
+	task.defer(PT.refreshBossKillsButton)
 	task.spawn(function()
-		while bossKillsBtn and bossKillsBtn.Parent do
-			refreshBossKillsButton()
+		while PT.bossKillsBtn and PT.bossKillsBtn.Parent do
+			PT.refreshBossKillsButton()
 			task.wait(2)
 		end
 	end)
-	PlayersBox:AddButton('All boss kills', function()
-		showAllProfilesBossKills()
+	PT.PlayersBox:AddButton('All boss kills', function()
+		PT.showAllProfilesBossKills()
 	end)
 
-	local showPlayerEggRealmKills = function()
-		local name = getSelectedProfileName()
+	PT.showPlayerEggRealmKills = function()
+		local name = PT.getSelectedProfileName()
 		if not name then
 			Library:Notify('Select a player first', 8, true)
 			return
 		end
-		local total, rows = readPlayerEggRealmKills(name)
+		local total, rows = PT.readPlayerEggRealmKills(name)
 		if total == nil then
 			Library:Notify(name .. ' — egg realm kills unavailable', 8, true)
 			return
@@ -7933,9 +8157,9 @@ local ok, err = pcall(function()
 			lines[#lines + 1] = ('%s(%d)'):format(row.name, row.count)
 		end
 		local text = table.concat(lines, '\n')
-		local copied = copyTextToClipboard(text)
+		local copied = PT.copyTextToClipboard(text)
 		Library:Notify(name .. ' — egg realm kills\n' .. text, 14, true)
-		refreshEggKillsButton()
+		PT.refreshEggKillsButton()
 		if copied then
 			task.defer(function()
 				Library:Notify('Copied egg realm kills to clipboard', 4)
@@ -7947,23 +8171,23 @@ local ok, err = pcall(function()
 		end
 	end
 
-	eggKillsBtn = PlayersBox:AddButton('Egg realm kills', function()
-		showPlayerEggRealmKills()
+	PT.eggKillsBtn = PT.PlayersBox:AddButton('Egg realm kills', function()
+		PT.showPlayerEggRealmKills()
 	end)
 	pcall(function()
-		eggKillsBtn.TextTruncate = Enum.TextTruncate.AtEnd
+		PT.eggKillsBtn.TextTruncate = Enum.TextTruncate.AtEnd
 	end)
-	task.defer(refreshEggKillsButton)
+	task.defer(PT.refreshEggKillsButton)
 	task.spawn(function()
-		while eggKillsBtn and eggKillsBtn.Parent do
-			refreshEggKillsButton()
+		while PT.eggKillsBtn and PT.eggKillsBtn.Parent do
+			PT.refreshEggKillsButton()
 			task.wait(2)
 		end
 	end)
 
-	PlayersBox:AddLabel('Wiki hitbox')
-	PlayersBox:AddButton('Copy hitbox', function()
-		local ok, line, err = pcall(readSelectedHitboxLine)
+	PT.PlayersBox:AddLabel('Wiki hitbox')
+	PT.PlayersBox:AddButton('Copy hitbox', function()
+		local ok, line, err = pcall(PT.readSelectedHitboxLine)
 		if not ok then
 			Library:Notify('Copy hitbox error: ' .. tostring(line))
 			return
@@ -7972,14 +8196,14 @@ local ok, err = pcall(function()
 			Library:Notify(err or 'Could not read hitbox')
 			return
 		end
-		if copyTextToClipboard(line) then
+		if PT.copyTextToClipboard(line) then
 			Library:Notify('Copied: ' .. line)
 		else
 			Library:Notify('Clipboard unavailable')
 		end
 	end)
-	PlayersBox:AddButton('Copy weapon length', function()
-		local ok, line, err = pcall(readSelectedWeaponLength)
+	PT.PlayersBox:AddButton('Copy weapon length', function()
+		local ok, line, err = pcall(PT.readSelectedWeaponLength)
 		if not ok then
 			Library:Notify('Weapon length error: ' .. tostring(line))
 			return
@@ -7988,13 +8212,13 @@ local ok, err = pcall(function()
 			Library:Notify(err or 'Could not measure weapon')
 			return
 		end
-		if copyTextToClipboard(line) then
+		if PT.copyTextToClipboard(line) then
 			Library:Notify('Copied: ' .. line)
 		else
 			Library:Notify(line)
 		end
 	end)
-	PlayersBox:AddToggle('ShowWeaponLength', { Text = 'Show weapon length' }):OnChanged(function(value)
+	PT.PlayersBox:AddToggle('ShowWeaponLength', { Text = 'Show weapon length' }):OnChanged(function(value)
 		if not value then
 			-- Profile load can paint this off before CharacterItems exists.
 			-- Put it back when the saved profile wanted it on.
@@ -8013,45 +8237,45 @@ local ok, err = pcall(function()
 				return
 			end
 			getgenv().SB2ShowWeaponLengthWanted = false
-			stopWeaponLengthPreview()
+			PT.stopWeaponLengthPreview()
 			return
 		end
 		getgenv().SB2ShowWeaponLengthWanted = true
-		startWeaponLengthPreview()
-		local name = getSelectedProfileName()
+		PT.startWeaponLengthPreview()
+		local name = PT.getSelectedProfileName()
 		if name and not getgenv().SB2ConfigLoading then
 			Library:Notify('Weapon length on ' .. name .. ' (only you can see it)')
 		end
 	end)
-	local recordStatus = PlayersBox:AddLabel('Recorded: …')
-	local setRecordStatus = function(text)
-		if not recordStatus then
+	PT.recordStatus = PT.PlayersBox:AddLabel('Recorded: …')
+	PT.setRecordStatus = function(text)
+		if not PT.recordStatus then
 			return
 		end
 		-- AddLabel only redraws through SetText. Writing .Text leaves the line stuck on "Recorded: …".
-		if type(recordStatus.SetText) == 'function' then
-			recordStatus:SetText(text)
+		if type(PT.recordStatus.SetText) == 'function' then
+			PT.recordStatus:SetText(text)
 		else
-			recordStatus.Text = text
+			PT.recordStatus.Text = text
 		end
 	end
 	task.defer(function()
-		local ok, total = pcall(catalogCount)
-		setRecordStatus(ok and ('Recorded: ' .. tostring(total) .. ' weapons') or 'Recorded: 0 weapons')
+		local ok, total = pcall(PT.catalogCount)
+		PT.setRecordStatus(ok and ('Recorded: ' .. tostring(total) .. ' weapons') or 'Recorded: 0 weapons')
 	end)
-	local recordLoopGen = 0
-	local startRecordLoop = function()
-		recordLoopGen = recordLoopGen + 1
-		local gen = recordLoopGen
+	PT.recordLoopGen = 0
+	PT.startRecordLoop = function()
+		PT.recordLoopGen = PT.recordLoopGen + 1
+		local gen = PT.recordLoopGen
 		task.spawn(function()
 			task.wait()
-			while gen == recordLoopGen and isToggleOn('RecordWeaponLengths') do
-				local ok, added, total, here = pcall(recordServerWeapons)
+			while gen == PT.recordLoopGen and isToggleOn('RecordWeaponLengths') do
+				local ok, added, total, here = pcall(PT.recordServerWeapons)
 				if not ok then
-					setRecordStatus('Record failed')
+					PT.setRecordStatus('Record failed')
 					Library:Notify('Record failed: ' .. tostring(added))
 				else
-					setRecordStatus(('Here: %d  ·  saved: %d  ·  +%d'):format(here or 0, total or 0, added or 0))
+					PT.setRecordStatus(('Here: %d  ·  saved: %d  ·  +%d'):format(here or 0, total or 0, added or 0))
 					if type(added) == 'number' and added > 0 then
 						Library:Notify(('Recorded %d new weapons (%d on list)'):format(added, total or 0))
 					end
@@ -8060,7 +8284,7 @@ local ok, err = pcall(function()
 			end
 		end)
 	end
-	PlayersBox:AddToggle('RecordWeaponLengths', { Text = 'Record weapon lengths' }):OnChanged(function(value)
+	PT.PlayersBox:AddToggle('RecordWeaponLengths', { Text = 'Record weapon lengths' }):OnChanged(function(value)
 		if not value then
 			if getgenv().SB2ConfigLoading and getgenv().SB2RecordWeaponLengthsWanted then
 				task.defer(function()
@@ -8077,20 +8301,20 @@ local ok, err = pcall(function()
 				return
 			end
 			getgenv().SB2RecordWeaponLengthsWanted = false
-			recordLoopGen = recordLoopGen + 1
+			PT.recordLoopGen = PT.recordLoopGen + 1
 			local stored = blitzKnown.snapshot()
-			local ok, total = pcall(catalogCount)
-			setRecordStatus(ok and ('Recorded: ' .. tostring(total) .. ' weapons') or 'Recorded: 0 weapons')
+			local ok, total = pcall(PT.catalogCount)
+			PT.setRecordStatus(ok and ('Recorded: ' .. tostring(total) .. ' weapons') or 'Recorded: 0 weapons')
 			if stored > 0 then
 				Library:Notify(('Stored %d current weapons. Blitz will only equip new ones.'):format(stored))
 			end
 			return
 		end
 		getgenv().SB2RecordWeaponLengthsWanted = true
-		startRecordLoop()
+		PT.startRecordLoop()
 	end)
-	PlayersBox:AddButton('Copy recorded lengths', function()
-		local ok, lines = pcall(recordedWeaponLines)
+	PT.PlayersBox:AddButton('Copy recorded lengths', function()
+		local ok, lines = pcall(PT.recordedWeaponLines)
 		if not ok then
 			Library:Notify('Copy failed: ' .. tostring(lines))
 			return
@@ -8100,27 +8324,44 @@ local ok, err = pcall(function()
 			return
 		end
 		local text = table.concat(lines, '\n')
-		if copyTextToClipboard(text) then
+		if PT.copyTextToClipboard(text) then
 			Library:Notify(('Copied %d weapons'):format(#lines))
 		else
 			Library:Notify(text)
 		end
 	end)
-	local blitzStatus = PlayersBox:AddLabel('Blitz: idle')
-	PlayersBox:AddToggle('BlitzWeapons', { Text = 'Blitz my weapons' }):OnChanged(function(value)
+	PT.PlayersBox:AddButton('Re-measure my scythes', function()
+		task.spawn(function()
+			local caught, missed = PT.remeasureMyScythes(function(i, n, name)
+				if PT.blitzStatus then
+					PT.blitzStatus.Text = ('Scythes %d/%d · %s'):format(i, n, name)
+				end
+			end)
+			if PT.blitzStatus then
+				PT.blitzStatus.Text = 'Blitz: idle'
+			end
+			if caught == nil then
+				Library:Notify(tostring(missed))
+			else
+				Library:Notify(('Scythes re-measured: %d, missed %d. Your old weapon is back.'):format(caught, missed))
+			end
+		end)
+	end)
+	PT.blitzStatus = PT.PlayersBox:AddLabel('Blitz: idle')
+	PT.PlayersBox:AddToggle('BlitzWeapons', { Text = 'Blitz my weapons' }):OnChanged(function(value)
 		if not value then
-			blitzWeaponsRunning = false
-			if blitzStatus then
-				blitzStatus.Text = 'Blitz: idle'
+			PT.blitzWeaponsRunning = false
+			if PT.blitzStatus then
+				PT.blitzStatus.Text = 'Blitz: idle'
 			end
 			return
 		end
-		if blitzWeaponsRunning then
+		if PT.blitzWeaponsRunning then
 			return
 		end
 		task.spawn(function()
 			-- Anytime: try every weapon you own, not just ones Blitz hasn't seen before.
-			local list = unrecordedInventoryWeapons(true)
+			local list = PT.unrecordedInventoryWeapons(true)
 			if #list == 0 then
 				Library:Notify('No weapons to try.')
 				if Toggles.BlitzWeapons then
@@ -8128,42 +8369,42 @@ local ok, err = pcall(function()
 				end
 				return
 			end
-			local profile = myProfileFolder()
+			local profile = PT.myProfileFolder()
 			local previousId = profile and profile:FindFirstChild('Equip') and profile.Equip:FindFirstChild('Right') and profile.Equip.Right.Value
-			local previousItem = myInventoryItemById(previousId)
-			blitzWeaponsRunning = true
+			local previousItem = PT.myInventoryItemById(previousId)
+			PT.blitzWeaponsRunning = true
 			Library:Notify(('Hold onto your butt. Trying on %d weapons.'):format(#list))
 			local caught, missed = 0, 0
 			for i, item in ipairs(list) do
-				if not blitzWeaponsRunning or not isToggleOn('BlitzWeapons') then
+				if not PT.blitzWeaponsRunning or not isToggleOn('BlitzWeapons') then
 					break
 				end
-				if blitzSkipWeaponName(item.Name) then
+				if PT.blitzSkipWeaponName(item.Name) then
 					continue
 				end
-				if blitzStatus then
-					blitzStatus.Text = ('Blitz %d/%d · %s'):format(i, #list, item.Name)
+				if PT.blitzStatus then
+					PT.blitzStatus.Text = ('Blitz %d/%d · %s'):format(i, #list, item.Name)
 				end
-				local fired = equipMyWeapon(item)
-				local tool = fired and waitForMyWeaponTool(item.Name, 1.6) or nil
+				local fired = PT.equipMyWeapon(item)
+				local tool = fired and PT.waitForMyWeaponTool(item.Name, 1.6) or nil
 				if tool then
-					rememberMeasuredTool(item.Name, tool)
+					PT.rememberMeasuredTool(item.Name, tool)
 					blitzKnown.mark(item.Name)
 					caught = caught + 1
 				else
 					missed = missed + 1
 				end
 			end
-			blitzWeaponsRunning = false
+			PT.blitzWeaponsRunning = false
 			if previousItem then
-				equipMyWeapon(previousItem)
+				PT.equipMyWeapon(previousItem)
 			end
 			Library:Notify(('Closet sprint done. Caught %d, missed %d. Your old weapon is back.'):format(caught, missed))
 			if Toggles.BlitzWeapons and isToggleOn('BlitzWeapons') then
 				Toggles.BlitzWeapons:SetValue(false)
 			end
-			if blitzStatus then
-				blitzStatus.Text = ('Blitz: caught %d, missed %d'):format(caught, missed)
+			if PT.blitzStatus then
+				PT.blitzStatus.Text = ('Blitz: caught %d, missed %d'):format(caught, missed)
 			end
 		end)
 	end)
@@ -8176,19 +8417,19 @@ local ok, err = pcall(function()
 
 	-- Services can resolve a few seconds after load (late fallback above), so always
 	-- build the toggle and check for the inventory module when it is clicked.
-	local beforeViewRows = {}
-	for _, ch in ipairs(PlayersBox.Container and PlayersBox.Container:GetChildren() or {}) do
+	PT.beforeViewRows = {}
+	for _, ch in ipairs(PT.PlayersBox.Container and PT.PlayersBox.Container:GetChildren() or {}) do
 		if ch:IsA('GuiObject') then
-			beforeViewRows[ch] = true
+			PT.beforeViewRows[ch] = true
 		end
 	end
 	do
-		PlayersBox:AddToggle('ViewPlayersInventory', { Text = 'Inventory' }):OnChanged(function(value)
+		PT.PlayersBox:AddToggle('ViewPlayersInventory', { Text = 'Inventory' }):OnChanged(function(value)
 			if not value then
-				restoreOwnInventory()
+				PT.restoreOwnInventory()
 				return
 			end
-			local svc = RequiredServices or getgenv().SB2RequiredServices
+			local svc = PT.RequiredServices or getgenv().SB2RequiredServices
 			if type(svc) == 'table' and type(svc.InventoryUI) ~= 'table' then
 				pcall(function()
 					svc.InventoryUI = require(game:GetService('ReplicatedStorage').CardinalClient.MainModule.Services.UI.Inventory)
@@ -8202,19 +8443,19 @@ local ok, err = pcall(function()
 				return
 			end
 
-			local name = getSelectedProfileName()
-				or resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
+			local name = PT.getSelectedProfileName()
+				or PT.resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
 			getgenv().SB2InvViewName = name
-			local profile = name and profileMem.park(name) or nil
-			if not applyInventoryView(profile) then
+			local profile = name and PT.profileMem.park(name) or nil
+			if not PT.applyInventoryView(profile) then
 				Library:Notify((name or 'That player') .. ' — no saved inventory')
-				restoreOwnInventory()
+				PT.restoreOwnInventory()
 				if Toggles.ViewPlayersInventory then
 					Toggles.ViewPlayersInventory:SetValue(false)
 				end
 				return
 			end
-			if profileMem.isLive(name) then
+			if PT.profileMem.isLive(name) then
 				Library:Notify('Open your inventory in-game to view ' .. name .. "'s items")
 			else
 				Library:Notify('Open your inventory in-game to view ' .. name .. "'s last items")
@@ -8222,9 +8463,9 @@ local ok, err = pcall(function()
 		end)
 	end
 
-	PlayersBox:AddToggle('ViewPlayer', { Text = 'Spectate' }):OnChanged(function(value)
+	PT.PlayersBox:AddToggle('ViewPlayer', { Text = 'Spectate' }):OnChanged(function(value)
 		if not value then
-			spectateTargetName = nil
+			PT.spectateTargetName = nil
 			pcall(restoreLocalSpectateView)
 			return
 		end
@@ -8233,11 +8474,11 @@ local ok, err = pcall(function()
 			Toggles.ViewPlayerStream:SetValue(false)
 		end
 
-		local name = getSelectedProfileName()
-		spectateTargetName = name
+		local name = PT.getSelectedProfileName()
+		PT.spectateTargetName = name
 		getgenv().SB2SpectateTargetName = name
-		selectedProfileName = name
-		selectedPlayer = name and Players:FindFirstChild(name) or nil
+		PT.selectedProfileName = name
+		PT.selectedPlayer = name and Players:FindFirstChild(name) or nil
 		if not name then
 			Library:Notify('Select a player in Profiles to spectate', 8, true)
 			Toggles.ViewPlayer:SetValue(false)
@@ -8250,17 +8491,17 @@ local ok, err = pcall(function()
 		-- Never block the toggle OnChanged thread (SetValue / UI deadlocks).
 		task.spawn(function()
 			while isToggleOn('ViewPlayer') and getgenv().SB2SpectateGen == spectateGen do
-				name = spectateTargetName or getSelectedProfileName()
+				name = PT.spectateTargetName or PT.getSelectedProfileName()
 				if not name then
-					fixCamera(LocalPlayer.Character or Character)
+					fixCamera(LocalPlayer.Character or PT.Character)
 					task.wait(0.1)
 					continue
 				end
-				local char, plr = resolveCharacterByName(name)
-				selectedProfileName = name
-				selectedPlayer = plr
+				local char, plr = PT.resolveCharacterByName(name)
+				PT.selectedProfileName = name
+				PT.selectedPlayer = plr
 				local cam = getLiveCamera()
-				if char and not isDead(char) then
+				if char and not PT.isDead(char) then
 					local subject = cameraSubjectFrom(char)
 					if cam and subject and cam.CameraSubject ~= subject then
 						cam.CameraSubject = subject
@@ -8268,7 +8509,7 @@ local ok, err = pcall(function()
 						cam.CameraSubject = subject
 					end
 				else
-					fixCamera(LocalPlayer.Character or Character)
+					fixCamera(LocalPlayer.Character or PT.Character)
 				end
 				task.wait(0.1)
 			end
@@ -8280,15 +8521,15 @@ local ok, err = pcall(function()
 
 	-- Stream spectate: briefly sit ≥600 studs above them so their chunk loads, return home,
 	-- keep CameraSubject + ReplicationFocus on them (body stays at your spot).
-	local STREAM_SPECTATE_Y = 600
-	local lastStreamSpectatePullAt = 0
-	PlayersBox:AddToggle('ViewPlayerStream', {
+	PT.STREAM_SPECTATE_Y = 600
+	PT.lastStreamSpectatePullAt = 0
+	PT.PlayersBox:AddToggle('ViewPlayerStream', {
 		Text = 'Spectate (stream)',
 		Tooltip = 'Teleport ≥600 studs above target to stream them in, return to your position, keep viewing them',
 	}):OnChanged(function(value)
 		if not value then
 			if not isToggleOn('ViewPlayer') then
-				spectateTargetName = nil
+				PT.spectateTargetName = nil
 			end
 			pcall(restoreLocalSpectateView)
 			return
@@ -8298,11 +8539,11 @@ local ok, err = pcall(function()
 			Toggles.ViewPlayer:SetValue(false)
 		end
 
-		local name = getSelectedProfileName()
-		spectateTargetName = name
+		local name = PT.getSelectedProfileName()
+		PT.spectateTargetName = name
 		getgenv().SB2SpectateTargetName = name
-		selectedProfileName = name
-		selectedPlayer = name and Players:FindFirstChild(name) or nil
+		PT.selectedProfileName = name
+		PT.selectedPlayer = name and Players:FindFirstChild(name) or nil
 		if not name then
 			Library:Notify('Select a player in Profiles to stream-spectate', 8, true)
 			Toggles.ViewPlayerStream:SetValue(false)
@@ -8312,7 +8553,7 @@ local ok, err = pcall(function()
 		task.spawn(function()
 			local myChar = getMyCharacterModel() or LocalPlayer.Character
 			local myHrp = myChar and myChar:FindFirstChild('HumanoidRootPart')
-			local tChar = select(1, resolveCharacterByName(name))
+			local tChar = select(1, PT.resolveCharacterByName(name))
 			local tHrp = tChar and tChar:FindFirstChild('HumanoidRootPart')
 			if not myHrp or not tHrp then
 				Library:Notify('Need your HRP and their character to stream-spectate')
@@ -8321,7 +8562,7 @@ local ok, err = pcall(function()
 			end
 
 			local homeCf = myHrp.CFrame
-			local streamCf = CFrame.new(tHrp.Position + Vector3.new(0, STREAM_SPECTATE_Y, 0))
+			local streamCf = CFrame.new(tHrp.Position + Vector3.new(0, PT.STREAM_SPECTATE_Y, 0))
 			pcall(function()
 				myHrp.AssemblyLinearVelocity = Vector3.zero
 				myHrp.AssemblyAngularVelocity = Vector3.zero
@@ -8334,8 +8575,8 @@ local ok, err = pcall(function()
 				LocalPlayer:RequestStreamAroundAsync(tHrp.Position, 40)
 			end)
 			task.wait(0.4)
-			name = spectateTargetName or name
-			tChar = select(1, resolveCharacterByName(name))
+			name = PT.spectateTargetName or name
+			tChar = select(1, PT.resolveCharacterByName(name))
 			tHrp = tChar and tChar:FindFirstChild('HumanoidRootPart') or tHrp
 			if myHrp.Parent then
 				pcall(function()
@@ -8355,17 +8596,17 @@ local ok, err = pcall(function()
 			getgenv().SB2SpectateGen = (tonumber(getgenv().SB2SpectateGen) or 0) + 1
 			local streamGen = getgenv().SB2SpectateGen
 			while isToggleOn('ViewPlayerStream') and getgenv().SB2SpectateGen == streamGen do
-				name = spectateTargetName or getSelectedProfileName()
+				name = PT.spectateTargetName or PT.getSelectedProfileName()
 				if not name then
-					fixCamera(LocalPlayer.Character or Character)
+					fixCamera(LocalPlayer.Character or PT.Character)
 					task.wait(0.1)
 					continue
 				end
-				local char, plr = resolveCharacterByName(name)
-				selectedProfileName = name
-				selectedPlayer = plr
+				local char, plr = PT.resolveCharacterByName(name)
+				PT.selectedProfileName = name
+				PT.selectedPlayer = plr
 				local cam = getLiveCamera()
-				if char and not isDead(char) then
+				if char and not PT.isDead(char) then
 					local subject = cameraSubjectFrom(char)
 					local thrp = char:FindFirstChild('HumanoidRootPart')
 					if cam and subject then
@@ -8378,8 +8619,8 @@ local ok, err = pcall(function()
 							end
 						end)
 						local now = os.clock()
-						if (now - lastStreamSpectatePullAt) >= 2.5 then
-							lastStreamSpectatePullAt = now
+						if (now - PT.lastStreamSpectatePullAt) >= 2.5 then
+							PT.lastStreamSpectatePullAt = now
 							task.defer(function()
 								pcall(function()
 									if thrp.Parent then
@@ -8390,7 +8631,7 @@ local ok, err = pcall(function()
 						end
 					end
 				else
-					fixCamera(LocalPlayer.Character or Character)
+					fixCamera(LocalPlayer.Character or PT.Character)
 				end
 				task.wait(0.1)
 			end
@@ -8421,17 +8662,17 @@ local ok, err = pcall(function()
 		pcall(Library.Notify, Library, text, 5)
 		Library.IsNotifyEnabled = gate
 	end
-	PlayersBox:AddButton('Equip their weapon', function()
+	PT.PlayersBox:AddButton('Equip their weapon', function()
 		local api = copyWeaponApi()
 		if not api then
 			copyWeaponNotify('CopyWeapon.lua is missing')
 			return
 		end
-		local name = getSelectedProfileName() or resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
+		local name = PT.getSelectedProfileName() or PT.resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
 		local _, msg = api.equipFrom(name)
 		copyWeaponNotify(msg)
 	end)
-	PlayersBox:AddToggle('CopyWeaponFollow', {
+	PT.PlayersBox:AddToggle('CopyWeaponFollow', {
 		Text = 'Keep copying their weapon',
 		Tooltip = 'Whenever the selected player switches weapons, equip the same one from your inventory',
 	}):OnChanged(function(value)
@@ -8443,7 +8684,7 @@ local ok, err = pcall(function()
 			api.stop()
 			return
 		end
-		local name = getSelectedProfileName() or resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
+		local name = PT.getSelectedProfileName() or PT.resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
 		if not name then
 			copyWeaponNotify('Select a player in Profiles first')
 			if Toggles.CopyWeaponFollow then
@@ -8460,9 +8701,9 @@ local ok, err = pcall(function()
 	-- Show Inventory / Spectate / Spectate (stream) right under the player list (their code stays
 	-- here because it uses helpers defined above).
 	pcall(function()
-		local c = PlayersBox and PlayersBox.Container
-		local playersTopRows = PlayersBox.__ptTopRows
-		if not (c and playersTopRows and beforeViewRows) then
+		local c = PT.PlayersBox and PT.PlayersBox.Container
+		local playersTopRows = PT.PlayersBox.__ptTopRows
+		if not (c and playersTopRows and PT.beforeViewRows) then
 			return
 		end
 		local rows = {}
@@ -8478,7 +8719,7 @@ local ok, err = pcall(function()
 		for _, r in ipairs(rows) do
 			if playersTopRows[r] then
 				top[#top + 1] = r
-			elseif not beforeViewRows[r] then
+			elseif not PT.beforeViewRows[r] then
 				moved[#moved + 1] = r
 			else
 				rest[#rest + 1] = r
@@ -8498,7 +8739,7 @@ local ok, err = pcall(function()
 	-- when join privacy is on — GetPlayerPlaceInstanceAsync + job id still works,
 	-- and does not need a teleport pad.
 	do
-		local JoinBox = PlayersTab:AddRightGroupbox('Join player')
+		local JoinBox = PT.PlayersTab:AddRightGroupbox('Join player')
 		assert(JoinBox, 'Join player groupbox nil')
 		local HttpService = game:GetService('HttpService')
 		local TeleportService = game:GetService('TeleportService')
@@ -8587,11 +8828,11 @@ local ok, err = pcall(function()
 		-- Profiles dropdown only (not spectate lock).
 		local function getJoinProfileName()
 			local fromOpt = Options.PlayerList and Options.PlayerList.Value
-			local name = resolveProfileName(fromOpt)
+			local name = PT.resolveProfileName(fromOpt)
 			if name and name ~= '' then
 				return name
 			end
-			return resolveProfileName(selectedProfileName)
+			return PT.resolveProfileName(PT.selectedProfileName)
 		end
 
 		-- Roblox userPresenceType: 0 Offline, 1 Online (website), 2 InGame, 3 InStudio.
@@ -8770,7 +9011,7 @@ local ok, err = pcall(function()
 
 		local function universeIsSb2(universeId)
 			local key = idStr(universeId)
-			return key ~= '' and EXTRA_LAUNCH_GAME_IDS[key] == true
+			return key ~= '' and PT.EXTRA_LAUNCH_GAME_IDS[key] == true
 		end
 
 		local function placeIdIsListedSb2(placeId)
@@ -8778,7 +9019,7 @@ local ok, err = pcall(function()
 			if not placeId then
 				return false
 			end
-			if EXTRA_LAUNCH_PLACE_IDS[idStr(placeId)] then
+			if PT.EXTRA_LAUNCH_PLACE_IDS[idStr(placeId)] then
 				return true
 			end
 			if type(getgenv().SB2IsSb2LocationPlace) == 'function' then
@@ -9195,7 +9436,7 @@ local ok, err = pcall(function()
 
 	-- Self tab: your character. Own function so these locals stay off the outer 200-register budget.
 	;(function()
-		local SelfTab = Window:AddTab('Self', 'user')
+		local SelfTab = PT.Window:AddTab('Self', 'user')
 		assert(SelfTab, 'Self tab nil')
 
 	-- Walkspeed (local character). Default comes from the same place View stats reads
@@ -9228,7 +9469,7 @@ local ok, err = pcall(function()
 					return math.clamp(attr, 1, 500)
 				end
 			end
-			local info = readPlayerStats(LocalPlayer.Name)
+			local info = PT.readPlayerStats(LocalPlayer.Name)
 			if info and type(info.walkSpeed) == 'number' and info.walkSpeed > 0 then
 				return math.clamp(info.walkSpeed, 1, 500)
 			end
@@ -10060,8 +10301,8 @@ local ok, err = pcall(function()
 	getgenv().SB2DefaultCursorLock = true
 	restoreDefaultCursor()
 	stripObsidianCursor()
-	local lastCharacterAddedAt = os.clock()
-	local voidHuskSince = nil
+	PT.lastCharacterAddedAt = os.clock()
+	PT.voidHuskSince = nil
 
 	local function tryClickNoRevive()
 		local pg = LocalPlayer:FindFirstChild('PlayerGui')
@@ -10386,10 +10627,10 @@ local ok, err = pcall(function()
 	end)
 
 	safeConnect(LocalPlayer.CharacterAdded, function(newCharacter)
-		Character = newCharacter
+		PT.Character = newCharacter
 		cachedMyChar, cachedMyCharAt = nil, 0
-		lastCharacterAddedAt = os.clock()
-		voidHuskSince = nil
+		PT.lastCharacterAddedAt = os.clock()
+		PT.voidHuskSince = nil
 		hookCharacterDeathCam(newCharacter)
 		restoreCamAfterRevive(newCharacter)
 		task.spawn(function()
@@ -10579,8 +10820,8 @@ local ok, err = pcall(function()
 			lastHeavyCamCheckAt = now
 			cachedMapGone = mapLooksGone()
 			if cachedMapGone then
-				if (now - lastMapGoneNotifyAt) > 8 then
-					lastMapGoneNotifyAt = now
+				if (now - PT.lastMapGoneNotifyAt) > 8 then
+					PT.lastMapGoneNotifyAt = now
 					pcall(function()
 						Library:Notify('Map unloaded — requesting stream…')
 					end)
@@ -11383,7 +11624,7 @@ local ok, err = pcall(function()
 		end
 
 		local function installCurseSelfDamageBlock()
-			local svc = RequiredServices or getgenv().SB2RequiredServices
+			local svc = PT.RequiredServices or getgenv().SB2RequiredServices
 			if not svc then
 				return false
 			end
@@ -12099,7 +12340,7 @@ local ok, err = pcall(function()
 		getgenv().SB2RefreshSkillDropdown = refreshSkillDropdown
 
 		local function getGameSkillsService()
-			local svc = RequiredServices or getgenv().SB2RequiredServices
+			local svc = PT.RequiredServices or getgenv().SB2RequiredServices
 			if type(svc) == 'table' and type(svc.Skills) == 'table' then
 				return svc.Skills
 			end
@@ -13701,8 +13942,8 @@ local ok, err = pcall(function()
 			do
 				local wbUntil = tonumber(getgenv().SB2WindBlastUntil) or 0
 				if wbUntil > os.clock()
-					and RequiredServices and RequiredServices.Combat
-					and type(RequiredServices.Combat.DealDamage) == 'function'
+					and PT.RequiredServices and PT.RequiredServices.Combat
+					and type(PT.RequiredServices.Combat.DealDamage) == 'function'
 				then
 					local cfg = getgenv().SB2WindBlastCfg or {}
 					local me = getMyBringPart()
@@ -13712,7 +13953,7 @@ local ok, err = pcall(function()
 						local flat = Vector3.new(off.X, 0, off.Z)
 						if off.Magnitude <= (tonumber(cfg.range) or 45) then
 							local dir = flat.Magnitude > 0.001 and flat.Unit or Vector3.new(0, 0, 1)
-							if pcall(RequiredServices.Combat.DealDamage, mob, 'Wind Blast', { Direction = dir }) then
+							if pcall(PT.RequiredServices.Combat.DealDamage, mob, 'Wind Blast', { Direction = dir }) then
 								hit = true
 								getgenv().SB2WindBlastHits = (tonumber(getgenv().SB2WindBlastHits) or 0) + 1
 							end
@@ -13723,31 +13964,31 @@ local ok, err = pcall(function()
 
 			-- WD *hub* only — event instances (SB2WaveDefensePlace) need Attack remotes for CTF/skill reach.
 			if isWdHubKillauraCap() then
-				if RequiredServices
-					and RequiredServices.Combat
-					and type(RequiredServices.Combat.DealDamage) == 'function'
+				if PT.RequiredServices
+					and PT.RequiredServices.Combat
+					and type(PT.RequiredServices.Combat.DealDamage) == 'function'
 				then
 					if tag then
-						hit = pcall(RequiredServices.Combat.DealDamage, mob, tag)
+						hit = pcall(PT.RequiredServices.Combat.DealDamage, mob, tag)
 					end
 					if not hit then
-						hit = pcall(RequiredServices.Combat.DealDamage, mob, nil)
+						hit = pcall(PT.RequiredServices.Combat.DealDamage, mob, nil)
 					end
 				end
 				return hit
 			end
 
-			if RequiredServices
-				and RequiredServices.Combat
-				and type(RequiredServices.Combat.DealDamage) == 'function'
+			if PT.RequiredServices
+				and PT.RequiredServices.Combat
+				and type(PT.RequiredServices.Combat.DealDamage) == 'function'
 			then
 				if tag then
-					local okSkill = pcall(RequiredServices.Combat.DealDamage, mob, tag)
+					local okSkill = pcall(PT.RequiredServices.Combat.DealDamage, mob, tag)
 					if okSkill then
 						hit = true
 					end
 				end
-				local okBasic = pcall(RequiredServices.Combat.DealDamage, mob, nil)
+				local okBasic = pcall(PT.RequiredServices.Combat.DealDamage, mob, nil)
 				if okBasic then
 					hit = true
 				end
@@ -13902,9 +14143,9 @@ local ok, err = pcall(function()
 		end
 
 		;(function()
-		local CombatTab = Window:AddTab('Combat', 'swords')
-		local FarmTab = Window:AddTab('Farm', 'swords')
-		local BossTab = Window:AddTab('Boss', 'swords')
+		local CombatTab = PT.Window:AddTab('Combat', 'swords')
+		local FarmTab = PT.Window:AddTab('Farm', 'swords')
+		local BossTab = PT.Window:AddTab('Boss', 'swords')
 		local CombatBox = CombatTab:AddLeftGroupbox('Combat')
 		local FarmBox = FarmTab:AddLeftGroupbox('Event dive')
 		local WdBox = FarmTab:AddRightGroupbox('Wave Defense')
@@ -15298,44 +15539,46 @@ local ok, err = pcall(function()
 
 		-- Event dive owns ~140 locals — nested IIFE so Combat/Farm UI chunk stays under Luau's 200-register cap.
 		;(function()
+		-- Top-level settings/state live in one table: Luau allows only 200 locals per function.
+		local ED = {}
 		-- Event dive: Bluu XZ-follow on the mob's *real* CF, Y under the floor
 		-- Vacuum-style event farm: hover ABOVE the attack CFrame (real CF when
 		-- client-stacked) and DealDamage from the dive loop — same idea as
 		-- AutoFarm BringMobs. Fight height scales with equipped Blade hitbox length.
-		local DIVE_HOVER = 8 -- fallback when blade can't be measured
+		ED.DIVE_HOVER = 8 -- fallback when blade can't be measured
 		-- CTF reach height: HRP ~one platform below mob feet (see Event dive approach).
-		local DIVE_FIGHT_BELOW_FEET = 2
+		ED.DIVE_FIGHT_BELOW_FEET = 2
 		-- Nuke-boss fight height: stand on head/crown top (+ studs above highest part).
-		local DIVE_NUKE_HEAD_ABOVE = 16 -- head-top grind (Atheon/Deity + Vyroth, Panku, Terror*, Guardian's Vessel, Wendigo, Dracula, …)
-		local DIVE_NUKE_AIM_BODY_UP = 0.35
-		local DIVE_BOSS_MOVE_THRESH = 8
-		local DIVE_BOSS_Y_THRESH = 5
-		local DIVE_WRITE_DEBOUNCE = 1.5
-		local DIVE_PLATFORM_STEP = 5.5 -- one tier down (lower ledge CTF range)
-		local DIVE_APPROACH_MAX = 720 -- event arenas are large; old cap caused bad-engage / no target
-		local DIVE_CIRCLE_DODGE = true
-		local DIVE_SURFACE_FLEE_SEC = 4 -- fight/heal on surface before under-map when already low HP
-		local DIVE_ARRIVE = 7
-		local DIVE_SNAP_DIST = 8
-		local DIVE_TWEEN_SPEED = 300
-		local DIVE_APPROACH_SPEED_MULT = 1.9
-		local DIVE_DASH_CHASE_MULT = 2.8
-		local DIVE_DASH_BLINK_FLAT = 48
-		local DIVE_BOSS_TRACK_INTERVAL = 0.14
-		local DIVE_HIT_DELAY = 0.14
-		local DIVE_AURA_RANGE = AUTO_ATTACK_RANGE
-		local DIVE_FLEE_RANGE = math.max(320, AUTO_ATTACK_RANGE)
-		local DIVE_STREAM_RADIUS = 72
-		local DIVE_MAX_KEEP = 360
-		local DIVE_HP_FLEE = 0.50
-		local DIVE_HP_RETURN = 0.95
-		local DIVE_HP_PANIC = 0.25
-		local DIVE_CENTER_RANGE = 14
-		local DIVE_POISON_HEAL = 0.82
+		ED.DIVE_NUKE_HEAD_ABOVE = 16 -- head-top grind (Atheon/Deity + Vyroth, Panku, Terror*, Guardian's Vessel, Wendigo, Dracula, …)
+		ED.DIVE_NUKE_AIM_BODY_UP = 0.35
+		ED.DIVE_BOSS_MOVE_THRESH = 8
+		ED.DIVE_BOSS_Y_THRESH = 5
+		ED.DIVE_WRITE_DEBOUNCE = 1.5
+		ED.DIVE_PLATFORM_STEP = 5.5 -- one tier down (lower ledge CTF range)
+		ED.DIVE_APPROACH_MAX = 720 -- event arenas are large; old cap caused bad-engage / no target
+		ED.DIVE_CIRCLE_DODGE = true
+		ED.DIVE_SURFACE_FLEE_SEC = 4 -- fight/heal on surface before under-map when already low HP
+		ED.DIVE_ARRIVE = 7
+		ED.DIVE_SNAP_DIST = 8
+		ED.DIVE_TWEEN_SPEED = 300
+		ED.DIVE_APPROACH_SPEED_MULT = 1.9
+		ED.DIVE_DASH_CHASE_MULT = 2.8
+		ED.DIVE_DASH_BLINK_FLAT = 48
+		ED.DIVE_BOSS_TRACK_INTERVAL = 0.14
+		ED.DIVE_HIT_DELAY = 0.14
+		ED.DIVE_AURA_RANGE = AUTO_ATTACK_RANGE
+		ED.DIVE_FLEE_RANGE = math.max(320, AUTO_ATTACK_RANGE)
+		ED.DIVE_STREAM_RADIUS = 72
+		ED.DIVE_MAX_KEEP = 360
+		ED.DIVE_HP_FLEE = 0.50
+		ED.DIVE_HP_RETURN = 0.95
+		ED.DIVE_HP_PANIC = 0.25
+		ED.DIVE_CENTER_RANGE = 14
+		ED.DIVE_POISON_HEAL = 0.82
 
 		-- Place-specific Event dive farm pads. F5: stay in the labyrinth (grid),
 		-- never the boss castle box on the right.
-		local DIVE_FARM_ZONES = {
+		ED.DIVE_FARM_ZONES = {
 			[580239979] = { -- F5 Desolate Dunes
 				-- Keep well inside the maze — maxZ used to sit on the bridge and
 				-- pin bots against the boss-room edge (looked like a freeze).
@@ -15359,22 +15602,22 @@ local ok, err = pcall(function()
 				label = 'The Between',
 			},
 		}
-		local DIVE_FIRE_HEAL = 0.65
-		local DIVE_RETARGET_SEC = 0.35
+		ED.DIVE_FIRE_HEAL = 0.65
+		ED.DIVE_RETARGET_SEC = 0.35
 		-- Drop under arena floor to regen; keep XZ near boss so stream doesn't despawn him.
-		local DIVE_FLEE_UNDER = 38
-		local DIVE_FLEE_UNDER_BOSS = 58
-		local DIVE_FLEE_RING = 14
-		local DIVE_TELE_NEAR = 160
-		local DIVE_NUKE_HOLD = 1.2
-		local DIVE_NUKE_COOLDOWN = 2.5
-		local DIVE_TELE_CACHE_SEC = 0.9
+		ED.DIVE_FLEE_UNDER = 38
+		ED.DIVE_FLEE_UNDER_BOSS = 58
+		ED.DIVE_FLEE_RING = 14
+		ED.DIVE_TELE_NEAR = 160
+		ED.DIVE_NUKE_HOLD = 1.2
+		ED.DIVE_NUKE_COOLDOWN = 2.5
+		ED.DIVE_TELE_CACHE_SEC = 0.9
 		-- Hard rails — never blink across the map / into void.
-		local DIVE_SAFE_FLAT = 48
-		local DIVE_SAFE_Y = 36
-		local DIVE_MAX_BLINK = 42
-		local DIVE_LONG_HOP = 350 -- AutoFarm-style approach blinks (mobs + roam)
-		local DIVE_DODGE_RING = 38
+		ED.DIVE_SAFE_FLAT = 48
+		ED.DIVE_SAFE_Y = 36
+		ED.DIVE_MAX_BLINK = 42
+		ED.DIVE_LONG_HOP = 350 -- AutoFarm-style approach blinks (mobs + roam)
+		ED.DIVE_DODGE_RING = 38
 
 		local function rubricatusCoverActive(pos)
 			local fn = getgenv().SB2RubricatusInCoverWindow
@@ -15431,9 +15674,9 @@ local ok, err = pcall(function()
 		-- Auto farm height only raises the floor for long weapons — never lowers
 		-- a user-set slider.
 		local function diveFarmAboveStuds()
-			local manual = math.clamp(diveOptNumber('DiveFarmHeight', DIVE_HOVER), -40, 80)
+			local manual = math.clamp(diveOptNumber('DiveFarmHeight', ED.DIVE_HOVER), -40, 80)
 			if diveAutoHeightOn() then
-				local reach = tonumber(getgenv().SB2DiveWeaponReach) or DIVE_HOVER
+				local reach = tonumber(getgenv().SB2DiveWeaponReach) or ED.DIVE_HOVER
 				local autoH = math.clamp(reach * 0.55, 6, 40)
 				return math.max(manual, autoH)
 			end
@@ -15442,12 +15685,12 @@ local ok, err = pcall(function()
 
 		-- Event darkness (workspace.DarknerOrb): lock vacuum XZ to its center.
 		-- Never touch Y — Farm height slider / existing hover owns that.
-		local diveDarknerOrbInst = nil
+		ED.diveDarknerOrbInst = nil
 		local function diveDarknerOrbPos()
-			local orb = diveDarknerOrbInst
+			local orb = ED.diveDarknerOrbInst
 			if not (orb and orb.Parent) then
 				orb = workspace:FindFirstChild('DarknerOrb')
-				diveDarknerOrbInst = orb
+				ED.diveDarknerOrbInst = orb
 			end
 			if not orb then
 				return nil
@@ -15499,16 +15742,16 @@ local ok, err = pcall(function()
 		end
 
 		local function diveFleeUnderDepth(isBoss)
-			local base = math.clamp(diveOptNumber('DiveFleeDepth', DIVE_FLEE_UNDER), 10, 120)
+			local base = math.clamp(diveOptNumber('DiveFleeDepth', ED.DIVE_FLEE_UNDER), 10, 120)
 			if isBoss then
-				local bossFloor = math.clamp(diveOptNumber('DiveFleeDepthBoss', DIVE_FLEE_UNDER_BOSS), 10, 140)
+				local bossFloor = math.clamp(diveOptNumber('DiveFleeDepthBoss', ED.DIVE_FLEE_UNDER_BOSS), 10, 140)
 				return math.max(base, bossFloor)
 			end
 			return base
 		end
 
-		local ELEMENT_STICK_SEC = 18
-		local DIVE_IGNORE_WS = {
+		ED.ELEMENT_STICK_SEC = 18
+		ED.DIVE_IGNORE_WS = {
 			Camera = true,
 			Terrain = true,
 			Characters = true,
@@ -15533,18 +15776,18 @@ local ok, err = pcall(function()
 			TreeEffect = true,
 			CharacterItems = true,
 		}
-		local diveNoclipOrig = {}
-		local diveNoclipGroups = {}
-		local DIVE_NOCLIP_GROUP = 'SB2DiveNoclip'
-		local diveNoclipGroupReady = false
-		local DIVE_MOB_COLLISION_GROUPS = { 'Mobs', 'MobsNoCollision', 'Mob', 'Enemies' }
-		local diveMobCollideOn = false
+		ED.diveNoclipOrig = {}
+		ED.diveNoclipGroups = {}
+		ED.DIVE_NOCLIP_GROUP = 'SB2DiveNoclip'
+		ED.diveNoclipGroupReady = false
+		ED.DIVE_MOB_COLLISION_GROUPS = { 'Mobs', 'MobsNoCollision', 'Mob', 'Enemies' }
+		ED.diveMobCollideOn = false
 		local function setDiveMobIntangible(on)
-			if on == diveMobCollideOn then
+			if on == ED.diveMobCollideOn then
 				return
 			end
-			diveMobCollideOn = on
-			for _, mobGroup in ipairs(DIVE_MOB_COLLISION_GROUPS) do
+			ED.diveMobCollideOn = on
+			for _, mobGroup in ipairs(ED.DIVE_MOB_COLLISION_GROUPS) do
 				pcall(function()
 					PhysicsService:CollisionGroupSetCollidable(mobGroup, 'Players', not on)
 				end)
@@ -15552,14 +15795,14 @@ local ok, err = pcall(function()
 		end
 
 		local function ensureDiveNoclipGroup()
-			if diveNoclipGroupReady then
+			if ED.diveNoclipGroupReady then
 				return
 			end
 			pcall(function()
-				PhysicsService:RegisterCollisionGroup(DIVE_NOCLIP_GROUP)
+				PhysicsService:RegisterCollisionGroup(ED.DIVE_NOCLIP_GROUP)
 			end)
 			pcall(function()
-				PhysicsService:CreateCollisionGroup(DIVE_NOCLIP_GROUP)
+				PhysicsService:CreateCollisionGroup(ED.DIVE_NOCLIP_GROUP)
 			end)
 			for _, other in ipairs({
 				'Default',
@@ -15576,13 +15819,13 @@ local ok, err = pcall(function()
 				'Collision',
 			}) do
 				pcall(function()
-					PhysicsService:CollisionGroupSetCollidable(DIVE_NOCLIP_GROUP, other, false)
+					PhysicsService:CollisionGroupSetCollidable(ED.DIVE_NOCLIP_GROUP, other, false)
 				end)
 			end
 			pcall(function()
-				PhysicsService:CollisionGroupSetCollidable(DIVE_NOCLIP_GROUP, DIVE_NOCLIP_GROUP, false)
+				PhysicsService:CollisionGroupSetCollidable(ED.DIVE_NOCLIP_GROUP, ED.DIVE_NOCLIP_GROUP, false)
 			end)
-			diveNoclipGroupReady = true
+			ED.diveNoclipGroupReady = true
 		end
 
 		local function diveNoclipModels()
@@ -15689,11 +15932,11 @@ local ok, err = pcall(function()
 			for _, model in ipairs(diveNoclipModels()) do
 				for _, child in ipairs(model:GetDescendants()) do
 					if child:IsA('BasePart') then
-						if diveNoclipOrig[child] == nil then
+						if ED.diveNoclipOrig[child] == nil then
 							-- If already stuck in dive group, do not poison orig as false/dive.
 							local alreadyDive = false
 							pcall(function()
-								alreadyDive = child.CollisionGroup == DIVE_NOCLIP_GROUP
+								alreadyDive = child.CollisionGroup == ED.DIVE_NOCLIP_GROUP
 							end)
 							if alreadyDive then
 								local solid = child.Name == 'HumanoidRootPart'
@@ -15701,19 +15944,19 @@ local ok, err = pcall(function()
 									or child.Name == 'LowerTorso'
 									or child.Name == 'Torso'
 									or child.Name == 'Head'
-								diveNoclipOrig[child] = solid
+								ED.diveNoclipOrig[child] = solid
 							else
-								diveNoclipOrig[child] = child.CanCollide
+								ED.diveNoclipOrig[child] = child.CanCollide
 							end
 						end
-						if diveNoclipGroups[child] == nil then
+						if ED.diveNoclipGroups[child] == nil then
 							local okG, groupName = pcall(function()
 								return child.CollisionGroup
 							end)
-							if okG and type(groupName) == 'string' and groupName ~= '' and groupName ~= DIVE_NOCLIP_GROUP then
-								diveNoclipGroups[child] = groupName
+							if okG and type(groupName) == 'string' and groupName ~= '' and groupName ~= ED.DIVE_NOCLIP_GROUP then
+								ED.diveNoclipGroups[child] = groupName
 							else
-								diveNoclipGroups[child] = 'Players'
+								ED.diveNoclipGroups[child] = 'Players'
 							end
 						end
 						local isCore = child.Name == 'HumanoidRootPart'
@@ -15725,7 +15968,7 @@ local ok, err = pcall(function()
 							child.CanCollide = true
 							child.CanTouch = true
 							pcall(function()
-								local group = diveNoclipGroups[child] or 'Players'
+								local group = ED.diveNoclipGroups[child] or 'Players'
 								child.CollisionGroup = group
 							end)
 						else
@@ -15733,7 +15976,7 @@ local ok, err = pcall(function()
 							child.CanTouch = false
 							-- Do NOT set Massless — breaks assembly + CharacterItems welds.
 							pcall(function()
-								child.CollisionGroup = DIVE_NOCLIP_GROUP
+								child.CollisionGroup = ED.DIVE_NOCLIP_GROUP
 							end)
 						end
 					end
@@ -15750,9 +15993,9 @@ local ok, err = pcall(function()
 							or child.Name == 'LowerTorso'
 							or child.Name == 'Torso'
 							or child.Name == 'Head'
-						local orig = diveNoclipOrig[child]
-						local group = diveNoclipGroups[child]
-						if type(group) ~= 'string' or group == '' or group == DIVE_NOCLIP_GROUP then
+						local orig = ED.diveNoclipOrig[child]
+						local group = ED.diveNoclipGroups[child]
+						if type(group) ~= 'string' or group == '' or group == ED.DIVE_NOCLIP_GROUP then
 							group = 'Players'
 						end
 						pcall(function()
@@ -15767,8 +16010,8 @@ local ok, err = pcall(function()
 					end
 				end
 			end
-			table.clear(diveNoclipOrig)
-			table.clear(diveNoclipGroups)
+			table.clear(ED.diveNoclipOrig)
+			table.clear(ED.diveNoclipGroups)
 		end
 		getgenv().SB2DiveForceClip = diveForceClipParts
 
@@ -15830,52 +16073,52 @@ local ok, err = pcall(function()
 			end)
 		end
 		getgenv().SB2DiveSetFlyHumanoid = diveSetFlyHumanoid
-		local diveDashed = setmetatable({}, { __mode = 'k' })
-		local diveSeenAt = setmetatable({}, { __mode = 'k' })
-		local divePartSample = setmetatable({}, { __mode = 'k' })
-		local diveTeleCache = { at = 0, hits = {}, origin = nil, nearR = 0 }
-		local diveFleeing = false
-		local diveNukeUntil = 0
-		local diveNukeCooldownUntil = 0
-		local diveNukeAnchor = nil
-		local diveAoeGoal = nil
-		local diveCircleScanAt = 0
-		local diveYaw = (((tonumber(LocalPlayer.UserId) or 1) % 12) / 12) * math.pi * 2
-		local lastDiveStreamAt = 0
-		local lastDiveStreamPos = nil
-		local lastDiveMoveAt = 0
-		local lastDiveHealAt = 0
-		local lastDiveMendAt = 0
-		local lastDiveHitAt = 0
-		local lastDiveDebugAt = 0
-		local diveMendingUntil = 0
-		local diveMendingPos = nil
-		local diveHpSamples = {}
-		local diveElementCache = { id = nil, at = 0 }
-		local diveStickMob = nil
-		local diveStickRoot = nil
-		local diveShouldRetarget = true
-		local diveMobsFolderConns = {}
-		local diveReturnCF = nil
-		local diveRestoreGen = 0
-		local diveHoldPos = nil
-		local diveTween = nil
-		local diveHoldConn = nil
-		local diveStepConn = nil
-		local lastDiveWritePos = nil
-		local diveStreamPart = nil
+		ED.diveDashed = setmetatable({}, { __mode = 'k' })
+		ED.diveSeenAt = setmetatable({}, { __mode = 'k' })
+		ED.divePartSample = setmetatable({}, { __mode = 'k' })
+		ED.diveTeleCache = { at = 0, hits = {}, origin = nil, nearR = 0 }
+		ED.diveFleeing = false
+		ED.diveNukeUntil = 0
+		ED.diveNukeCooldownUntil = 0
+		ED.diveNukeAnchor = nil
+		ED.diveAoeGoal = nil
+		ED.diveCircleScanAt = 0
+		ED.diveYaw = (((tonumber(LocalPlayer.UserId) or 1) % 12) / 12) * math.pi * 2
+		ED.lastDiveStreamAt = 0
+		ED.lastDiveStreamPos = nil
+		ED.lastDiveMoveAt = 0
+		ED.lastDiveHealAt = 0
+		ED.lastDiveMendAt = 0
+		ED.lastDiveHitAt = 0
+		ED.lastDiveDebugAt = 0
+		ED.diveMendingUntil = 0
+		ED.diveMendingPos = nil
+		ED.diveHpSamples = {}
+		ED.diveElementCache = { id = nil, at = 0 }
+		ED.diveStickMob = nil
+		ED.diveStickRoot = nil
+		ED.diveShouldRetarget = true
+		ED.diveMobsFolderConns = {}
+		ED.diveReturnCF = nil
+		ED.diveRestoreGen = 0
+		ED.diveHoldPos = nil
+		ED.diveTween = nil
+		ED.diveHoldConn = nil
+		ED.diveStepConn = nil
+		ED.lastDiveWritePos = nil
+		ED.diveStreamPart = nil
 		pcall(function()
 			local oldVel = getgenv().SB2DiveLinVel
 			if oldVel then
 				oldVel:Destroy()
 			end
 		end)
-		local diveLinVel = Instance.new('LinearVelocity')
-		diveLinVel.Name = 'SB2DiveLinVel'
-		diveLinVel.MaxForce = 1e5
-		diveLinVel.VectorVelocity = Vector3.zero
-		diveLinVel.RelativeTo = Enum.ActuatorRelativeTo.World
-		getgenv().SB2DiveLinVel = diveLinVel
+		ED.diveLinVel = Instance.new('LinearVelocity')
+		ED.diveLinVel.Name = 'SB2DiveLinVel'
+		ED.diveLinVel.MaxForce = 1e5
+		ED.diveLinVel.VectorVelocity = Vector3.zero
+		ED.diveLinVel.RelativeTo = Enum.ActuatorRelativeTo.World
+		getgenv().SB2DiveLinVel = ED.diveLinVel
 		-- Upright lock lives on getgenv — Combat IIFE is at Luau's 200-local limit.
 		pcall(function()
 			local oldAng = getgenv().SB2DiveAngLock
@@ -15994,11 +16237,11 @@ local ok, err = pcall(function()
 				return true
 			end
 		end
-		local diveNoclipStepped = nil
-		local diveNoclipHeartbeat = nil
-		local diveAnchorHook = nil
+		ED.diveNoclipStepped = nil
+		ED.diveNoclipHeartbeat = nil
+		ED.diveAnchorHook = nil
 
-		local ELEMENT_HINTS = {
+		ED.ELEMENT_HINTS = {
 			{ id = 'darkness', words = { 'darkness', 'dark zone', 'dark element', 'stay in the middle', 'stay in the middle', 'reach the center', 'light fades' } },
 			{ id = 'poison', words = { 'poison', 'toxic', 'venom', 'poison element' } },
 			{ id = 'fire', words = { 'fire element', 'flame element', 'burning ground', 'inferno', 'scorched' } },
@@ -16010,7 +16253,7 @@ local ok, err = pcall(function()
 			if t == '' then
 				return nil
 			end
-			for _, rule in ipairs(ELEMENT_HINTS) do
+			for _, rule in ipairs(ED.ELEMENT_HINTS) do
 				for _, word in ipairs(rule.words) do
 					if string.find(t, word, 1, true) then
 						return rule.id
@@ -16022,8 +16265,8 @@ local ok, err = pcall(function()
 
 		local function detectEventElement()
 			local now = os.clock()
-			if diveElementCache.id and (now - diveElementCache.at) < 4 then
-				return diveElementCache.id
+			if ED.diveElementCache.id and (now - ED.diveElementCache.at) < 4 then
+				return ED.diveElementCache.id
 			end
 			local found = nil
 			for _, child in ipairs(workspace:GetChildren()) do
@@ -16062,21 +16305,21 @@ local ok, err = pcall(function()
 				end
 			end
 			if found then
-				diveElementCache.id = found
-				diveElementCache.at = now
+				ED.diveElementCache.id = found
+				ED.diveElementCache.at = now
 				getgenv().SB2LastEventElement = found
 				getgenv().SB2LastEventElementAt = now
 				return found
 			end
 			local sticky = getgenv().SB2LastEventElement
 			local stickyAt = tonumber(getgenv().SB2LastEventElementAt) or 0
-			if sticky and (now - stickyAt) <= ELEMENT_STICK_SEC then
-				diveElementCache.id = sticky
-				diveElementCache.at = now
+			if sticky and (now - stickyAt) <= ED.ELEMENT_STICK_SEC then
+				ED.diveElementCache.id = sticky
+				ED.diveElementCache.at = now
 				return sticky
 			end
-			diveElementCache.id = nil
-			diveElementCache.at = now
+			ED.diveElementCache.id = nil
+			ED.diveElementCache.at = now
 			return nil
 		end
 
@@ -16121,14 +16364,14 @@ local ok, err = pcall(function()
 
 		local function diveHpTrendingDown()
 			local hp = diveHealthFrac()
-			diveHpSamples[#diveHpSamples + 1] = { t = os.clock(), hp = hp }
-			while #diveHpSamples > 0 and (os.clock() - diveHpSamples[1].t) > 5 do
-				table.remove(diveHpSamples, 1)
+			ED.diveHpSamples[#ED.diveHpSamples + 1] = { t = os.clock(), hp = hp }
+			while #ED.diveHpSamples > 0 and (os.clock() - ED.diveHpSamples[1].t) > 5 do
+				table.remove(ED.diveHpSamples, 1)
 			end
-			if #diveHpSamples < 3 then
+			if #ED.diveHpSamples < 3 then
 				return false
 			end
-			return diveHpSamples[#diveHpSamples].hp <= diveHpSamples[1].hp - 0.07
+			return ED.diveHpSamples[#ED.diveHpSamples].hp <= ED.diveHpSamples[1].hp - 0.07
 		end
 
 		local function ownedSkill(skillName)
@@ -16199,9 +16442,9 @@ local ok, err = pcall(function()
 			syncSkillCdFromGame(skillName)
 			local now = os.clock()
 			local gap = opts.gap or 0.85
-			local lastAt = opts.mend and lastDiveMendAt or lastDiveHealAt
+			local lastAt = opts.mend and ED.lastDiveMendAt or ED.lastDiveHealAt
 			local gameReady = gameSkillCanCast(skillName)
-			local mendExpired = opts.mend and os.clock() >= diveMendingUntil
+			local mendExpired = opts.mend and os.clock() >= ED.diveMendingUntil
 			if now - lastAt < gap then
 				if not (opts.force and (gameReady == true or mendExpired)) then
 					return false
@@ -16222,7 +16465,7 @@ local ok, err = pcall(function()
 				return false
 			end
 			if opts.mend then
-				lastDiveMendAt = now
+				ED.lastDiveMendAt = now
 				local hold = tonumber(info.duration) or MEND_HOLD_FALLBACK
 				if hold < 4 then
 					hold = MEND_HOLD_FALLBACK
@@ -16231,10 +16474,10 @@ local ok, err = pcall(function()
 					hold = 20
 				end
 				local hrp = getMyBringPart()
-				diveMendingUntil = now + hold
-				diveMendingPos = hrp and hrp.Position or diveMendingPos
+				ED.diveMendingUntil = now + hold
+				ED.diveMendingPos = hrp and hrp.Position or ED.diveMendingPos
 			else
-				lastDiveHealAt = now
+				ED.lastDiveHealAt = now
 			end
 			getgenv().SB2LastEventHeal = { skill = skillName, reason = reason, at = now, mend = opts.mend == true, hp = opts.hp }
 			return true
@@ -16274,12 +16517,12 @@ local ok, err = pcall(function()
 				return true
 			end
 			-- Burst Heal for emergency / poison ticks. Mending Spirit for overtime regen.
-			local wantBurst = hp <= DIVE_HP_PANIC
-				or hp <= DIVE_HP_FLEE
+			local wantBurst = hp <= ED.DIVE_HP_PANIC
+				or hp <= ED.DIVE_HP_FLEE
 				or hp <= 0.55
 			local wantMend = reason == 'poison'
 				or reason == 'fire'
-				or hp <= DIVE_POISON_HEAL
+				or hp <= ED.DIVE_POISON_HEAL
 			if wantBurst and not burst then
 				burst = mend
 			end
@@ -16300,8 +16543,8 @@ local ok, err = pcall(function()
 				setDiveMobIntangible(true)
 				diveApplyNoclipParts()
 				diveSetFlyHumanoid(true)
-				if not diveNoclipStepped then
-					diveNoclipStepped = RunService.Stepped:Connect(function()
+				if not ED.diveNoclipStepped then
+					ED.diveNoclipStepped = RunService.Stepped:Connect(function()
 						if getgenv().SB2DiveFarmOn ~= true and not isToggleOn('DiveFarm') then
 							return
 						end
@@ -16323,10 +16566,10 @@ local ok, err = pcall(function()
 							end
 						end
 					end)
-					getgenv().SB2DiveNoclipStepped = diveNoclipStepped
+					getgenv().SB2DiveNoclipStepped = ED.diveNoclipStepped
 				end
-				if not diveNoclipHeartbeat then
-					diveNoclipHeartbeat = RunService.Heartbeat:Connect(function()
+				if not ED.diveNoclipHeartbeat then
+					ED.diveNoclipHeartbeat = RunService.Heartbeat:Connect(function()
 						if getgenv().SB2DiveFarmOn ~= true and not isToggleOn('DiveFarm') then
 							return
 						end
@@ -16341,7 +16584,7 @@ local ok, err = pcall(function()
 							end
 						end
 					end)
-					getgenv().SB2DiveNoclipHeartbeat = diveNoclipHeartbeat
+					getgenv().SB2DiveNoclipHeartbeat = ED.diveNoclipHeartbeat
 				end
 				local ensureHold = getgenv().SB2DiveEnsureHoldConns
 				if type(ensureHold) == 'function' then
@@ -16354,46 +16597,46 @@ local ok, err = pcall(function()
 						local ensure = getgenv().SB2DiveEnsureFlyAttachment
 						local att = type(ensure) == 'function' and ensure(hrp) or nil
 						-- Soft anti-grav fly assist — not a hard freeze (MaxForce+0 vel stuck you).
-						diveLinVel.Attachment0 = att
-						diveLinVel.MaxForce = 1e5
-						diveLinVel.VectorVelocity = Vector3.zero
-						diveLinVel.Parent = hrp
+						ED.diveLinVel.Attachment0 = att
+						ED.diveLinVel.MaxForce = 1e5
+						ED.diveLinVel.VectorVelocity = Vector3.zero
+						ED.diveLinVel.Parent = hrp
 						local attachLock = getgenv().SB2DiveAttachUprightLock
 						if type(attachLock) == 'function' then
 							attachLock(hrp, hrp.CFrame)
 						end
 					end)
-					if diveAnchorHook then
+					if ED.diveAnchorHook then
 						pcall(function()
-							diveAnchorHook:Disconnect()
+							ED.diveAnchorHook:Disconnect()
 						end)
-						diveAnchorHook = nil
+						ED.diveAnchorHook = nil
 					end
 				end
 			else
 				setDiveMobIntangible(false)
-				if diveNoclipStepped then
+				if ED.diveNoclipStepped then
 					pcall(function()
-						diveNoclipStepped:Disconnect()
+						ED.diveNoclipStepped:Disconnect()
 					end)
-					diveNoclipStepped = nil
+					ED.diveNoclipStepped = nil
 				end
-				if diveNoclipHeartbeat then
+				if ED.diveNoclipHeartbeat then
 					pcall(function()
-						diveNoclipHeartbeat:Disconnect()
+						ED.diveNoclipHeartbeat:Disconnect()
 					end)
-					diveNoclipHeartbeat = nil
+					ED.diveNoclipHeartbeat = nil
 				end
-				if diveAnchorHook then
+				if ED.diveAnchorHook then
 					pcall(function()
-						diveAnchorHook:Disconnect()
+						ED.diveAnchorHook:Disconnect()
 					end)
-					diveAnchorHook = nil
+					ED.diveAnchorHook = nil
 				end
 				pcall(function()
-					diveLinVel.Parent = nil
-					diveLinVel.Attachment0 = nil
-					diveLinVel.VectorVelocity = Vector3.zero
+					ED.diveLinVel.Parent = nil
+					ED.diveLinVel.Attachment0 = nil
+					ED.diveLinVel.VectorVelocity = Vector3.zero
 				end)
 				local detachLock = getgenv().SB2DiveDetachUprightLock
 				if type(detachLock) == 'function' then
@@ -16421,23 +16664,23 @@ local ok, err = pcall(function()
 		end
 
 		local function diveCancelTween()
-			if diveTween then
+			if ED.diveTween then
 				pcall(function()
-					diveTween:Cancel()
+					ED.diveTween:Cancel()
 				end)
-				diveTween = nil
+				ED.diveTween = nil
 			end
 		end
 
 		-- These are called from hover/write above their real definitions.
 		-- A later `local function` would be a different local and stay nil here.
-		local diveClampGoal
-		local diveClampAboveArena
-		local divePreviewGroundY
-		local diveFarmZone
-		local divePosInFarmZone
-		local diveClampToFarmZone
-		local diveFarmZoneCenter
+		ED.diveClampGoal = nil
+		ED.diveClampAboveArena = nil
+		ED.divePreviewGroundY = nil
+		ED.diveFarmZone = nil
+		ED.divePosInFarmZone = nil
+		ED.diveClampToFarmZone = nil
+		ED.diveFarmZoneCenter = nil
 
 		local function diveWriteCFrame(hrp, dest, lookAt, writeOpts)
 			if not hrp or typeof(dest) ~= 'Vector3' then
@@ -16515,8 +16758,8 @@ local ok, err = pcall(function()
 			end
 			local diving = getgenv().SB2DiveFarmOn == true or isToggleOn('DiveFarm')
 			-- Vacuum hover: debouncing CFrame writes let gravity win between ticks.
-			if not writeOpts.force and not diving and typeof(lastDiveWritePos) == 'Vector3' then
-				if (dest - lastDiveWritePos).Magnitude < DIVE_WRITE_DEBOUNCE then
+			if not writeOpts.force and not diving and typeof(ED.lastDiveWritePos) == 'Vector3' then
+				if (dest - ED.lastDiveWritePos).Magnitude < ED.DIVE_WRITE_DEBOUNCE then
 					return true
 				end
 			end
@@ -16532,7 +16775,7 @@ local ok, err = pcall(function()
 			end
 			local anchor = diveLastCluster
 			if not writeOpts.noClamp and anchor then
-				dest = diveClampGoal(dest, anchor, writeOpts.clamp or {
+				dest = ED.diveClampGoal(dest, anchor, writeOpts.clamp or {
 					yRef = anchor.Y,
 					yPad = 10,
 					yMin = anchor.Y - 6,
@@ -16540,10 +16783,10 @@ local ok, err = pcall(function()
 				})
 			end
 			if getgenv().SB2DiveUnderMap ~= true and writeOpts.allowVerticalVel ~= true then
-				dest = diveClampAboveArena(dest, fromPos.Y)
+				dest = ED.diveClampAboveArena(dest, fromPos.Y)
 			end
 			pcall(function()
-				local look = lookAt or (diveStickRoot and diveStickRoot.Parent and diveStickRoot.Position)
+				local look = lookAt or (ED.diveStickRoot and ED.diveStickRoot.Parent and ED.diveStickRoot.Position)
 				local cf
 				local pos = dest
 				local lookFlat = nil
@@ -16578,25 +16821,25 @@ local ok, err = pcall(function()
 				end
 				hrp.CFrame = cf
 				if toDest.Magnitude > 2 then
-					local speed = math.clamp(toDest.Magnitude * 10, 50, DIVE_TWEEN_SPEED * 1.25)
+					local speed = math.clamp(toDest.Magnitude * 10, 50, ED.DIVE_TWEEN_SPEED * 1.25)
 					local vel = toDest.Unit * speed
 					-- Vertical LV + CFrame Y snaps fight each other → bobbing.
 					-- Y is CFrame-pinned; LV only assists XZ (flee may allow vertical).
 					if writeOpts.allowVerticalVel ~= true then
 						vel = Vector3.new(vel.X, 0, vel.Z)
 					end
-					diveLinVel.VectorVelocity = vel
+					ED.diveLinVel.VectorVelocity = vel
 				else
 					-- Soft hover hold (anti-grav), not a hard freeze.
-					diveLinVel.VectorVelocity = Vector3.zero
+					ED.diveLinVel.VectorVelocity = Vector3.zero
 					hrp.AssemblyLinearVelocity = Vector3.zero
 				end
-				diveLinVel.MaxForce = 1e5
-				if diveLinVel.Parent ~= hrp then
+				ED.diveLinVel.MaxForce = 1e5
+				if ED.diveLinVel.Parent ~= hrp then
 					local ensure = getgenv().SB2DiveEnsureFlyAttachment
 					local att = type(ensure) == 'function' and ensure(hrp) or nil
-					diveLinVel.Attachment0 = att
-					diveLinVel.Parent = hrp
+					ED.diveLinVel.Attachment0 = att
+					ED.diveLinVel.Parent = hrp
 				end
 				local attachLock = getgenv().SB2DiveAttachUprightLock
 				if type(attachLock) == 'function' then
@@ -16608,8 +16851,8 @@ local ok, err = pcall(function()
 				else
 					hrp.AssemblyAngularVelocity = Vector3.zero
 				end
-				lastDiveWritePos = dest
-				diveHoldPos = dest
+				ED.lastDiveWritePos = dest
+				ED.diveHoldPos = dest
 				if diving and (writeOpts.hoverHold == true or writeOpts.blink ~= true) then
 					local anchorFn = getgenv().SB2DiveShouldHoverAnchor
 					if type(anchorFn) == 'function' and anchorFn(hrp) then
@@ -16651,19 +16894,19 @@ local ok, err = pcall(function()
 				if not ch or ch.Name ~= 'DarknerOrb' then
 					return
 				end
-				diveDarknerOrbInst = ch
+				ED.diveDarknerOrbInst = ch
 				task.defer(function()
 					diveSnapXZToDarknerOrb(getMyBringPart())
 				end)
 			end)
 			workspace.ChildRemoved:Connect(function(ch)
-				if ch and ch.Name == 'DarknerOrb' and diveDarknerOrbInst == ch then
-					diveDarknerOrbInst = nil
+				if ch and ch.Name == 'DarknerOrb' and ED.diveDarknerOrbInst == ch then
+					ED.diveDarknerOrbInst = nil
 				end
 			end)
 			local existing = workspace:FindFirstChild('DarknerOrb')
 			if existing then
-				diveDarknerOrbInst = existing
+				ED.diveDarknerOrbInst = existing
 			end
 		end)
 
@@ -16721,7 +16964,7 @@ local ok, err = pcall(function()
 			if typeof(wdRiftHop) == 'Vector3' then
 				getgenv().SB2DiveChaseGoal = nil
 				getgenv().SB2DiveApproachUntil = 0
-				diveHoldPos = wdRiftHop
+				ED.diveHoldPos = wdRiftHop
 				getgenv().SB2DivePinPos = wdRiftHop
 				diveWriteCFrame(hrp, wdRiftHop, nil, { force = true, noClamp = true, hoverHold = true })
 				return
@@ -16731,14 +16974,14 @@ local ok, err = pcall(function()
 				pcall(function()
 					hrp.Anchored = false
 					hrp.AssemblyLinearVelocity = Vector3.zero
-					if diveLinVel then
-						diveLinVel.VectorVelocity = Vector3.zero
+					if ED.diveLinVel then
+						ED.diveLinVel.VectorVelocity = Vector3.zero
 					end
 				end)
 				-- Never pin to idle hover while long-hop approach is driving toward a mob.
 				return
 			end
-			local pin = diveHoldPos
+			local pin = ED.diveHoldPos
 			if typeof(pin) ~= 'Vector3' then
 				pin = getgenv().SB2DivePinPos
 			end
@@ -16746,21 +16989,21 @@ local ok, err = pcall(function()
 			if typeof(vaelithMissile) == 'Vector3' then
 				local py = pin and pin.Y or vaelithMissile.Y
 				pin = Vector3.new(vaelithMissile.X, py, vaelithMissile.Z)
-				diveHoldPos = pin
+				ED.diveHoldPos = pin
 				getgenv().SB2DivePinPos = pin
 			end
 			local lightningGoal = getgenv().SB2LightningGoal
 			if typeof(lightningGoal) == 'Vector3' then
 				local py = pin and pin.Y or lightningGoal.Y
 				pin = Vector3.new(lightningGoal.X, py, lightningGoal.Z)
-				diveHoldPos = pin
+				ED.diveHoldPos = pin
 				getgenv().SB2DivePinPos = pin
 			end
 			local rubCover = getgenv().SB2RubricatusCoverPos
 			local rubCoverActive = typeof(rubCover) == 'Vector3' and rubricatusCoverActive(hrp.Position)
 			if rubCoverActive then
 				pin = rubCover
-				diveHoldPos = pin
+				ED.diveHoldPos = pin
 				getgenv().SB2DivePinPos = pin
 			end
 			local bobY = getgenv().SB2BobHoldY
@@ -16768,7 +17011,7 @@ local ok, err = pcall(function()
 				local px = pin and pin.X or hrp.Position.X
 				local pz = pin and pin.Z or hrp.Position.Z
 				pin = Vector3.new(px, math.max(pin and pin.Y or bobY, bobY), pz)
-				diveHoldPos = pin
+				ED.diveHoldPos = pin
 				getgenv().SB2DivePinPos = pin
 			end
 			local lavaFightY = typeof(getgenv().SB2LavaFightY) == 'number' and getgenv().SB2LavaFightY
@@ -16779,20 +17022,20 @@ local ok, err = pcall(function()
 				local px = pin and pin.X or hrp.Position.X
 				local pz = pin and pin.Z or hrp.Position.Z
 				pin = Vector3.new(px, lavaFightY, pz)
-				diveHoldPos = pin
+				ED.diveHoldPos = pin
 				getgenv().SB2DivePinPos = pin
 			end
 			-- Toggle-on / roam gap: no write yet but fly hooks are live — pin here or gravity wins.
 			if typeof(pin) ~= 'Vector3' then
 				pin = hrp.Position
-				diveHoldPos = pin
+				ED.diveHoldPos = pin
 				getgenv().SB2DivePinPos = pin
 			end
 			local underMap = getgenv().SB2DiveUnderMap == true
 			local pos = hrp.Position
 			if not underMap and not lavaLock then
-				pin = diveClampAboveArena(pin, pos.Y)
-				local groundY = divePreviewGroundY(pos)
+				pin = ED.diveClampAboveArena(pin, pos.Y)
+				local groundY = ED.divePreviewGroundY(pos)
 				if typeof(groundY) == 'number' then
 					local floorMin = groundY + 2
 					local targetY = math.max(pin.Y, floorMin)
@@ -16804,7 +17047,7 @@ local ok, err = pcall(function()
 						pin = Vector3.new(pin.X, math.max(pin.Y, pos.Y + 1.25, floorMin), pin.Z)
 					end
 				end
-				diveHoldPos = pin
+				ED.diveHoldPos = pin
 				getgenv().SB2DivePinPos = pin
 			end
 			local drift = pos - pin
@@ -16820,8 +17063,8 @@ local ok, err = pcall(function()
 					hrp.Anchored = true
 					hrp.AssemblyLinearVelocity = Vector3.zero
 					hrp.AssemblyAngularVelocity = Vector3.zero
-					if diveLinVel then
-						diveLinVel.VectorVelocity = Vector3.zero
+					if ED.diveLinVel then
+						ED.diveLinVel.VectorVelocity = Vector3.zero
 					end
 				end)
 				return
@@ -16861,14 +17104,14 @@ local ok, err = pcall(function()
 				diveClearHoldConns()
 				return
 			end
-			if not diveHoldConn then
+			if not ED.diveHoldConn then
 				pcall(function()
 					RunService:UnbindFromRenderStep('SB2DiveHold')
 				end)
 				pcall(function()
 					RunService:BindToRenderStep('SB2DiveHold', Enum.RenderPriority.Last.Value, diveReassertHold)
 				end)
-				diveHoldConn = true
+				ED.diveHoldConn = true
 			end
 		end
 		getgenv().SB2DiveEnsureHoldConns = diveEnsureHoldConns
@@ -16877,32 +17120,32 @@ local ok, err = pcall(function()
 		-- stops dragging you back up to the old hover height.
 		getgenv().SB2DiveResetHold = function(pos)
 			if typeof(pos) == 'Vector3' then
-				diveHoldPos = pos
-				lastDiveWritePos = nil
+				ED.diveHoldPos = pos
+				ED.lastDiveWritePos = nil
 				getgenv().SB2DivePinPos = pos
 			end
 		end
 
 		local function diveClearHoldConns()
-			diveHoldPos = nil
-			lastDiveWritePos = nil
+			ED.diveHoldPos = nil
+			ED.lastDiveWritePos = nil
 			diveCancelTween()
-			if diveHoldConn then
+			if ED.diveHoldConn then
 				pcall(function()
 					RunService:UnbindFromRenderStep('SB2DiveHold')
 				end)
-				diveHoldConn = nil
+				ED.diveHoldConn = nil
 			end
-			if diveStepConn then
+			if ED.diveStepConn then
 				pcall(function()
-					diveStepConn:Disconnect()
+					ED.diveStepConn:Disconnect()
 				end)
-				diveStepConn = nil
+				ED.diveStepConn = nil
 			end
 		end
 		getgenv().SB2DiveClearHoldConns = diveClearHoldConns
 
-		local SB2_CORE_PART = {
+		ED.SB2_CORE_PART = {
 			HumanoidRootPart = true,
 			UpperTorso = true,
 			LowerTorso = true,
@@ -17054,7 +17297,7 @@ local ok, err = pcall(function()
 					-- The head stays non-colliding, same as other players.
 					if p.Name == 'Head' then
 						p.CanCollide = false
-					elseif SB2_CORE_PART[p.Name] then
+					elseif ED.SB2_CORE_PART[p.Name] then
 						p.CanCollide = true
 						p.CanTouch = true
 					end
@@ -17062,7 +17305,7 @@ local ok, err = pcall(function()
 			end
 		end
 
-		local storyFloorYCache = { y = nil, at = 0, x = 0, z = 0 }
+		ED.storyFloorYCache = { y = nil, at = 0, x = 0, z = 0 }
 
 		local function sb2StoryGroundY(hrp)
 			if not hrp then
@@ -17070,20 +17313,20 @@ local ok, err = pcall(function()
 			end
 			local now = os.clock()
 			local pos = hrp.Position
-			if typeof(storyFloorYCache.y) == 'number' and (now - storyFloorYCache.at) < 0.4 then
-				local dx = pos.X - storyFloorYCache.x
-				local dz = pos.Z - storyFloorYCache.z
+			if typeof(ED.storyFloorYCache.y) == 'number' and (now - ED.storyFloorYCache.at) < 0.4 then
+				local dx = pos.X - ED.storyFloorYCache.x
+				local dz = pos.Z - ED.storyFloorYCache.z
 				if (dx * dx + dz * dz) < 36 then
-					return storyFloorYCache.y
+					return ED.storyFloorYCache.y
 				end
 			end
 			local fn = getgenv().SB2DivePreviewGroundY
 			local gy = type(fn) == 'function' and fn(pos) or nil
 			if typeof(gy) == 'number' then
-				storyFloorYCache.y = gy
-				storyFloorYCache.at = now
-				storyFloorYCache.x = pos.X
-				storyFloorYCache.z = pos.Z
+				ED.storyFloorYCache.y = gy
+				ED.storyFloorYCache.at = now
+				ED.storyFloorYCache.x = pos.X
+				ED.storyFloorYCache.z = pos.Z
 			end
 			return gy
 		end
@@ -17151,8 +17394,8 @@ local ok, err = pcall(function()
 				or getgenv().SB2DiveFlyOn == true
 				or getgenv().SB2DiveNoclipStepped ~= nil
 				or getgenv().SB2DiveNoclipHeartbeat ~= nil
-				or diveHoldConn
-				or diveStepConn
+				or ED.diveHoldConn
+				or ED.diveStepConn
 			if staleFly then
 				local stop = getgenv().SB2StopDiveFarm
 				if type(stop) == 'function' then
@@ -17189,11 +17432,11 @@ local ok, err = pcall(function()
 				local align = getgenv().SB2DiveAlign
 				local hadFly = false
 				if hrp then
-					if diveLinVel and diveLinVel.Parent == hrp then
+					if ED.diveLinVel and ED.diveLinVel.Parent == hrp then
 						hadFly = true
-						diveLinVel.Parent = nil
-						diveLinVel.Attachment0 = nil
-						diveLinVel.VectorVelocity = Vector3.zero
+						ED.diveLinVel.Parent = nil
+						ED.diveLinVel.Attachment0 = nil
+						ED.diveLinVel.VectorVelocity = Vector3.zero
 					end
 					if align and align.Parent == hrp then
 						hadFly = true
@@ -17267,10 +17510,10 @@ local ok, err = pcall(function()
 			local hum = model and model:FindFirstChildOfClass('Humanoid')
 			if hrp then
 				pcall(function()
-					if diveLinVel and diveLinVel.Parent == hrp then
-						diveLinVel.Parent = nil
-						diveLinVel.Attachment0 = nil
-						diveLinVel.VectorVelocity = Vector3.zero
+					if ED.diveLinVel and ED.diveLinVel.Parent == hrp then
+						ED.diveLinVel.Parent = nil
+						ED.diveLinVel.Attachment0 = nil
+						ED.diveLinVel.VectorVelocity = Vector3.zero
 					end
 					local diveAlign = getgenv().SB2DiveAlign
 					if diveAlign and diveAlign.Parent == hrp then
@@ -17385,16 +17628,16 @@ local ok, err = pcall(function()
 			local toTarget = targetPos - pos
 			local totalDist = toTarget.Magnitude
 			if totalDist == 0 then
-				diveHoldPos = targetPos
+				ED.diveHoldPos = targetPos
 				return
 			end
-			local lookAt = (diveStickRoot and diveStickRoot.Parent and diveStickRoot.Position)
-				or (targetPos - Vector3.new(0, DIVE_HOVER, 0))
-			if totalDist > DIVE_ARRIVE + 2 or math.abs(toTarget.Y) > 8 then
+			local lookAt = (ED.diveStickRoot and ED.diveStickRoot.Parent and ED.diveStickRoot.Position)
+				or (targetPos - Vector3.new(0, ED.DIVE_HOVER, 0))
+			if totalDist > ED.DIVE_ARRIVE + 2 or math.abs(toTarget.Y) > 8 then
 				diveWriteCFrame(hrp, targetPos, lookAt)
 				return
 			end
-			local speed = DIVE_TWEEN_SPEED
+			local speed = ED.DIVE_TWEEN_SPEED
 			local step = math.min(totalDist, speed * dt)
 			local nextPos = pos + toTarget.Unit * step
 			diveWriteCFrame(hrp, nextPos, lookAt)
@@ -17476,18 +17719,18 @@ local ok, err = pcall(function()
 		-- AutoAttack alone when hover XZ and attack-CF XZ briefly disagree.
 		local function divePulseAttack()
 			local now = os.clock()
-			if now - lastDiveHitAt < DIVE_HIT_DELAY then
+			if now - ED.lastDiveHitAt < ED.DIVE_HIT_DELAY then
 				return
 			end
-			lastDiveHitAt = now
+			ED.lastDiveHitAt = now
 			local attackName = nil
 			if isToggleOn('AutoSkill') then
 				pcall(function()
 					attackName = ensureSkillWindow()
 				end)
 			end
-			if diveStickMob and diveStickMob.Parent and not isDeadMob(diveStickMob) then
-				pcall(fireMobAttack, diveStickMob, attackName)
+			if ED.diveStickMob and ED.diveStickMob.Parent and not isDeadMob(ED.diveStickMob) then
+				pcall(fireMobAttack, ED.diveStickMob, attackName)
 			end
 			local mobsRoot = workspace:FindFirstChild('Mobs')
 			local hrp = getMyBringPart()
@@ -17503,7 +17746,7 @@ local ok, err = pcall(function()
 				if tagged >= auraCap then
 					break
 				end
-				if mob == diveStickMob or isDeadMob(mob) or shouldSkipMob(mob) then
+				if mob == ED.diveStickMob or isDeadMob(mob) or shouldSkipMob(mob) then
 					continue
 				end
 				local nm = string.lower(tostring(mob.Name or ''))
@@ -17597,14 +17840,14 @@ local ok, err = pcall(function()
 			if floorRef then
 				return floorRef
 			end
-			local ref = diveReturnCF or getgenv().SB2DiveReturnCF
+			local ref = ED.diveReturnCF or getgenv().SB2DiveReturnCF
 			if typeof(ref) == 'CFrame' then
 				return ref.Position.Y
 			end
 			return nil
 		end
 
-		divePreviewGroundY = function(xzPos)
+		ED.divePreviewGroundY = function(xzPos)
 			local fn = getgenv().SB2DivePreviewGroundY
 			if type(fn) == 'function' then
 				local y = fn(xzPos)
@@ -17623,14 +17866,14 @@ local ok, err = pcall(function()
 		end
 
 		-- Noclip fly: never let fight/hover Y sit below streamed arena floor (void fall).
-		diveClampAboveArena = function(pos, refY)
+		ED.diveClampAboveArena = function(pos, refY)
 			if getgenv().SB2DiveUnderMap == true then
 				return pos
 			end
 			if typeof(pos) ~= 'Vector3' then
 				return pos
 			end
-			local groundY = divePreviewGroundY(pos)
+			local groundY = ED.divePreviewGroundY(pos)
 			if typeof(groundY) ~= 'number' then
 				return pos
 			end
@@ -17652,19 +17895,19 @@ local ok, err = pcall(function()
 			if not hrp then
 				return nil
 			end
-			local groundY = divePreviewGroundY(hrp.Position) or hrp.Position.Y
+			local groundY = ED.divePreviewGroundY(hrp.Position) or hrp.Position.Y
 			-- Always prefer the Farm height slider for live preview / testing
 			-- (even when Auto farm height is ON — combat still uses auto).
 			local above = math.clamp(diveOptNumber('DiveFarmHeight', diveFarmAboveStuds()), -40, 80)
 			local hoverY = groundY + math.max(above, 4)
 			local pos = Vector3.new(hrp.Position.X, hoverY, hrp.Position.Z)
-			if diveFarmZone() and not divePosInFarmZone(hrp.Position) then
-				local center = diveFarmZoneCenter(groundY + math.max(above, 0))
+			if ED.diveFarmZone() and not ED.divePosInFarmZone(hrp.Position) then
+				local center = ED.diveFarmZoneCenter(groundY + math.max(above, 0))
 				if center then
 					pos = center
 				end
 			else
-				pos = diveClampToFarmZone(pos)
+				pos = ED.diveClampToFarmZone(pos)
 			end
 			return diveLockDarknerOrbXZ(pos)
 		end
@@ -17674,14 +17917,14 @@ local ok, err = pcall(function()
 				return
 			end
 			setDiveNoclip(true)
-			if diveStickMob and diveStickRoot and diveStickRoot.Parent then
-				local dest = diveVacuumTargetPos(diveStickMob, diveStickRoot, hrp, 0)
+			if ED.diveStickMob and ED.diveStickRoot and ED.diveStickRoot.Parent then
+				local dest = diveVacuumTargetPos(ED.diveStickMob, ED.diveStickRoot, hrp, 0)
 				if dest then
-					diveFlyStep(hrp, diveLockDarknerOrbXZ(diveClampToFarmZone(dest)), dt or 1)
+					diveFlyStep(hrp, diveLockDarknerOrbXZ(ED.diveClampToFarmZone(dest)), dt or 1)
 					return
 				end
 			end
-			local goal = diveLockDarknerOrbXZ(diveClampToFarmZone(Vector3.new(xzPos.X, diveHoverY(xzPos), xzPos.Z)))
+			local goal = diveLockDarknerOrbXZ(ED.diveClampToFarmZone(Vector3.new(xzPos.X, diveHoverY(xzPos), xzPos.Z)))
 			diveFlyStep(hrp, goal, dt or 1)
 		end
 
@@ -17691,19 +17934,19 @@ local ok, err = pcall(function()
 				return
 			end
 			-- Prefer standing on ground so disable returns to floor, not mid-air hover.
-			local groundY = divePreviewGroundY(hrp.Position)
+			local groundY = ED.divePreviewGroundY(hrp.Position)
 			if typeof(groundY) ~= 'number' then
 				groundY = hrp.Position.Y - 1
 			end
 			getgenv().SB2DiveFloorRefY = groundY
 			local pos = Vector3.new(hrp.Position.X, sb2StandRootY(groundY, getMyCharacterModel() and getMyCharacterModel():FindFirstChildOfClass('Humanoid')), hrp.Position.Z)
-			diveReturnCF = CFrame.new(pos) * (hrp.CFrame - hrp.CFrame.Position)
-			getgenv().SB2DiveReturnCF = diveReturnCF
+			ED.diveReturnCF = CFrame.new(pos) * (hrp.CFrame - hrp.CFrame.Position)
+			getgenv().SB2DiveReturnCF = ED.diveReturnCF
 		end
 
 		local function restoreDiveReturnCF()
-			local cf = diveReturnCF or getgenv().SB2DiveReturnCF
-			diveReturnCF = nil
+			local cf = ED.diveReturnCF or getgenv().SB2DiveReturnCF
+			ED.diveReturnCF = nil
 			getgenv().SB2DiveReturnCF = nil
 			local hrp = getMyBringPart()
 			if not hrp then
@@ -17712,7 +17955,7 @@ local ok, err = pcall(function()
 				return
 			end
 			local from = typeof(cf) == 'CFrame' and cf.Position or hrp.Position
-			local groundY = divePreviewGroundY(from)
+			local groundY = ED.divePreviewGroundY(from)
 			if typeof(groundY) ~= 'number' then
 				groundY = hrp.Position.Y
 			end
@@ -17742,31 +17985,31 @@ local ok, err = pcall(function()
 			-- 512-stud RequestStreamAroundAsync every tick stalled Data Ping (~20s).
 			-- Only re-stream when we moved or the last request aged out.
 			local now = os.clock()
-			if lastDiveStreamPos
-				and (cluster - lastDiveStreamPos).Magnitude < 32
-				and (now - lastDiveStreamAt) < 2.8
+			if ED.lastDiveStreamPos
+				and (cluster - ED.lastDiveStreamPos).Magnitude < 32
+				and (now - ED.lastDiveStreamAt) < 2.8
 			then
 				return
 			end
-			lastDiveStreamAt = now
-			lastDiveStreamPos = cluster
+			ED.lastDiveStreamAt = now
+			ED.lastDiveStreamPos = cluster
 			pcall(function()
-				LocalPlayer:RequestStreamAroundAsync(cluster, DIVE_STREAM_RADIUS)
+				LocalPlayer:RequestStreamAroundAsync(cluster, ED.DIVE_STREAM_RADIUS)
 			end)
 			pcall(function()
 				lockReplicationFocus(getMyCharacterModel())
 			end)
 		end
 
-		local diveLastCluster = nil
+		ED.diveLastCluster = nil
 
 		local function diveArenaRefY()
-			local cf = diveReturnCF or getgenv().SB2DiveReturnCF
+			local cf = ED.diveReturnCF or getgenv().SB2DiveReturnCF
 			if typeof(cf) == 'CFrame' then
 				return cf.Position.Y
 			end
-			if diveLastCluster then
-				return diveLastCluster.Y
+			if ED.diveLastCluster then
+				return ED.diveLastCluster.Y
 			end
 			local hrp = getMyBringPart()
 			if hrp then
@@ -17776,12 +18019,12 @@ local ok, err = pcall(function()
 		end
 
 		-- Never chase client-flinged boss parts into the skybox / void.
-		diveClampGoal = function(goalPos, anchor, opts)
+		ED.diveClampGoal = function(goalPos, anchor, opts)
 			opts = opts or {}
 			if typeof(goalPos) ~= 'Vector3' or typeof(anchor) ~= 'Vector3' then
 				return goalPos
 			end
-			local flatMax = opts.flatMax or DIVE_SAFE_FLAT
+			local flatMax = opts.flatMax or ED.DIVE_SAFE_FLAT
 			local yRef = opts.yRef or anchor.Y
 			local yPad = opts.yPad or 10
 			local yMin = opts.yMin
@@ -17836,11 +18079,11 @@ local ok, err = pcall(function()
 		local function diveEffectivePlaceId()
 			refreshDiveSessionFlags()
 			local pid = game.PlaceId
-			if DIVE_FARM_ZONES[pid] then
+			if ED.DIVE_FARM_ZONES[pid] then
 				return pid
 			end
 			local nextId = readNextPlaceId()
-			if nextId and DIVE_FARM_ZONES[nextId] then
+			if nextId and ED.DIVE_FARM_ZONES[nextId] then
 				return nextId
 			end
 			if getgenv().SB2WaveDefensePlace == true then
@@ -17848,7 +18091,7 @@ local ok, err = pcall(function()
 					return nextId
 				end
 				local wdMode = workspace:GetAttribute('WaveDefenseMode')
-				if type(wdMode) == 'string' and wdMode ~= '' and DIVE_FARM_ZONES[540240728] then
+				if type(wdMode) == 'string' and wdMode ~= '' and ED.DIVE_FARM_ZONES[540240728] then
 					return 540240728
 				end
 			end
@@ -17856,7 +18099,7 @@ local ok, err = pcall(function()
 				local raw = workspace:GetAttribute(attrName)
 				if raw ~= nil then
 					local id = tonumber(raw)
-					if id and DIVE_FARM_ZONES[id] then
+					if id and ED.DIVE_FARM_ZONES[id] then
 						return id
 					end
 				end
@@ -17864,15 +18107,15 @@ local ok, err = pcall(function()
 			return pid
 		end
 
-		diveFarmZone = function()
-			return DIVE_FARM_ZONES[diveEffectivePlaceId()]
+		ED.diveFarmZone = function()
+			return ED.DIVE_FARM_ZONES[diveEffectivePlaceId()]
 		end
 
-		getgenv().SB2DiveFarmZone = diveFarmZone
+		getgenv().SB2DiveFarmZone = ED.diveFarmZone
 		getgenv().SB2DiveEffectivePlaceId = diveEffectivePlaceId
 
 		local function diveBossSpawnPos(zone)
-			zone = zone or diveFarmZone()
+			zone = zone or ED.diveFarmZone()
 			if not zone then
 				return nil
 			end
@@ -17889,8 +18132,8 @@ local ok, err = pcall(function()
 			return nil
 		end
 
-		divePosInFarmZone = function(pos)
-			local zone = diveFarmZone()
+		ED.divePosInFarmZone = function(pos)
+			local zone = ED.diveFarmZone()
 			if not zone or typeof(pos) ~= 'Vector3' then
 				return true
 			end
@@ -17909,8 +18152,8 @@ local ok, err = pcall(function()
 			return true
 		end
 
-		diveClampToFarmZone = function(pos)
-			local zone = diveFarmZone()
+		ED.diveClampToFarmZone = function(pos)
+			local zone = ED.diveFarmZone()
 			if not zone or typeof(pos) ~= 'Vector3' then
 				return pos
 			end
@@ -17940,8 +18183,8 @@ local ok, err = pcall(function()
 			return out
 		end
 
-		diveFarmZoneCenter = function(y)
-			local zone = diveFarmZone()
+		ED.diveFarmZoneCenter = function(y)
+			local zone = ED.diveFarmZone()
 			if not zone then
 				return nil
 			end
@@ -17952,11 +18195,11 @@ local ok, err = pcall(function()
 			)
 		end
 
-		local diveRoamGoal = nil
-		local diveRoamUntil = 0
+		ED.diveRoamGoal = nil
+		ED.diveRoamUntil = 0
 
 		local function diveRoamFarmPos(hrp)
-			local zone = diveFarmZone()
+			local zone = ED.diveFarmZone()
 			if not zone or not hrp then
 				return diveIdleHoverPos(hrp)
 			end
@@ -17967,14 +18210,14 @@ local ok, err = pcall(function()
 			if spanX > 700 or spanZ > 700 then
 				return diveIdleHoverPos(hrp)
 			end
-			local groundY = divePreviewGroundY(hrp.Position)
+			local groundY = ED.divePreviewGroundY(hrp.Position)
 			local above = math.clamp(diveOptNumber('DiveFarmHeight', diveFarmAboveStuds()), -40, 80)
 			local y = groundY + math.max(above, 0)
 			local inset = math.max(40, tonumber(zone.edgeInset) or 55)
 			local spanX = (zone.maxX - zone.minX) - inset * 2
 			local spanZ = (zone.maxZ - zone.minZ) - inset * 2
 			if spanX < 20 or spanZ < 20 then
-				return diveFarmZoneCenter(y)
+				return ED.diveFarmZoneCenter(y)
 			end
 			local x = zone.minX + inset + math.random() * spanX
 			local z = zone.minZ + inset + math.random() * spanZ
@@ -17990,25 +18233,25 @@ local ok, err = pcall(function()
 				refY = diveArenaRefY()
 			end
 			local y = goalPos.Y
-			if y > refY + DIVE_SAFE_Y then
-				y = refY + DIVE_SAFE_Y
+			if y > refY + ED.DIVE_SAFE_Y then
+				y = refY + ED.DIVE_SAFE_Y
 			else
 				local under = diveFleeUnderDepth(false)
 				if y < refY - under then
 					y = refY - under
 				end
 			end
-			return diveLockDarknerOrbXZ(diveClampToFarmZone(Vector3.new(goalPos.X, y, goalPos.Z)))
+			return diveLockDarknerOrbXZ(ED.diveClampToFarmZone(Vector3.new(goalPos.X, y, goalPos.Z)))
 		end
 
 		local function clampNearCluster(pos, cluster, maxDist)
-			maxDist = math.min(maxDist or DIVE_SAFE_FLAT, DIVE_SAFE_FLAT)
+			maxDist = math.min(maxDist or ED.DIVE_SAFE_FLAT, ED.DIVE_SAFE_FLAT)
 			local flat = Vector3.new(pos.X - cluster.X, 0, pos.Z - cluster.Z)
 			if flat.Magnitude <= maxDist then
-				return diveClampGoal(Vector3.new(pos.X, pos.Y, pos.Z), cluster, { yRef = cluster.Y })
+				return ED.diveClampGoal(Vector3.new(pos.X, pos.Y, pos.Z), cluster, { yRef = cluster.Y })
 			end
 			local u = flat.Unit * maxDist
-			return diveClampGoal(Vector3.new(cluster.X + u.X, pos.Y, cluster.Z + u.Z), cluster, { yRef = cluster.Y })
+			return ED.diveClampGoal(Vector3.new(cluster.X + u.X, pos.Y, cluster.Z + u.Z), cluster, { yRef = cluster.Y })
 		end
 
 		local function diveShouldSkipMob(mob)
@@ -18020,7 +18263,7 @@ local ok, err = pcall(function()
 			if string.find(name, 'chest', 1, true) or string.find(name, 'crate', 1, true) then
 				return true
 			end
-			local zone = diveFarmZone()
+			local zone = ED.diveFarmZone()
 			if zone then
 				if zone.skipBosses and isBossMob(mob) then
 					return true
@@ -18029,7 +18272,7 @@ local ok, err = pcall(function()
 				local hrp = getMyBringPart()
 				local origin = hrp and hrp.Position
 				local pos = root and (diveMobWorldPos(mob, root, origin) or root.Position)
-				if typeof(pos) == 'Vector3' and not divePosInFarmZone(pos) then
+				if typeof(pos) == 'Vector3' and not ED.divePosInFarmZone(pos) then
 					-- T-pose silhouettes often sit at wrong XZ until Entity streams in.
 					if mob:FindFirstChild('Entity') then
 						return true
@@ -18081,14 +18324,14 @@ local ok, err = pcall(function()
 			end
 			local entries = diveLiveMobs()
 			if #entries == 0 then
-				diveStickMob = nil
-				diveStickRoot = nil
+				ED.diveStickMob = nil
+				ED.diveStickRoot = nil
 				return nil, 0, 0, nil
 			end
 			local stick = nil
-			if diveStickMob then
+			if ED.diveStickMob then
 				for i = 1, #entries do
-					if entries[i].mob == diveStickMob then
+					if entries[i].mob == ED.diveStickMob then
 						stick = entries[i]
 						break
 					end
@@ -18096,7 +18339,7 @@ local ok, err = pcall(function()
 			end
 			if not stick then
 				local best, bestD = nil, math.huge
-				local ref = diveLastCluster or origin
+				local ref = ED.diveLastCluster or origin
 				for i = 1, #entries do
 					local e = entries[i]
 					-- Prefer mobs we have a real-world cache for (avoids void dive).
@@ -18116,10 +18359,10 @@ local ok, err = pcall(function()
 					end
 				end
 				stick = best
-				diveStickMob = stick and stick.mob or nil
+				ED.diveStickMob = stick and stick.mob or nil
 			end
 			if not stick then
-				diveStickRoot = nil
+				ED.diveStickRoot = nil
 				return nil, 0, 0, nil
 			end
 			for i = 1, #entries do
@@ -18129,7 +18372,7 @@ local ok, err = pcall(function()
 				end
 			end
 			local root = getMobRoot(stick.mob)
-			diveStickRoot = root
+			ED.diveStickRoot = root
 			-- Prefer live root world pos (Bluu) when not client-stacked; else cached.
 			local stickPos = stick.pos
 			if root and origin and not looksClientStacked(origin) then
@@ -18289,8 +18532,8 @@ local ok, err = pcall(function()
 			local mx = math.max(s.X, s.Y, s.Z)
 			local vol = s.X * s.Y * s.Z
 			local now = os.clock()
-			local prev = divePartSample[part]
-			divePartSample[part] = { t = now, mx = mx, vol = vol }
+			local prev = ED.divePartSample[part]
+			ED.divePartSample[part] = { t = now, mx = mx, vol = vol }
 			if not prev then
 				return false
 			end
@@ -18330,7 +18573,7 @@ local ok, err = pcall(function()
 			if math.max(s.X, s.Y, s.Z) < minSize then
 				return
 			end
-			local nearR = opts.nearR or DIVE_TELE_NEAR
+			local nearR = opts.nearR or ED.DIVE_TELE_NEAR
 			if origin then
 				local dx = part.Position.X - origin.X
 				local dz = part.Position.Z - origin.Z
@@ -18342,8 +18585,8 @@ local ok, err = pcall(function()
 			if not named and not growing and not partIsBeamish(part, part.Name) and not partLooksProjectile(part, part.Name) then
 				return
 			end
-			if not diveSeenAt[part] then
-				diveSeenAt[part] = os.clock()
+			if not ED.diveSeenAt[part] then
+				ED.diveSeenAt[part] = os.clock()
 			end
 			local beam = partIsBeamish(part, part.Name) or partIsBeamish(part, part.Parent and part.Parent.Name)
 			local projectile = partLooksProjectile(part, part.Name) or partLooksProjectile(part, part.Parent and part.Parent.Name)
@@ -18355,7 +18598,7 @@ local ok, err = pcall(function()
 				beam = beam,
 				charge = chargeNamed or growing,
 				growing = growing,
-				seenAt = diveSeenAt[part],
+				seenAt = ED.diveSeenAt[part],
 			}
 		end
 
@@ -18367,26 +18610,26 @@ local ok, err = pcall(function()
 				local hrp = getMyBringPart()
 				if hrp then
 					origin = hrp.Position
-				elseif diveLastCluster then
-					origin = diveLastCluster
+				elseif ED.diveLastCluster then
+					origin = ED.diveLastCluster
 				end
 			end
-			local nearR = opts.nearR or DIVE_TELE_NEAR
+			local nearR = opts.nearR or ED.DIVE_TELE_NEAR
 			local now = os.clock()
 			if not opts.fresh
-				and diveTeleCache.hits
-				and (now - (diveTeleCache.at or 0)) < DIVE_TELE_CACHE_SEC
-				and diveTeleCache.nearR == nearR
-				and diveTeleCache.origin
+				and ED.diveTeleCache.hits
+				and (now - (ED.diveTeleCache.at or 0)) < ED.DIVE_TELE_CACHE_SEC
+				and ED.diveTeleCache.nearR == nearR
+				and ED.diveTeleCache.origin
 				and origin
-				and (diveTeleCache.origin - origin).Magnitude < 25
+				and (ED.diveTeleCache.origin - origin).Magnitude < 25
 			then
-				return diveTeleCache.hits
+				return ED.diveTeleCache.hits
 			end
 			local hits = {}
 			local nearOpts = { nearR = nearR }
 			for _, child in ipairs(workspace:GetChildren()) do
-				if DIVE_IGNORE_WS[child.Name] then
+				if ED.DIVE_IGNORE_WS[child.Name] then
 					continue
 				end
 				if child:IsA('BasePart') then
@@ -18445,7 +18688,7 @@ local ok, err = pcall(function()
 					end
 				end
 			end)
-			diveTeleCache = { at = now, hits = hits, origin = origin, nearR = nearR }
+			ED.diveTeleCache = { at = now, hits = hits, origin = origin, nearR = nearR }
 			return hits
 		end
 
@@ -18500,7 +18743,7 @@ local ok, err = pcall(function()
 		-- True only on real FillIn growth (anim/fresh names caused constant under↔up Y flicker).
 		-- Floor circle / telegraph discs (DungeonLootr-style gap find), throttled for Event dive.
 		local function diveAvoidFloorCircles(hrpPos, fightY, cluster)
-			if not DIVE_CIRCLE_DODGE or typeof(hrpPos) ~= 'Vector3' then
+			if not ED.DIVE_CIRCLE_DODGE or typeof(hrpPos) ~= 'Vector3' then
 				return nil
 			end
 			local lavaPinY = typeof(getgenv().SB2LavaFightY) == 'number' and getgenv().SB2LavaFightY
@@ -18512,9 +18755,9 @@ local ok, err = pcall(function()
 			local diveFarmActive = getgenv().SB2DiveFarmOn == true
 				and type(isToggleOn) == 'function'
 				and isToggleOn('DiveFarm')
-			local scanAt = diveFarmActive and diveCircleScanAt
+			local scanAt = diveFarmActive and ED.diveCircleScanAt
 				or (tonumber(getgenv().SB2FloorDodgeScanAt) or 0)
-			local cachedGoal = diveFarmActive and diveAoeGoal or getgenv().SB2FloorDodgeGoal
+			local cachedGoal = diveFarmActive and ED.diveAoeGoal or getgenv().SB2FloorDodgeGoal
 			if (now - scanAt) < 0.12 then
 				if typeof(cachedGoal) == 'Vector3' and not getgenv().SB2DiveUnderMap then
 					return Vector3.new(cachedGoal.X, fightY or cachedGoal.Y, cachedGoal.Z)
@@ -18522,7 +18765,7 @@ local ok, err = pcall(function()
 				return nil
 			end
 			if diveFarmActive then
-				diveCircleScanAt = now
+				ED.diveCircleScanAt = now
 			else
 				getgenv().SB2FloorDodgeScanAt = now
 			end
@@ -18656,7 +18899,7 @@ local ok, err = pcall(function()
 			end)
 			if #circles == 0 then
 				if diveFarmActive then
-					diveAoeGoal = nil
+					ED.diveAoeGoal = nil
 				else
 					getgenv().SB2FloorDodgeGoal = nil
 				end
@@ -18689,7 +18932,7 @@ local ok, err = pcall(function()
 			end
 			if not circleThreatPad(FLOOR_DODGE_LEAD_PAD) then
 				if diveFarmActive then
-					diveAoeGoal = nil
+					ED.diveAoeGoal = nil
 				else
 					getgenv().SB2FloorDodgeGoal = nil
 				end
@@ -18726,9 +18969,9 @@ local ok, err = pcall(function()
 				return nil
 			end
 			if cluster then
-				best = clampNearCluster(best, cluster, DIVE_DODGE_RING)
+				best = clampNearCluster(best, cluster, ED.DIVE_DODGE_RING)
 			end
-			local stickyGoal = diveFarmActive and diveAoeGoal or getgenv().SB2FloorDodgeGoal
+			local stickyGoal = diveFarmActive and ED.diveAoeGoal or getgenv().SB2FloorDodgeGoal
 			if typeof(stickyGoal) == 'Vector3' and not covered(stickyGoal.X, stickyGoal.Z, FLOOR_DODGE_INSIDE_PAD) then
 				local dx = stickyGoal.X - best.X
 				local dz = stickyGoal.Z - best.Z
@@ -18737,7 +18980,7 @@ local ok, err = pcall(function()
 				end
 			end
 			if diveFarmActive then
-				diveAoeGoal = best
+				ED.diveAoeGoal = best
 			else
 				getgenv().SB2FloorDodgeGoal = best
 			end
@@ -18753,7 +18996,7 @@ local ok, err = pcall(function()
 			if not nearNuke then
 				return false, nil
 			end
-			if os.clock() < diveNukeCooldownUntil then
+			if os.clock() < ED.diveNukeCooldownUntil then
 				return false, nil
 			end
 			local hits = collectTelegraphs({ origin = origin, nearR = 200 })
@@ -18824,7 +19067,7 @@ local ok, err = pcall(function()
 						moved = true
 					end
 					local firing = part.Transparency < 0.25 or (age >= 0.55 and age <= 1.6)
-					if firing and not diveDashed[part] and dist < halfW + 10 then
+					if firing and not ED.diveDashed[part] and dist < halfW + 10 then
 						needDash = true
 						moved = true
 						if dist >= halfW + 6 then
@@ -18840,7 +19083,7 @@ local ok, err = pcall(function()
 					local flat = Vector3.new(pos.X - p.X, 0, pos.Z - p.Z)
 					if flat.Magnitude < radius then
 						if flat.Magnitude < 0.2 then
-							flat = Vector3.new(math.cos(diveYaw), 0, math.sin(diveYaw))
+							flat = Vector3.new(math.cos(ED.diveYaw), 0, math.sin(ED.diveYaw))
 						end
 						local u = flat.Unit
 						pos = Vector3.new(p.X + u.X * (radius + 8), pos.Y, p.Z + u.Z * (radius + 8))
@@ -18855,7 +19098,7 @@ local ok, err = pcall(function()
 				return nil, false, nil, chargeThreat
 			end
 			if cluster then
-				pos = clampNearCluster(pos, cluster, DIVE_DODGE_RING)
+				pos = clampNearCluster(pos, cluster, ED.DIVE_DODGE_RING)
 			end
 			return pos, needDash, dashDir, chargeThreat
 		end
@@ -18870,7 +19113,7 @@ local ok, err = pcall(function()
 			local noclipActive = getgenv().SB2DiveNoclipOn == true
 			local hasThread = getgenv().SB2DiveFarmThread ~= nil
 			local hasConn = getgenv().SB2DiveFarmConn ~= nil
-			if not wasOn and not noclipActive and not hasThread and not hasConn and not diveHoldConn then
+			if not wasOn and not noclipActive and not hasThread and not hasConn and not ED.diveHoldConn then
 				getgenv().SB2DiveFarmOn = false
 				pcall(diveClearHoldConns)
 				return
@@ -18881,10 +19124,10 @@ local ok, err = pcall(function()
 			getgenv().SB2DiveChaseGoal = nil
 			getgenv().SB2DiveHoverUnanchorUntil = 0
 			getgenv().SB2DiveApproachUntil = 0
-			diveFleeing = false
-			diveNukeUntil = 0
-			diveNukeCooldownUntil = 0
-			diveNukeAnchor = nil
+			ED.diveFleeing = false
+			ED.diveNukeUntil = 0
+			ED.diveNukeCooldownUntil = 0
+			ED.diveNukeAnchor = nil
 			diveClearHoldConns()
 			if type(getgenv().SB2DiveEnsureIdlePhysics) == 'function' then
 				pcall(getgenv().SB2DiveEnsureIdlePhysics)
@@ -18898,10 +19141,10 @@ local ok, err = pcall(function()
 				end
 			end)
 			pcall(function()
-				if diveLinVel then
-					diveLinVel.VectorVelocity = Vector3.zero
-					diveLinVel.Parent = nil
-					diveLinVel.Attachment0 = nil
+				if ED.diveLinVel then
+					ED.diveLinVel.VectorVelocity = Vector3.zero
+					ED.diveLinVel.Parent = nil
+					ED.diveLinVel.Attachment0 = nil
 				end
 			end)
 			local detachLock = getgenv().SB2DiveDetachUprightLock
@@ -18924,12 +19167,12 @@ local ok, err = pcall(function()
 				end
 			end)
 			pcall(applyCombatAnchor, false)
-			diveStickMob = nil
-			diveStickRoot = nil
-			diveShouldRetarget = true
-			diveLastCluster = nil
-			diveMendingUntil = 0
-			diveMendingPos = nil
+			ED.diveStickMob = nil
+			ED.diveStickRoot = nil
+			ED.diveShouldRetarget = true
+			ED.diveLastCluster = nil
+			ED.diveMendingUntil = 0
+			ED.diveMendingPos = nil
 			local farmThread = getgenv().SB2DiveFarmThread
 			if farmThread then
 				pcall(function()
@@ -18944,18 +19187,18 @@ local ok, err = pcall(function()
 				end)
 				getgenv().SB2DiveFarmConn = nil
 			end
-			for _, c in ipairs(diveMobsFolderConns) do
+			for _, c in ipairs(ED.diveMobsFolderConns) do
 				pcall(function()
 					c:Disconnect()
 				end)
 			end
-			diveMobsFolderConns = {}
+			ED.diveMobsFolderConns = {}
 			diveClearHoldConns()
-			if diveStreamPart then
+			if ED.diveStreamPart then
 				pcall(function()
-					diveStreamPart:Destroy()
+					ED.diveStreamPart:Destroy()
 				end)
-				diveStreamPart = nil
+				ED.diveStreamPart = nil
 			end
 			pcall(function()
 				lockReplicationFocus(getMyCharacterModel())
@@ -18980,14 +19223,14 @@ local ok, err = pcall(function()
 
 		local function startDiveFarm()
 			stopDiveFarm(false)
-			diveRestoreGen += 1
+			ED.diveRestoreGen += 1
 			captureDiveReturnCF()
 			getgenv().SB2DiveFarmOn = true
-			diveFleeing = false
-			diveNukeUntil = 0
-			diveNukeCooldownUntil = 0
-			diveNukeAnchor = nil
-			diveShouldRetarget = true
+			ED.diveFleeing = false
+			ED.diveNukeUntil = 0
+			ED.diveNukeCooldownUntil = 0
+			ED.diveNukeAnchor = nil
+			ED.diveShouldRetarget = true
 			getgenv().SB2DiveChaseGoal = nil
 			pcall(function()
 				if Toggles.CombatAnchor and Toggles.CombatAnchor.Value then
@@ -19028,8 +19271,8 @@ local ok, err = pcall(function()
 					hrp.AssemblyLinearVelocity = Vector3.zero
 					hrp.AssemblyAngularVelocity = Vector3.zero
 					local pin = diveIdleHoverPos(hrp) or hrp.Position
-					pin = diveClampAboveArena(pin, hrp.Position.Y)
-					diveHoldPos = pin
+					pin = ED.diveClampAboveArena(pin, hrp.Position.Y)
+					ED.diveHoldPos = pin
 					getgenv().SB2DivePinPos = pin
 				end
 			end)
@@ -19037,7 +19280,7 @@ local ok, err = pcall(function()
 			setDiveNoclip(true)
 			pcall(function()
 				local hrp = getMyBringPart()
-				local pin = diveHoldPos or (hrp and diveIdleHoverPos(hrp))
+				local pin = ED.diveHoldPos or (hrp and diveIdleHoverPos(hrp))
 				if hrp and typeof(pin) == 'Vector3' then
 					diveWriteCFrame(hrp, pin, nil, { force = true, noClamp = true })
 				end
@@ -19065,14 +19308,14 @@ local ok, err = pcall(function()
 			local function diveDebug(msg, extra)
 				-- Throttle: disk I/O every frame was a major lag source.
 				local now = os.clock()
-				if (now - lastDiveDebugAt) < 0.35 and msg ~= 'sky-rescue' and msg ~= 'nuke-return' then
+				if (now - ED.lastDiveDebugAt) < 0.35 and msg ~= 'sky-rescue' and msg ~= 'nuke-return' then
 					getgenv().SB2DiveLastDebug = tostring(msg) .. ' | ' .. tostring(extra or '')
 					return
 				end
-				lastDiveDebugAt = now
+				ED.lastDiveDebugAt = now
 				local tag = tostring(LocalPlayer.Name or 'x')
 				local hrp = getMyBringPart()
-				local stick = diveStickMob and tostring(diveStickMob.Name) or '-'
+				local stick = ED.diveStickMob and tostring(ED.diveStickMob.Name) or '-'
 				local line = string.format(
 					'%.2f %s stick=%s y=%s anc=%s | %s',
 					now,
@@ -19095,9 +19338,9 @@ local ok, err = pcall(function()
 					diveFinishedUntil[mob] = os.clock() + DIVE_SKIP_FINISHED
 					mobRealCF[mob] = nil
 				end
-				if diveStickMob == mob then
-					diveStickMob = nil
-					diveStickRoot = nil
+				if ED.diveStickMob == mob then
+					ED.diveStickMob = nil
+					ED.diveStickRoot = nil
 				end
 			end
 
@@ -19277,12 +19520,12 @@ local ok, err = pcall(function()
 						end
 						local headAbove = diveFarmAboveStuds()
 						if diveAutoHeightOn() then
-							headAbove = math.max(headAbove, DIVE_NUKE_HEAD_ABOVE)
+							headAbove = math.max(headAbove, ED.DIVE_NUKE_HEAD_ABOVE)
 						end
 						fightY = topY + headAbove
 						aimY = aimPart and aimPart.Position.Y or (topY - 6)
 						if body and body:IsA('BasePart') then
-							aimY = body.Position.Y + body.Size.Y * DIVE_NUKE_AIM_BODY_UP
+							aimY = body.Position.Y + body.Size.Y * ED.DIVE_NUKE_AIM_BODY_UP
 						end
 					end)
 					if not fightY then
@@ -19300,7 +19543,7 @@ local ok, err = pcall(function()
 					fightY = topY + above
 				end
 				local arenaProbe = Vector3.new(hitPos.X, engagePlaneY or fightY, hitPos.Z)
-				local arenaGround = divePreviewGroundY(arenaProbe)
+				local arenaGround = ED.divePreviewGroundY(arenaProbe)
 				if typeof(arenaGround) == 'number' and fightY < arenaGround + 2 then
 					fightY = arenaGround + math.max(above, 4)
 				end
@@ -19409,7 +19652,7 @@ local ok, err = pcall(function()
 					end
 				end)
 				if best < 3 then
-					best = DIVE_HOVER
+					best = ED.DIVE_HOVER
 				end
 				diveReachCache = best
 				diveReachAt = os.clock()
@@ -19463,7 +19706,7 @@ local ok, err = pcall(function()
 				local budget = diveHoverBudget(false)
 				local flat = Vector3.new(myPos.X - focusPos.X, 0, myPos.Z - focusPos.Z)
 				local dir = flat.Magnitude > 1 and flat.Unit
-					or Vector3.new(math.cos(diveYaw), 0, math.sin(diveYaw))
+					or Vector3.new(math.cos(ED.diveYaw), 0, math.sin(ED.diveYaw))
 				-- Prefer Farm height slider (via diveFarmAboveStuds). Blade budget
 				-- must NOT raise Y when Auto farm height is off.
 				local hover = diveFarmAboveStuds()
@@ -19471,8 +19714,8 @@ local ok, err = pcall(function()
 					hover = math.max(hover, math.min(math.max(budget, 3), math.max(4, halfH - 1)))
 				end
 				if pullIn and not headTop then
-					diveYaw += 0.65
-					dir = Vector3.new(math.cos(diveYaw), 0, math.sin(diveYaw))
+					ED.diveYaw += 0.65
+					dir = Vector3.new(math.cos(ED.diveYaw), 0, math.sin(ED.diveYaw))
 					if diveAutoHeightOn() then
 						hover = math.max(hover, math.clamp(reach * 0.72, 5, 40))
 					end
@@ -19530,7 +19773,7 @@ local ok, err = pcall(function()
 				if not hrp or not goalPos then
 					return false
 				end
-				goalPos = diveClampGoal(goalPos, diveLastCluster or hrp.Position, clampOpts or {
+				goalPos = ED.diveClampGoal(goalPos, ED.diveLastCluster or hrp.Position, clampOpts or {
 					yRef = goalPos.Y,
 					yMin = goalPos.Y - 8,
 					yMax = goalPos.Y + 8,
@@ -19539,7 +19782,7 @@ local ok, err = pcall(function()
 					force = true,
 					clamp = clampOpts,
 				})
-				diveHoldPos = goalPos
+				ED.diveHoldPos = goalPos
 				getgenv().SB2DivePinPos = goalPos
 				pcall(function()
 					lockReplicationFocus(getMyCharacterModel())
@@ -19554,7 +19797,7 @@ local ok, err = pcall(function()
 					return false
 				end
 				local floorRef = tonumber(getgenv().SB2DiveFloorRefY)
-				local gy = divePreviewGroundY(goal)
+				local gy = ED.divePreviewGroundY(goal)
 				if type(gy) == 'number' and floorRef and (gy < floorRef - 40 or gy > floorRef + 90) then
 					return false
 				end
@@ -19603,24 +19846,24 @@ local ok, err = pcall(function()
 					yRef = goalPos.Y,
 					yMin = goalPos.Y - 12,
 					yMax = goalPos.Y + 12,
-					flatMax = DIVE_LONG_HOP,
+					flatMax = ED.DIVE_LONG_HOP,
 				}
 				getgenv().SB2DiveChaseGoal = goalPos
 				diveFocusStream(goalPos)
-				diveLastCluster = Vector3.new(goalPos.X, goalPos.Y, goalPos.Z)
-				diveHoldPos = goalPos
+				ED.diveLastCluster = Vector3.new(goalPos.X, goalPos.Y, goalPos.Z)
+				ED.diveHoldPos = goalPos
 				getgenv().SB2DivePinPos = goalPos
 				local deadline = os.clock() + 14
 				getgenv().SB2DiveApproachUntil = deadline
 				-- Immediate first hop so hold/reassert does not pin at idle before the loop runs.
 				local dist0 = (hrp.Position - goalPos).Magnitude
-				if dist0 > DIVE_ARRIVE + 2 then
-					local hop0 = math.min(DIVE_LONG_HOP, math.max(12, dist0 - DIVE_ARRIVE))
+				if dist0 > ED.DIVE_ARRIVE + 2 then
+					local hop0 = math.min(ED.DIVE_LONG_HOP, math.max(12, dist0 - ED.DIVE_ARRIVE))
 					local step0 = diveVecHop(hrp.Position, goalPos, hop0)
 					if typeof(goalPos.Y) == 'number' then
 						step0 = Vector3.new(step0.X, goalPos.Y, step0.Z)
 					end
-					diveLastCluster = step0
+					ED.diveLastCluster = step0
 					local blinkFn0 = getgenv().SB2DiveBlinkTeleport
 					if type(blinkFn0) == 'function' then
 						blinkFn0(hrp, step0, lookAt)
@@ -19630,10 +19873,10 @@ local ok, err = pcall(function()
 				end
 				while stillActive()
 					and hrp.Parent
-					and (hrp.Position - goalPos).Magnitude > DIVE_ARRIVE + 2
+					and (hrp.Position - goalPos).Magnitude > ED.DIVE_ARRIVE + 2
 					and os.clock() < deadline
 				do
-					diveHoldPos = goalPos
+					ED.diveHoldPos = goalPos
 					getgenv().SB2DivePinPos = goalPos
 					getgenv().SB2DiveChaseGoal = goalPos
 					local dist = (hrp.Position - goalPos).Magnitude
@@ -19643,7 +19886,7 @@ local ok, err = pcall(function()
 						if delta.Magnitude < 0.05 then
 							break
 						end
-						local hop = math.min(DIVE_LONG_HOP, dist - DIVE_ARRIVE)
+						local hop = math.min(ED.DIVE_LONG_HOP, dist - ED.DIVE_ARRIVE)
 						if hop < 12 then
 							hop = math.min(dist, 48)
 						end
@@ -19651,7 +19894,7 @@ local ok, err = pcall(function()
 						if typeof(goalPos.Y) == 'number' then
 							stepGoal = Vector3.new(stepGoal.X, goalPos.Y, stepGoal.Z)
 						end
-						diveLastCluster = stepGoal
+						ED.diveLastCluster = stepGoal
 						local blinkFn = getgenv().SB2DiveBlinkTeleport
 						if type(blinkFn) == 'function' then
 							blinkFn(hrp, stepGoal, lookAt)
@@ -19667,7 +19910,7 @@ local ok, err = pcall(function()
 						diveStepToward(
 							hrp,
 							goalPos,
-							DIVE_TWEEN_SPEED * DIVE_APPROACH_SPEED_MULT,
+							ED.DIVE_TWEEN_SPEED * ED.DIVE_APPROACH_SPEED_MULT,
 							lookAt,
 							clampOpts
 						)
@@ -19675,7 +19918,7 @@ local ok, err = pcall(function()
 				end
 				getgenv().SB2DiveChaseGoal = nil
 				getgenv().SB2DiveApproachUntil = 0
-				if stillActive() and hrp.Parent and (hrp.Position - goalPos).Magnitude > DIVE_ARRIVE then
+				if stillActive() and hrp.Parent and (hrp.Position - goalPos).Magnitude > ED.DIVE_ARRIVE then
 					local blinkFn = getgenv().SB2DiveBlinkTeleport
 					if type(blinkFn) == 'function' then
 						blinkFn(hrp, goalPos, lookAt)
@@ -19691,8 +19934,8 @@ local ok, err = pcall(function()
 				if not hrp or not hrp.Parent or not goalPos then
 					return false
 				end
-				local refY = (diveLastCluster and diveLastCluster.Y) or hrp.Position.Y
-				goalPos = diveClampGoal(goalPos, diveLastCluster or hrp.Position, clampOpts or {
+				local refY = (ED.diveLastCluster and ED.diveLastCluster.Y) or hrp.Position.Y
+				goalPos = ED.diveClampGoal(goalPos, ED.diveLastCluster or hrp.Position, clampOpts or {
 					yRef = refY,
 					yMin = refY - 4,
 					yMax = refY + 4,
@@ -19708,9 +19951,9 @@ local ok, err = pcall(function()
 					if typeof(lookAt) == 'Vector3' and (lookAt - from).Magnitude > 0.05 then
 						return lookAt
 					end
-					return Vector3.new(from.X, from.Y - DIVE_HOVER, from.Z)
+					return Vector3.new(from.X, from.Y - ED.DIVE_HOVER, from.Z)
 				end
-				if dist <= DIVE_ARRIVE then
+				if dist <= ED.DIVE_ARRIVE then
 					diveWriteCFrame(hrp, flatGoal, aimFrom(flatGoal))
 					pcall(function()
 						lockReplicationFocus(getMyCharacterModel())
@@ -19748,7 +19991,7 @@ local ok, err = pcall(function()
 					if not hrp or not hrp.Parent then
 						return false
 					end
-					if diveStepToward(hrp, goalPos, speed or DIVE_TWEEN_SPEED, lookAt) then
+					if diveStepToward(hrp, goalPos, speed or ED.DIVE_TWEEN_SPEED, lookAt) then
 						return true
 					end
 				end
@@ -19759,20 +20002,20 @@ local ok, err = pcall(function()
 				if not stillActive() or not hrp or not hrp.Parent or not goalPos then
 					return false
 				end
-				local anchor = diveLastCluster or hrp.Position
-				goalPos = diveClampGoal(goalPos, anchor, {
+				local anchor = ED.diveLastCluster or hrp.Position
+				goalPos = ED.diveClampGoal(goalPos, anchor, {
 					yRef = anchor.Y,
-					yPad = DIVE_SAFE_Y,
+					yPad = ED.DIVE_SAFE_Y,
 					allowUnder = true,
-					flatMax = DIVE_MAX_BLINK,
+					flatMax = ED.DIVE_MAX_BLINK,
 				})
 				local dist = (goalPos - hrp.Position).Magnitude
-				if dist > DIVE_MAX_BLINK then
-					diveDebug('blink-reject', string.format('d=%.0f max=%.0f', dist, DIVE_MAX_BLINK))
-					return diveStepToward(hrp, goalPos, DIVE_TWEEN_SPEED * 1.5, lookAt)
+				if dist > ED.DIVE_MAX_BLINK then
+					diveDebug('blink-reject', string.format('d=%.0f max=%.0f', dist, ED.DIVE_MAX_BLINK))
+					return diveStepToward(hrp, goalPos, ED.DIVE_TWEEN_SPEED * 1.5, lookAt)
 				end
 				local look = typeof(lookAt) == 'Vector3' and lookAt
-					or Vector3.new(goalPos.X, goalPos.Y - DIVE_HOVER, goalPos.Z)
+					or Vector3.new(goalPos.X, goalPos.Y - ED.DIVE_HOVER, goalPos.Z)
 				diveWriteCFrame(hrp, goalPos, look)
 				pcall(function()
 					lockReplicationFocus(getMyCharacterModel())
@@ -19789,7 +20032,7 @@ local ok, err = pcall(function()
 				refreshDiveSessionFlags()
 				pcall(cacheMobRealPositions, fromPos)
 				local maxFlat = 520
-				if diveFarmZone() or getgenv().SB2WaveDefensePlace == true then
+				if ED.diveFarmZone() or getgenv().SB2WaveDefensePlace == true then
 					maxFlat = 1600
 				end
 				local best, bestD = nil, math.huge
@@ -19818,7 +20061,7 @@ local ok, err = pcall(function()
 						continue
 					end
 					-- On zoned floors, prefer targets deeper in the pad (away from boss).
-					local zone = diveFarmZone()
+					local zone = ED.diveFarmZone()
 					if zone then
 						local boss = diveBossSpawnPos(zone)
 						if boss then
@@ -19854,17 +20097,17 @@ local ok, err = pcall(function()
 			local function diveTickHeals()
 				local hp = diveHealthFrac()
 				local element = detectEventElement()
-				if hp <= DIVE_HP_PANIC then
-					diveFleeing = true
-					if hp <= DIVE_HP_PANIC then
-						diveMendingUntil = 0
-						diveMendingPos = nil
+				if hp <= ED.DIVE_HP_PANIC then
+					ED.diveFleeing = true
+					if hp <= ED.DIVE_HP_PANIC then
+						ED.diveMendingUntil = 0
+						ED.diveMendingPos = nil
 					end
-					tryCastEventHeal(hp <= DIVE_HP_PANIC and 'panic' or 'low-hp', hp)
-				elseif hp >= DIVE_HP_RETURN then
-					diveFleeing = false
+					tryCastEventHeal(hp <= ED.DIVE_HP_PANIC and 'panic' or 'low-hp', hp)
+				elseif hp >= ED.DIVE_HP_RETURN then
+					ED.diveFleeing = false
 				end
-				if diveFleeing then
+				if ED.diveFleeing then
 					-- Stay under until ~max HP; keep casting heals the whole time.
 					tryCastEventHeal('under', hp)
 				elseif element == 'poison' or diveHpTrendingDown() then
@@ -19913,7 +20156,7 @@ local ok, err = pcall(function()
 								yRef = approach.Y,
 								yMin = approach.Y - 12,
 								yMax = approach.Y + 8,
-								flatMax = DIVE_LONG_HOP,
+								flatMax = ED.DIVE_LONG_HOP,
 							})
 						end
 						task.wait(0.05)
@@ -19933,8 +20176,8 @@ local ok, err = pcall(function()
 					diveFinishedUntil[mob] = os.clock() + 0.35
 					return
 				end
-				diveStickMob = mob
-				diveStickRoot = root
+				ED.diveStickMob = mob
+				ED.diveStickRoot = root
 				setDiveNoclip(true)
 				diveDebug('target', mob.Name)
 
@@ -19956,8 +20199,8 @@ local ok, err = pcall(function()
 					if math.abs(y - myPart.Position.Y) > 120 then
 						if typeof(cached) == 'CFrame' and math.abs(cached.Position.Y - myPart.Position.Y) < 120 then
 							y = cached.Position.Y
-						elseif diveLastCluster and math.abs(diveLastCluster.Y - myPart.Position.Y) < 120 then
-							y = diveLastCluster.Y
+						elseif ED.diveLastCluster and math.abs(ED.diveLastCluster.Y - myPart.Position.Y) < 120 then
+							y = ED.diveLastCluster.Y
 						else
 							y = myPart.Position.Y
 						end
@@ -19979,7 +20222,7 @@ local ok, err = pcall(function()
 					end
 				end
 				local lockedPos = engagePos
-				diveLastCluster = lockedPos
+				ED.diveLastCluster = lockedPos
 				local lockedFloorY = lockedPos.Y
 				local stickyFightY = lockedPos.Y
 				local stickyAbove = diveFarmAboveStuds()
@@ -19993,18 +20236,18 @@ local ok, err = pcall(function()
 					lockedFloorY = floorY
 					bossAim = aimAt
 					lockedPos = Vector3.new(lockedPos.X, stickyFightY, lockedPos.Z)
-					diveLastCluster = lockedPos
+					ED.diveLastCluster = lockedPos
 					mobRealCF[mob] = CFrame.new(lockedPos)
 				end
-				if engageHp >= DIVE_HP_RETURN then
-					diveFleeing = false
+				if engageHp >= ED.DIVE_HP_RETURN then
+					ED.diveFleeing = false
 				end
 
 				-- Arena tile floor (for under-map heal) vs boss feet (for fighting).
 				local isBigBossEngage = diveHeadTopBoss(mob)
 				local arenaFloorY = lockedFloorY
 				pcall(function()
-					local cf = diveReturnCF or getgenv().SB2DiveReturnCF
+					local cf = ED.diveReturnCF or getgenv().SB2DiveReturnCF
 					if typeof(cf) == 'CFrame' then
 						arenaFloorY = math.min(arenaFloorY, cf.Position.Y)
 					end
@@ -20043,14 +20286,14 @@ local ok, err = pcall(function()
 					end
 					lockedPos = Vector3.new(darknerOrb.X, stickyFightY, darknerOrb.Z)
 					approach = Vector3.new(darknerOrb.X, approachY, darknerOrb.Z)
-					diveLastCluster = lockedPos
+					ED.diveLastCluster = lockedPos
 				end
 				local lookFocus = bossAim
 				local approachClamp = {
 					yRef = approachY,
 					yMin = approachY - 12,
 					yMax = approachY + (isBigBossEngage and 10 or 2),
-					flatMax = DIVE_LONG_HOP,
+					flatMax = ED.DIVE_LONG_HOP,
 				}
 				local dist0 = (myPart.Position - approach).Magnitude
 				diveDebug(
@@ -20062,15 +20305,15 @@ local ok, err = pcall(function()
 						approachY,
 						stickyFightY,
 						lockedFloorY,
-						tostring(diveFarmZone() and diveFarmZone().label or 'none')
+						tostring(ED.diveFarmZone() and ED.diveFarmZone().label or 'none')
 					)
 				)
 				if typeof(getgenv().SB2WdRiftHopGoal) ~= 'Vector3' then
-					diveHoldPos = approach
+					ED.diveHoldPos = approach
 					getgenv().SB2DivePinPos = approach
-					if dist0 > DIVE_ARRIVE + 2 then
+					if dist0 > ED.DIVE_ARRIVE + 2 then
 						diveApproachMob(myPart, approach, lookFocus, approachClamp)
-					elseif stillActive() and (myPart.Position - approach).Magnitude > DIVE_ARRIVE then
+					elseif stillActive() and (myPart.Position - approach).Magnitude > ED.DIVE_ARRIVE then
 						diveSnapTo(myPart, approach, lookFocus, approachClamp)
 					end
 				end
@@ -20101,7 +20344,7 @@ local ok, err = pcall(function()
 				local fleeClamp = {
 					floorY = arenaFloorY,
 					allowUnder = true,
-					flatMax = DIVE_FLEE_RING + 6,
+					flatMax = ED.DIVE_FLEE_RING + 6,
 					yRef = underHoldY,
 					yMin = underHoldY - 2,
 					yMax = underHoldY + 2,
@@ -20135,7 +20378,7 @@ local ok, err = pcall(function()
 						if typeof(hopNow) == 'Vector3' then
 							getgenv().SB2DiveChaseGoal = nil
 							getgenv().SB2DiveApproachUntil = 0
-							diveHoldPos = hopNow
+							ED.diveHoldPos = hopNow
 							getgenv().SB2DivePinPos = hopNow
 							diveWriteCFrame(myPart, hopNow, bossAim or lockedPos, { force = true, noClamp = true })
 							lastMoveAt = os.clock()
@@ -20149,22 +20392,22 @@ local ok, err = pcall(function()
 					end
 
 					local hpFrac = diveHealthFrac()
-					if hpFrac <= DIVE_HP_PANIC then
-						diveFleeing = true
-					elseif hpFrac <= DIVE_HP_FLEE then
-						if engageHp > DIVE_HP_FLEE then
-							diveFleeing = true
-						elseif (os.clock() - killStarted) > DIVE_SURFACE_FLEE_SEC then
-							diveFleeing = true
+					if hpFrac <= ED.DIVE_HP_PANIC then
+						ED.diveFleeing = true
+					elseif hpFrac <= ED.DIVE_HP_FLEE then
+						if engageHp > ED.DIVE_HP_FLEE then
+							ED.diveFleeing = true
+						elseif (os.clock() - killStarted) > ED.DIVE_SURFACE_FLEE_SEC then
+							ED.diveFleeing = true
 						end
-					elseif hpFrac >= DIVE_HP_RETURN then
-						diveFleeing = false
+					elseif hpFrac >= ED.DIVE_HP_RETURN then
+						ED.diveFleeing = false
 					end
 					local underNow = myPart.Position.Y < (arenaFloorY - 20)
-					getgenv().SB2DiveUnderMap = underNow == true or diveFleeing == true
-					local nukeFleeEarly = os.clock() < diveNukeUntil
-					local panicEarly = hpFrac <= DIVE_HP_PANIC
-					local fleeingEarly = diveFleeing or panicEarly or nukeFleeEarly
+					getgenv().SB2DiveUnderMap = underNow == true or ED.diveFleeing == true
+					local nukeFleeEarly = os.clock() < ED.diveNukeUntil
+					local panicEarly = hpFrac <= ED.DIVE_HP_PANIC
+					local fleeingEarly = ED.diveFleeing or panicEarly or nukeFleeEarly
 
 					-- Void / map-edge guard — skip while under map or fleeing (was yanking back up).
 					if not underNow and not fleeingEarly then
@@ -20172,18 +20415,18 @@ local ok, err = pcall(function()
 						local dz = myPart.Position.Z - lockedPos.Z
 						local flatOff = math.sqrt(dx * dx + dz * dz)
 						local yOff = math.abs(myPart.Position.Y - stickyFightY)
-						local zoneFlat = DIVE_SAFE_FLAT + 20
-						local farmZone = diveFarmZone()
+						local zoneFlat = ED.DIVE_SAFE_FLAT + 20
+						local farmZone = ED.diveFarmZone()
 						if farmZone and not farmZone.bossSpawnName then
 							zoneFlat = math.max(zoneFlat, 380)
 						end
-						if flatOff > zoneFlat or yOff > DIVE_SAFE_Y + 50 then
+						if flatOff > zoneFlat or yOff > ED.DIVE_SAFE_Y + 50 then
 							voidRescues += 1
 							if voidRescues > 3 then
 								diveDebug('void-abort', string.format('flat=%.0f y=%.0f', flatOff, yOff))
 								break
 							end
-							local safe = diveClampGoal(
+							local safe = ED.diveClampGoal(
 								Vector3.new(lockedPos.X, stickyFightY, lockedPos.Z),
 								lockedPos,
 								{ yRef = stickyFightY, yPad = 6 }
@@ -20200,20 +20443,20 @@ local ok, err = pcall(function()
 					end
 
 					-- Near-max HP: force surface (don't stay under forever).
-					if hpFrac >= DIVE_HP_RETURN then
-						diveFleeing = false
-						diveNukeUntil = 0
-						diveNukeAnchor = nil
+					if hpFrac >= ED.DIVE_HP_RETURN then
+						ED.diveFleeing = false
+						ED.diveNukeUntil = 0
+						ED.diveNukeAnchor = nil
 					end
 
 					-- Extreme skybox only — not while fleeing under.
 					if not fleeingEarly and not underNow and myPart.Position.Y > stickyFightY + 80 then
-						local rescue = diveClampGoal(
+						local rescue = ED.diveClampGoal(
 							Vector3.new(lockedPos.X, stickyFightY, lockedPos.Z),
 							lockedPos,
 							{ yRef = stickyFightY, yPad = 6 }
 						)
-						diveStepToward(myPart, rescue, DIVE_TWEEN_SPEED * 1.4, lockedPos)
+						diveStepToward(myPart, rescue, ED.DIVE_TWEEN_SPEED * 1.4, lockedPos)
 						task.wait(0.06)
 						continue
 					end
@@ -20221,7 +20464,7 @@ local ok, err = pcall(function()
 					local panic = panicEarly
 					local nukeCharge, nukeWhy = nil, nil
 					-- Don't scan telegraphs every frame while under — huge lag.
-					if not underNow and (os.clock() - (diveTeleCache.at or 0)) >= 0.15 then
+					if not underNow and (os.clock() - (ED.diveTeleCache.at or 0)) >= 0.15 then
 						nukeCharge, nukeWhy = detectBossNukeCharge(myPart.Position, mob)
 					end
 					if nukeCharge then
@@ -20235,27 +20478,27 @@ local ok, err = pcall(function()
 						-- Rubricatus nuke is pillar cover, not under-map. Combo fill-ins
 						-- look like growing telegraphs and used to re-arm a 9s cover hold.
 						if not rubMob and not atheonDash then
-							if os.clock() >= diveNukeUntil then
-								diveNukeAnchor = nil
+							if os.clock() >= ED.diveNukeUntil then
+								ED.diveNukeAnchor = nil
 							end
-							diveNukeUntil = os.clock() + DIVE_NUKE_HOLD
+							ED.diveNukeUntil = os.clock() + ED.DIVE_NUKE_HOLD
 							diveDebug('nuke-charge', tostring(nukeWhy))
 						end
 					end
-					local nukeFlee = os.clock() < diveNukeUntil
+					local nukeFlee = os.clock() < ED.diveNukeUntil
 					if wasNukeFlee and not nukeFlee and not panic then
-						diveNukeCooldownUntil = os.clock() + DIVE_NUKE_COOLDOWN
-						diveNukeAnchor = nil
+						ED.diveNukeCooldownUntil = os.clock() + ED.DIVE_NUKE_COOLDOWN
+						ED.diveNukeAnchor = nil
 						diveDebug('nuke-return', 'back to stick')
 					end
 					wasNukeFlee = nukeFlee
-					local fleeing = diveFleeing or panic or nukeFlee
+					local fleeing = ED.diveFleeing or panic or nukeFlee
 					if not fleeing then
-						diveNukeAnchor = nil
+						ED.diveNukeAnchor = nil
 					end
 					local holdingMend = not panic
-						and os.clock() < diveMendingUntil
-						and typeof(diveMendingPos) == 'Vector3'
+						and os.clock() < ED.diveMendingUntil
+						and typeof(ED.diveMendingPos) == 'Vector3'
 
 					-- Rubricatus nuke: blink behind spawned pillar (not 16-stud beam shuffle).
 					do
@@ -20276,7 +20519,7 @@ local ok, err = pcall(function()
 											noClamp = true,
 										})
 									end
-									diveHoldPos = coverDest
+									ED.diveHoldPos = coverDest
 									getgenv().SB2DivePinPos = coverDest
 									task.wait(0.1)
 									continue
@@ -20302,14 +20545,14 @@ local ok, err = pcall(function()
 							if flatMove.Magnitude >= 4 then
 								lastDodgeAt = os.clock()
 								diveDebug('circle-dodge', string.format('d=%.0f', flatMove.Magnitude))
-								diveStepToward(myPart, sideGoal, DIVE_TWEEN_SPEED * 1.2, lockedPos, fightClamp)
+								diveStepToward(myPart, sideGoal, ED.DIVE_TWEEN_SPEED * 1.2, lockedPos, fightClamp)
 								task.wait(0.05)
 								continue
 							end
 						end
 						dodgePos, needDash, dashDir, chargeThreat = telegraphEscape(myPart.Position, lockedPos)
 					end
-					if chargeThreat and isNukeBossMob(mob) and os.clock() >= diveNukeCooldownUntil
+					if chargeThreat and isNukeBossMob(mob) and os.clock() >= ED.diveNukeCooldownUntil
 						and not (mob and string.find(normBossKey(mob.Name), 'rubricatus', 1, true))
 						and not (
 							getgenv().SB2AtheonNukeDashOn == true
@@ -20320,10 +20563,10 @@ local ok, err = pcall(function()
 							)
 						)
 					then
-						if os.clock() >= diveNukeUntil then
-							diveNukeAnchor = nil
+						if os.clock() >= ED.diveNukeUntil then
+							ED.diveNukeAnchor = nil
 						end
-						diveNukeUntil = math.max(diveNukeUntil, os.clock() + DIVE_NUKE_HOLD)
+						ED.diveNukeUntil = math.max(ED.diveNukeUntil, os.clock() + ED.DIVE_NUKE_HOLD)
 						nukeFlee = true
 						fleeing = true
 						wasNukeFlee = true
@@ -20343,10 +20586,10 @@ local ok, err = pcall(function()
 							local dest = clampNearCluster(
 								Vector3.new(dodgePos.X, stickyFightY, dodgePos.Z),
 								lockedPos,
-								DIVE_DODGE_RING
+								ED.DIVE_DODGE_RING
 							)
 							diveDebug('dodge', string.format('dash=%s d=%.0f', tostring(needDash), flatMove.Magnitude))
-							diveStepToward(myPart, dest, DIVE_TWEEN_SPEED * 1.15, lockedPos)
+							diveStepToward(myPart, dest, ED.DIVE_TWEEN_SPEED * 1.15, lockedPos)
 							task.wait(0.05)
 							continue
 						end
@@ -20373,7 +20616,7 @@ local ok, err = pcall(function()
 												noClamp = true,
 											})
 										end
-										diveHoldPos = coverDest
+										ED.diveHoldPos = coverDest
 										getgenv().SB2DivePinPos = coverDest
 										task.wait(0.12)
 										continue
@@ -20383,22 +20626,22 @@ local ok, err = pcall(function()
 						end
 						diveFocusStream(lockedPos)
 						tryCastEventHeal('under', hpFrac)
-						if not diveNukeAnchor or math.abs((diveNukeAnchor.Y or 0) - underHoldY) > 4 then
-							local ring = DIVE_FLEE_RING
-							diveNukeAnchor = diveClampGoal(
+						if not ED.diveNukeAnchor or math.abs((ED.diveNukeAnchor.Y or 0) - underHoldY) > 4 then
+							local ring = ED.DIVE_FLEE_RING
+							ED.diveNukeAnchor = ED.diveClampGoal(
 								Vector3.new(
-									lockedPos.X + math.cos(diveYaw) * ring,
+									lockedPos.X + math.cos(ED.diveYaw) * ring,
 									underHoldY,
-									lockedPos.Z + math.sin(diveYaw) * ring
+									lockedPos.Z + math.sin(ED.diveYaw) * ring
 								),
 								lockedPos,
 								fleeClamp
 							)
 						end
-						local under = diveNukeAnchor
-						if holdingMend and typeof(diveMendingPos) == 'Vector3' then
-							under = diveClampGoal(
-								Vector3.new(diveMendingPos.X, underHoldY, diveMendingPos.Z),
+						local under = ED.diveNukeAnchor
+						if holdingMend and typeof(ED.diveMendingPos) == 'Vector3' then
+							under = ED.diveClampGoal(
+								Vector3.new(ED.diveMendingPos.X, underHoldY, ED.diveMendingPos.Z),
 								lockedPos,
 								fleeClamp
 							)
@@ -20423,8 +20666,8 @@ local ok, err = pcall(function()
 					end
 
 					-- Healed to max while still under — snap back to boss feet fight height.
-					if not fleeing and hpFrac >= DIVE_HP_RETURN and underNow then
-						diveNukeAnchor = nil
+					if not fleeing and hpFrac >= ED.DIVE_HP_RETURN and underNow then
+						ED.diveNukeAnchor = nil
 						local up = Vector3.new(lockedPos.X, stickyFightY, lockedPos.Z)
 						diveSnapTo(myPart, up, bossAim or lockedPos, fightClamp)
 						task.wait(0.06)
@@ -20439,11 +20682,11 @@ local ok, err = pcall(function()
 							break
 						end
 						local holdPos = diveComputeFightPos(mob, root, myPart.Position, lockedPos, pullIn)
-						diveStepToward(myPart, holdPos or diveHoverAt(lockedPos), DIVE_TWEEN_SPEED, lockedPos)
+						diveStepToward(myPart, holdPos or diveHoverAt(lockedPos), ED.DIVE_TWEEN_SPEED, lockedPos)
 						continue
 					end
 					missingRootSince = nil
-					diveStickRoot = liveRoot
+					ED.diveStickRoot = liveRoot
 
 					-- Farm height slider → sticky Y every frame (don't wait on track interval).
 					do
@@ -20458,7 +20701,7 @@ local ok, err = pcall(function()
 						end
 					end
 
-					if (os.clock() - lastTrustAt) >= (isBigBoss and DIVE_BOSS_TRACK_INTERVAL or 0.3) then
+					if (os.clock() - lastTrustAt) >= (isBigBoss and ED.DIVE_BOSS_TRACK_INTERVAL or 0.3) then
 						lastTrustAt = os.clock()
 						local trust = diveTrustMobPos(mob, liveRoot, myPart.Position, lockedPos)
 						local headTopHold = isBigBoss and diveHeadTopBoss(mob)
@@ -20512,7 +20755,7 @@ local ok, err = pcall(function()
 								fightClamp.yMax = stickyFightY + 2
 							end
 						end
-						diveLastCluster = lockedPos
+						ED.diveLastCluster = lockedPos
 					end
 
 					-- If HP isn't dropping, orbit on the blade ring (not into the mesh).
@@ -20528,12 +20771,12 @@ local ok, err = pcall(function()
 							-- Head/crown hold — Atheon, Deity, Aeganatos (no orbit jitter).
 							stickPos = Vector3.new(lockedPos.X, stickyFightY, lockedPos.Z)
 						else
-							diveYaw += 0.025
+							ED.diveYaw += 0.025
 							local ring = 4.5
 							stickPos = Vector3.new(
-								lockedPos.X + math.cos(diveYaw) * ring,
+								lockedPos.X + math.cos(ED.diveYaw) * ring,
 								stickyFightY,
-								lockedPos.Z + math.sin(diveYaw) * ring
+								lockedPos.Z + math.sin(ED.diveYaw) * ring
 							)
 						end
 						aimAt = bossAim or lockedPos
@@ -20547,7 +20790,7 @@ local ok, err = pcall(function()
 						stickPos = Vector3.new(stickPos.X, stickyFightY, stickPos.Z)
 					end
 					-- Pin fight Y at feet-line lock; look-at stays on boss body center.
-					stickPos = diveClampGoal(stickPos, lockedPos, fightClamp)
+					stickPos = ED.diveClampGoal(stickPos, lockedPos, fightClamp)
 					stickPos = Vector3.new(stickPos.X, stickyFightY, stickPos.Z)
 					local orbNow = diveDarknerOrbPos()
 					if orbNow then
@@ -20566,7 +20809,7 @@ local ok, err = pcall(function()
 						stickPos = rubCover
 					end
 					if typeof(stickPos) == 'Vector3' then
-						diveHoldPos = stickPos
+						ED.diveHoldPos = stickPos
 						getgenv().SB2DivePinPos = stickPos
 					end
 					if not aimAt then
@@ -20581,7 +20824,7 @@ local ok, err = pcall(function()
 					end
 					local flatNow = Vector3.new(myPart.Position.X - stickPos.X, 0, myPart.Position.Z - stickPos.Z)
 					local distNow = flatNow.Magnitude
-					local runawayLimit = isBigBoss and (DIVE_SAFE_FLAT + 95) or (DIVE_SAFE_FLAT + 30)
+					local runawayLimit = isBigBoss and (ED.DIVE_SAFE_FLAT + 95) or (ED.DIVE_SAFE_FLAT + 30)
 					if not orbNow and distNow > runawayLimit then
 						runawayStrikes += 1
 						diveDebug('runaway-snap', string.format('d=%.0f', distNow))
@@ -20595,23 +20838,23 @@ local ok, err = pcall(function()
 					else
 						runawayStrikes = 0
 						local posDelta = (myPart.Position - stickPos).Magnitude
-						local moveThresh = isBigBoss and (headTopHold and DIVE_BOSS_MOVE_THRESH or 4) or 2
-						local yThresh = isBigBoss and (headTopHold and DIVE_BOSS_Y_THRESH or 3.5) or 3.5
+						local moveThresh = isBigBoss and (headTopHold and ED.DIVE_BOSS_MOVE_THRESH or 4) or 2
+						local yThresh = isBigBoss and (headTopHold and ED.DIVE_BOSS_Y_THRESH or 3.5) or 3.5
 						if posDelta > moveThresh or math.abs(myPart.Position.Y - stickyFightY) > yThresh then
 							if distNow > 52 and not orbNow then
 								getgenv().SB2DiveChaseGoal = stickPos
 								diveApproachMob(myPart, stickPos, aimAt, fightClamp)
 								getgenv().SB2DiveChaseGoal = nil
-							elseif orbNow or (isBigBoss and distNow > DIVE_DASH_BLINK_FLAT) then
+							elseif orbNow or (isBigBoss and distNow > ED.DIVE_DASH_BLINK_FLAT) then
 								diveWriteCFrame(myPart, stickPos, aimAt, {
 									clamp = fightClamp,
 									force = true,
 									noClamp = orbNow ~= nil,
 								})
 							else
-								local chaseSpeed = DIVE_TWEEN_SPEED
+								local chaseSpeed = ED.DIVE_TWEEN_SPEED
 								if isBigBoss and distNow > 14 then
-									chaseSpeed = DIVE_TWEEN_SPEED * DIVE_DASH_CHASE_MULT
+									chaseSpeed = ED.DIVE_TWEEN_SPEED * ED.DIVE_DASH_CHASE_MULT
 								end
 								diveStepToward(myPart, stickPos, chaseSpeed, aimAt, fightClamp)
 							end
@@ -20640,7 +20883,7 @@ local ok, err = pcall(function()
 						return
 					end
 
-					if not fleeing and (os.clock() - lastHit) >= DIVE_HIT_DELAY then
+					if not fleeing and (os.clock() - lastHit) >= ED.DIVE_HIT_DELAY then
 						lastHit = os.clock()
 						if isToggleOn('AutoSkill') then
 							pcall(castSelectedSupportSkill)
@@ -20665,8 +20908,8 @@ local ok, err = pcall(function()
 						)
 					end
 
-					if os.clock() - lastDiveStreamAt > 2.8 then
-						lastDiveStreamAt = os.clock()
+					if os.clock() - ED.lastDiveStreamAt > 2.8 then
+						ED.lastDiveStreamAt = os.clock()
 						diveFocusStream(lockedPos)
 					end
 
@@ -20682,7 +20925,7 @@ local ok, err = pcall(function()
 				if not mobsRoot then
 					return
 				end
-				diveMobsFolderConns[#diveMobsFolderConns + 1] = mobsRoot.ChildAdded:Connect(function(child)
+				ED.diveMobsFolderConns[#ED.diveMobsFolderConns + 1] = mobsRoot.ChildAdded:Connect(function(child)
 					if not getgenv().SB2DiveFarmOn or not child or not child:IsA('Instance') then
 						return
 					end
@@ -20705,8 +20948,8 @@ local ok, err = pcall(function()
 						end
 					end)
 				end)
-				diveMobsFolderConns[#diveMobsFolderConns + 1] = mobsRoot.ChildRemoved:Connect(function(child)
-					if child == diveStickMob then
+				ED.diveMobsFolderConns[#ED.diveMobsFolderConns + 1] = mobsRoot.ChildRemoved:Connect(function(child)
+					if child == ED.diveStickMob then
 						markDiveFinished(child)
 					end
 				end)
@@ -20718,7 +20961,7 @@ local ok, err = pcall(function()
 					if getgenv().SB2DiveFarmOn == true
 						or getgenv().SB2DiveNoclipOn == true
 						or getgenv().SB2DiveNoclipStepped ~= nil
-						or diveHoldConn
+						or ED.diveHoldConn
 					then
 						stopDiveFarm(true)
 					end
@@ -20794,22 +21037,22 @@ local ok, err = pcall(function()
 						else
 							-- No mob in pad — roam the labyrinth (don't freeze on the boss edge).
 							local dest = nil
-							if diveFarmZone() then
-								local needNew = not diveRoamGoal
-									or os.clock() >= diveRoamUntil
-									or (diveRoamGoal - myPart.Position).Magnitude < 22
+							if ED.diveFarmZone() then
+								local needNew = not ED.diveRoamGoal
+									or os.clock() >= ED.diveRoamUntil
+									or (ED.diveRoamGoal - myPart.Position).Magnitude < 22
 								if needNew then
-									diveRoamGoal = diveRoamFarmPos(myPart)
-									diveRoamUntil = os.clock() + 3.5
+									ED.diveRoamGoal = diveRoamFarmPos(myPart)
+									ED.diveRoamUntil = os.clock() + 3.5
 								end
-								dest = diveRoamGoal
+								dest = ED.diveRoamGoal
 								getgenv().SB2DivePendingStream = nil
 							else
 								dest = diveIdleHoverPos(myPart)
 							end
 							if dest then
 								dest = diveLockDarknerOrbXZ(dest)
-								dest = diveClampAboveArena(dest, myPart.Position.Y)
+								dest = ED.diveClampAboveArena(dest, myPart.Position.Y)
 								diveEnsureHoldConns()
 								local roamDist = (myPart.Position - dest).Magnitude
 								if roamDist > 55 then
@@ -20818,14 +21061,14 @@ local ok, err = pcall(function()
 											yRef = dest.Y,
 											yMin = dest.Y - 6,
 											yMax = dest.Y + 6,
-											flatMax = DIVE_LONG_HOP,
+											flatMax = ED.DIVE_LONG_HOP,
 										})
 									end)
 								else
-									diveHoldPos = dest
+									ED.diveHoldPos = dest
 									getgenv().SB2DivePinPos = dest
 									pcall(function()
-										diveStepToward(myPart, dest, DIVE_TWEEN_SPEED, dest, {
+										diveStepToward(myPart, dest, ED.DIVE_TWEEN_SPEED, dest, {
 											yRef = dest.Y,
 											yMin = dest.Y - 4,
 											yMax = dest.Y + 4,
@@ -20836,13 +21079,13 @@ local ok, err = pcall(function()
 							end
 							local pending = getgenv().SB2DivePendingStream
 							local streamAt = (typeof(pending) == 'Vector3' and pending)
-								or diveLastCluster
+								or ED.diveLastCluster
 								or myPart.Position
-							if diveFarmZone() and typeof(streamAt) == 'Vector3' and not divePosInFarmZone(streamAt) then
-								streamAt = diveFarmZoneCenter(myPart.Position.Y) or myPart.Position
+							if ED.diveFarmZone() and typeof(streamAt) == 'Vector3' and not ED.divePosInFarmZone(streamAt) then
+								streamAt = ED.diveFarmZoneCenter(myPart.Position.Y) or myPart.Position
 							end
-							if os.clock() - lastDiveStreamAt > 2.8 then
-								lastDiveStreamAt = os.clock()
+							if os.clock() - ED.lastDiveStreamAt > 2.8 then
+								ED.lastDiveStreamAt = os.clock()
 								diveFocusStream(streamAt)
 							end
 							task.wait(0.05)
@@ -20866,12 +21109,12 @@ local ok, err = pcall(function()
 			getgenv().SB2DiveFarmThread = farmThread
 		end
 
-		local diveFarmWatchdogStarted = false
+		ED.diveFarmWatchdogStarted = false
 		local function ensureDiveFarmWatchdog()
-			if diveFarmWatchdogStarted then
+			if ED.diveFarmWatchdogStarted then
 				return
 			end
-			diveFarmWatchdogStarted = true
+			ED.diveFarmWatchdogStarted = true
 			task.spawn(function()
 				while getgenv()[CONFIG.GenvKey] and getgenv().SB2PlayerToolsGen == CONFIG.InstanceGen do
 					task.wait(1.1)
@@ -20898,225 +21141,15 @@ local ok, err = pcall(function()
 
 		ensureDiveFarmWatchdog()
 
-		FarmBox:AddToggle('DiveFarm', {
-			Text = 'Event vacuum (hover farm)',
-			Default = false,
-			Tooltip = 'AutoFarm-style vacuum. On F5 Desolate Dunes: farms the labyrinth only and stays out of the boss room. Noclip + fly while on. Auto-off when a non-alt joins.',
-		}):OnChanged(function(value)
-			if not value then
-				stopDiveFarm(true)
-				return
-			end
-			local okStart, startErr = pcall(startDiveFarm)
-			if not okStart then
-				warn('[PlayerTools] Event vacuum start failed: ', startErr)
-				pcall(function()
-					if Toggles.DiveFarm and Toggles.DiveFarm.SetValue then
-						Toggles.DiveFarm:SetValue(false)
-					end
-				end)
-				return
-			end
-			pcall(function()
-				local zone = diveFarmZone()
-				if zone then
-					Library:Notify(
-						('Event vacuum on — %s only (avoiding boss room)'):format(zone.label or 'farm zone'),
-						6
-					)
-				else
-					Library:Notify('Event vacuum on — noclip + fly. Off restores normal movement.', 6)
-				end
-			end)
-		end)
+		-- Event Dive (hover farm) menu removed 2026-12-10: toggle, height / flee-depth sliders and the
+		-- dive skill dropdowns. The dive movement engine above stays: AutoFloorDodge, AutoBetween,
+		-- HiveMind, MeteorAim and MeshForge use its pin / noclip / circle-dodge helpers. Without the
+		-- toggle, isToggleOn('DiveFarm') is always false, so the farm never starts; sliders fall back
+		-- to their defaults. Old menu code: PlayerTools_Obsidian.before-nodive.backup.lua.
 		task.defer(syncDiveFarmFromToggle)
-		task.delay(0.75, syncDiveFarmFromToggle)
-		task.delay(2.5, syncDiveFarmFromToggle)
-
-		FarmBox:AddToggle('DiveAutoHeight', {
-			Text = 'Auto farm height',
-			Default = false,
-			Tooltip = 'ON: raises Farm height to at least ~blade reach (never lowers your slider). OFF: exact Farm height slider only.',
-		}):OnChanged(function()
-			if isToggleOn('DiveFarm') then
-				local hrp = getMyBringPart()
-				local dest = diveIdleHoverPos(hrp)
-				if hrp and dest then
-					pcall(function()
-						local cf = CFrame.new(dest) * (hrp.CFrame - hrp.CFrame.Position)
-						hrp.CFrame = cf
-						diveLinVel.VectorVelocity = Vector3.zero
-					end)
-				end
-			end
-		end)
-
-		FarmBox:AddSlider('DiveFarmHeight', {
-			Text = 'Farm height (vs mob top)',
-			Default = 12,
-			Min = -40,
-			Max = 80,
-			Rounding = 0,
-			Tooltip = 'Studs relative to mob top. 0 = on top, positive = above, negative = lower into the mob. Auto farm height (if on) only raises this, never lowers. Saved outside profiles.',
-		}):OnChanged(function()
-			if type(getgenv().SB2PersistCombatPrefs) == 'function' then
-				pcall(getgenv().SB2PersistCombatPrefs)
-			end
-			if isToggleOn('DiveFarm') or getgenv().SB2DiveFarmOn == true then
-				local hrp = getMyBringPart()
-				local dest = hrp and diveIdleHoverPos(hrp)
-				if hrp and dest then
-					-- Hold loop snaps back to diveHoldPos every frame. Update it or the
-					-- slider moves you for one frame and then puts you back.
-					diveHoldPos = dest
-					getgenv().SB2DivePinPos = dest
-					pcall(function()
-						local cf = CFrame.new(dest) * (hrp.CFrame - hrp.CFrame.Position)
-						hrp.CFrame = cf
-						hrp.AssemblyLinearVelocity = Vector3.zero
-						hrp.AssemblyAngularVelocity = Vector3.zero
-						if diveLinVel then
-							diveLinVel.VectorVelocity = Vector3.zero
-						end
-					end)
-				end
-			end
-		end)
-
-		FarmBox:AddSlider('DiveFleeDepth', {
-			Text = 'Flee depth (under floor)',
-			Default = 38,
-			Min = 10,
-			Max = 120,
-			Rounding = 0,
-			Tooltip = 'How far under the arena floor to drop when avoiding death / healing. Saved outside profiles.',
-		}):OnChanged(function()
-			if type(getgenv().SB2PersistCombatPrefs) == 'function' then
-				pcall(getgenv().SB2PersistCombatPrefs)
-			end
-		end)
-
-		FarmBox:AddSlider('DiveFleeDepthBoss', {
-			Text = 'Flee depth (bosses)',
-			Default = 58,
-			Min = 10,
-			Max = 140,
-			Rounding = 0,
-			Tooltip = 'Under-floor depth for big / head-top bosses (uses the larger of this and Flee depth). Saved outside profiles.',
-		}):OnChanged(function()
-			if type(getgenv().SB2PersistCombatPrefs) == 'function' then
-				pcall(getgenv().SB2PersistCombatPrefs)
-			end
-		end)
 
 		if getgenv().SB2WaveKillTargetUILoaded ~= true then
 			tryLoadWaveKillTargetModule()
-		end
-
-		-- Apply dive height/flee ASAP (SaveManager persist helpers may not exist yet).
-		task.defer(function()
-			pcall(function()
-				if type(isfile) ~= 'function' or type(readfile) ~= 'function' then
-					return
-				end
-				if not isfile(COMBAT_PREFS_PATH) then
-					return
-				end
-				local ok, data = pcall(function()
-					return game:GetService('HttpService'):JSONDecode(readfile(COMBAT_PREFS_PATH))
-				end)
-				if not ok or type(data) ~= 'table' then
-					return
-				end
-				for _, key in ipairs({ 'DiveFarmHeight', 'DiveFleeDepth', 'DiveFleeDepthBoss' }) do
-					local n = tonumber(data[key])
-					local opt = Options and Options[key]
-					if n ~= nil and type(opt) == 'table' and type(opt.SetValue) == 'function' then
-						pcall(function()
-							opt:SetValue(n)
-						end)
-					end
-				end
-			end)
-		end)
-
-		do
-			local farmSkills = getAvailableSkills()
-			local farmSupport = getAvailableSupportSkills()
-			local farmHeal = getAvailableHealSkills()
-			local defaultFarmSkill = '(none)'
-			for _, pick in ipairs({ 'Cursed Three Fold Slash', 'Water Blast', 'Downward Smash', 'Everfrost Strike' }) do
-				if table.find(farmSkills, pick) then
-					defaultFarmSkill = pick
-					break
-				end
-			end
-			if defaultFarmSkill == '(none)' and farmSkills[2] then
-				defaultFarmSkill = farmSkills[2]
-			end
-			local defaultFarmSupport = table.find(farmSupport, 'Cursed Enhancement') and 'Cursed Enhancement' or farmSupport[1]
-			local defaultFarmHeal = table.find(farmHeal, 'Heal') and 'Heal' or farmHeal[2]
-			FarmBox:AddDropdown('FarmSkillName', {
-				Text = 'Dive weapon skill',
-				Values = farmSkills,
-				Default = defaultFarmSkill,
-				AllowNull = false,
-				Searchable = true,
-				Tooltip = 'Weapon skill used while Event dive is on.',
-			})
-			FarmBox:AddDropdown('FarmSupportSkillName', {
-				Text = 'Dive support skills',
-				Values = farmSupport,
-				Default = defaultFarmSupport and { defaultFarmSupport } or {},
-				Multi = true,
-				AllowNull = true,
-				Searchable = true,
-				Tooltip = 'Multi-select. Cast order = pick order. Cursed Enhancement goes first only if selected. Under map: heals first.',
-			})
-			pcall(function()
-				Options.FarmSupportSkillName:OnChanged(function(value)
-					syncMultiSkillOrder('SB2FarmSupportSkillOrder', collectMultiSkillMap(value))
-					if type(getgenv().SB2PersistCombatPrefs) == 'function' then
-						pcall(getgenv().SB2PersistCombatPrefs)
-					end
-				end)
-			end)
-			FarmBox:AddDropdown('FarmHealSkillName', {
-				Text = 'Dive heal (burst)',
-				Values = farmHeal,
-				Default = defaultFarmHeal or 'Heal',
-				AllowNull = false,
-				Searchable = true,
-				Tooltip = 'Heal — one-shot HP dump. Used on poison, fire, or low HP.',
-			})
-			local defaultFarmMend = table.find(farmHeal, 'Mending Spirit') and 'Mending Spirit' or 'Mending Spirit'
-			FarmBox:AddDropdown('FarmMendSkillName', {
-				Text = 'Dive heal (AoE)',
-				Values = farmHeal,
-				Default = defaultFarmMend,
-				AllowNull = false,
-				Searchable = true,
-				Tooltip = 'Mending Spirit — HoT. Stay in the circle until it ends.',
-			})
-			pcall(function()
-				local function persistFarmSkill()
-					if type(getgenv().SB2PersistCombatPrefs) == 'function' then
-						pcall(getgenv().SB2PersistCombatPrefs)
-					end
-				end
-				if Options.FarmSkillName and Options.FarmSkillName.OnChanged then
-					Options.FarmSkillName:OnChanged(persistFarmSkill)
-				end
-				if Options.FarmHealSkillName and Options.FarmHealSkillName.OnChanged then
-					Options.FarmHealSkillName:OnChanged(persistFarmSkill)
-				end
-				if Options.FarmMendSkillName and Options.FarmMendSkillName.OnChanged then
-					Options.FarmMendSkillName:OnChanged(persistFarmSkill)
-				end
-			end)
-			pcall(function()
-				refreshSkillDropdown(false)
-			end)
 		end
 
 		getgenv().SB2StopDiveFarm = stopDiveFarm
@@ -24164,7 +24197,7 @@ local ok, err = pcall(function()
 		end
 
 		local function playComboSkillEffect(skillName)
-			local svc = RequiredServices or getgenv().SB2RequiredServices
+			local svc = PT.RequiredServices or getgenv().SB2RequiredServices
 			if type(svc) ~= 'table' then
 				return
 			end
@@ -24833,7 +24866,7 @@ local ok, err = pcall(function()
 		end
 		-- Restore GetInventoryData if a prior session left a hook installed.
 		do
-			local inventoryUI = RequiredServices and RequiredServices.InventoryUI
+			local inventoryUI = PT.RequiredServices and PT.RequiredServices.InventoryUI
 			local original = getgenv().SB2OrigGetInventoryData
 			if inventoryUI and type(original) == 'function' then
 				pcall(function()
@@ -24845,7 +24878,7 @@ local ok, err = pcall(function()
 			getgenv().SB2ApplySavedInvFilter = nil
 		end
 
-		local InvTab = Window:AddTab('Inventory', 'package')
+		local InvTab = PT.Window:AddTab('Inventory', 'package')
 		-- Inventory sections start collapsed (like the Wiki tab): collect every groupbox
 		-- added to this tab, then collapse them once the whole tab has been built.
 		;(function()
@@ -24888,7 +24921,7 @@ local ok, err = pcall(function()
 		-- 'View filter' box removed (user asked). If an older load left its inventory hook in
 		-- place, put the game's own GetInventoryData back.
 		pcall(function()
-			local inventoryUI = RequiredServices and RequiredServices.InventoryUI
+			local inventoryUI = PT.RequiredServices and PT.RequiredServices.InventoryUI
 			local orig = getgenv().SB2OrigGetInventoryData
 			if inventoryUI and type(orig) == 'function' then
 				inventoryUI.GetInventoryData = orig
@@ -28908,7 +28941,7 @@ local ok, err = pcall(function()
 		assert(StationsBox, 'Stations groupbox nil')
 
 		local function openUiStation(methodName, label, arg)
-			local ui = RequiredServices and RequiredServices.UI
+			local ui = PT.RequiredServices and PT.RequiredServices.UI
 			local fn = ui and ui[methodName]
 			if type(fn) ~= 'function' then
 				Library:Notify(label .. ' unavailable (UI services missing)')
@@ -29606,7 +29639,7 @@ local ok, err = pcall(function()
 			pcall(function()
 				invOpen = invGui ~= nil and invGui.Visible == true
 			end)
-			local ui = RequiredServices and RequiredServices.UI
+			local ui = PT.RequiredServices and PT.RequiredServices.UI
 			if ui and invOpen then
 				pcall(function()
 					if ui.InventoryMenu and type(ui.InventoryMenu.Close) == 'function' then
@@ -29626,7 +29659,7 @@ local ok, err = pcall(function()
 		end
 
 		local function withUpgradeUiSuppressed(fn)
-			local ui = RequiredServices and RequiredServices.UI
+			local ui = PT.RequiredServices and PT.RequiredServices.UI
 			local savedOpen = ui and ui.openUpgrade
 			local mod = findUpgradeModule()
 			local savedModOpen = mod and mod.Open
@@ -33371,7 +33404,7 @@ local ok, err = pcall(function()
 			end
 		end
 
-		local WikiTab = Window:AddTab('Wiki', 'book')
+		local WikiTab = PT.Window:AddTab('Wiki', 'book')
 		local wikiBoxes = {}
 		local function hardenWikiBox(box)
 			if type(box) ~= 'table' then
@@ -34264,25 +34297,25 @@ local ok, err = pcall(function()
 	end)
 
 	-- Reuse the library Settings tab (Script + Profiles). Do not add a second Script box.
-	local Settings = (Library.Tabs and Library.Tabs.Settings) or Window:AddTab('Settings', 'settings')
+	PT.Settings = (Library.Tabs and Library.Tabs.Settings) or PT.Window:AddTab('Settings', 'settings')
 	if not Library.Tabs.Settings then
-		Library.Tabs.Settings = Settings
+		Library.Tabs.Settings = PT.Settings
 	end
-	local Menu = Settings.ScriptBox
-	if not Menu then
-		Menu = Settings:AddLeftGroupbox('Script')
-		Settings.ScriptBox = Menu
+	PT.Menu = PT.Settings.ScriptBox
+	if not PT.Menu then
+		PT.Menu = PT.Settings:AddLeftGroupbox('Script')
+		PT.Settings.ScriptBox = PT.Menu
 	end
 	-- Profiles is built once by the library Settings tab. A second groupbox
 	-- overwrote the same option indexes and did not save.
 	if not Library.Toggles.ATA_Notifications and type(Library.AddNotifyToggle) == 'function' then
 		pcall(function()
-			Library:AddNotifyToggle(Menu)
+			Library:AddNotifyToggle(PT.Menu)
 		end)
 	end
 	if not Library.Options.ATA_Theme and type(Library.ListThemes) == 'function' and type(Library.ApplyTheme) == 'function' then
 		pcall(function()
-			Menu:AddDropdown('ATA_Theme', {
+			PT.Menu:AddDropdown('ATA_Theme', {
 				Text = 'Theme',
 				Values = Library:ListThemes(),
 				Default = (type(Library.GetTheme) == 'function' and Library.GetTheme(Library)) or 'Default',
@@ -34309,7 +34342,7 @@ local ok, err = pcall(function()
 	-- Whitelist adder: type usernames (or UserIds), press Add. Saves to PlayerTools/whitelist.txt
 	-- (same "# name" + UserId format) and whitelists them live, no reload needed.
 	;(function()
-		local WlBox = HomeTab:AddRightGroupbox('Whitelist')
+		local WlBox = PT.HomeTab:AddRightGroupbox('Whitelist')
 		WlBox:AddInput('WhitelistAddName', {
 			Text = 'Add to whitelist',
 			Default = '',
@@ -34404,7 +34437,7 @@ local ok, err = pcall(function()
 	end)()
 
 	-- Home keybind vs AutoFarm (End).
-	HomeBox:AddLabel('Menu keybind'):AddKeyPicker('MenuKeybind', { Default = 'Home', NoUI = true })
+	PT.HomeBox:AddLabel('Menu keybind'):AddKeyPicker('MenuKeybind', { Default = 'Home', NoUI = true })
 	Library.ToggleKeybind = Options.MenuKeybind
 
 	-- 'Hide menu' and 'Tile Roblox windows' buttons removed (user asked). Home key still hides the menu.
@@ -34420,7 +34453,7 @@ local ok, err = pcall(function()
 		local function mfLabel()
 			if mfBtn then mfBtn.Text = mfLoaded() and 'Unload MeshForge' or 'Load MeshForge' end
 		end
-		mfBtn = HomeBox:AddButton('Load MeshForge', function()
+		mfBtn = PT.HomeBox:AddButton('Load MeshForge', function()
 			if mfBusy then return end
 			mfBusy = true
 			local unloading = mfLoaded()
@@ -34453,13 +34486,13 @@ local ok, err = pcall(function()
 		return 'Anti-AFK: armed (IY-style) — no jump / no keys'
 	end
 
-	local afkStatus = HomeBox:AddLabel(antiafkStatusText())
+	PT.afkStatus = PT.HomeBox:AddLabel(antiafkStatusText())
 	getgenv().SB2AntiAfkPaint = function()
 		pcall(function()
-			if afkStatus and afkStatus.SetText then
-				afkStatus:SetText(antiafkStatusText())
-			elseif afkStatus then
-				afkStatus.Text = antiafkStatusText()
+			if PT.afkStatus and PT.afkStatus.SetText then
+				PT.afkStatus:SetText(antiafkStatusText())
+			elseif PT.afkStatus then
+				PT.afkStatus.Text = antiafkStatusText()
 			end
 		end)
 	end
@@ -34470,7 +34503,7 @@ local ok, err = pcall(function()
 		end
 	end)
 
-	HomeBox:AddToggle('AntiAFK', {
+	PT.HomeBox:AddToggle('AntiAFK', {
 		Text = 'Anti-AFK',
 		Default = antiafkFileOn(),
 		Tooltip = 'Same as Infinite Yield antiafk: blocks the idle kick. No jump, no keys, no camera. Stays on after teleport if Autoexecute is on.',
@@ -34487,7 +34520,7 @@ local ok, err = pcall(function()
 		startAntiAfk()
 	end
 
-	HomeBox:AddToggle('HideGameplayPaused', {
+	PT.HomeBox:AddToggle('HideGameplayPaused', {
 		Text = 'Hide gameplay paused screen',
 		Default = getgenv().SB2HideGameplayPaused == true,
 		Tooltip = 'Hides Roblox streaming "Gameplay paused" overlay. Does not stop streaming itself — only the full-screen notice.',
@@ -34509,7 +34542,7 @@ local ok, err = pcall(function()
 		pcall(getgenv().SB2StopFarmFps)
 	end
 
-	Menu:AddButton('Test notification', function()
+	PT.Menu:AddButton('Test notification', function()
 		Library:Notify(
 			table.concat({
 				'Test notification',
@@ -34520,15 +34553,15 @@ local ok, err = pcall(function()
 			true
 		)
 	end)
-	Menu:AddToggle('AutoSkipLoading', {
+	PT.Menu:AddToggle('AutoSkipLoading', {
 		Text = 'Rejoin if stuck loading',
-		Default = LoadSkip.fileOn(),
+		Default = PT.LoadSkip.fileOn(),
 		Tooltip = 'IY plugin StuckLoadRejoin.iy: if the session loading screen stays up >30s, hop back to this server. Same overlay checks as before. Keep Autoexecute on.',
 	}):OnChanged(function(value)
-		if LoadSkip.sync then
-			LoadSkip.sync(value == true, true)
+		if PT.LoadSkip.sync then
+			PT.LoadSkip.sync(value == true, true)
 		else
-			LoadSkip.writeFile(value == true)
+			PT.LoadSkip.writeFile(value == true)
 			getgenv().SB2AutoSkipLoad = value == true
 		end
 	end)
@@ -34556,7 +34589,7 @@ local ok, err = pcall(function()
 			end
 			pcall(writefile, path, on and 'true' or 'false')
 		end
-		Menu:AddToggle('CCI', {
+		PT.Menu:AddToggle('CCI', {
 			Text = 'CCI (clear char items)',
 			Default = fileOn(),
 			Tooltip = 'IY plugin CCI.iy: strip CharacterItems VFX, hats, death FX, antilag, exposure. Off writes PlayerTools/cci=false so it stays off after rejoin.',
@@ -34737,7 +34770,7 @@ local ok, err = pcall(function()
 				pcall(getgenv().SB2SetOriginInfo, on == true)
 			end
 		end
-		HomeBox:AddToggle('OriginInfo', {
+		PT.HomeBox:AddToggle('OriginInfo', {
 			Text = 'Show item origin on click',
 			Default = wanted(),
 			Tooltip = 'Clicking an item in your inventory also shows who first owned it (Origin: name [UserId]). Saved in PlayerTools/origininfo.',
@@ -34793,7 +34826,7 @@ local ok, err = pcall(function()
 				saved = game:GetService('HttpService'):JSONDecode(readfile('PlayerTools/hidden_skills.json'))
 			end
 		end)
-		HomeBox:AddDropdown('HideBarSkills', {
+		PT.HomeBox:AddDropdown('HideBarSkills', {
 			Text = 'Hide skills from skill bar',
 			Values = names,
 			Default = saved,
@@ -35005,7 +35038,7 @@ local ok, err = pcall(function()
 			on = false
 			restore()
 		end
-		HomeBox:AddToggle('DimFloorLight', {
+		PT.HomeBox:AddToggle('DimFloorLight', {
 			Text = 'Dim floor lighting',
 			Default = on,
 			Tooltip = 'Less glossy: turns down exposure, brightness, bloom glow and the floor colour filter (contrast / saturation). Only on your screen; off restores the normal lighting.',
@@ -35014,7 +35047,7 @@ local ok, err = pcall(function()
 			pcall(writefile, FLAG, on and 'true' or 'false')
 			apply()
 		end)
-		HomeBox:AddSlider('DimFloorAmount', {
+		PT.HomeBox:AddSlider('DimFloorAmount', {
 			Text = 'Dim amount',
 			Default = amount,
 			Min = 0,
@@ -35165,7 +35198,7 @@ local ok, err = pcall(function()
 			end
 			return false
 		end
-		HomeBox:AddToggle('LessLagFx', {
+		PT.HomeBox:AddToggle('LessLagFx', {
 			Text = 'Less lag (hide effects + Vel chat)',
 			Default = anyOn(),
 			Tooltip = 'One switch for: hit sparks, the mob death effect (bodies vanish instead of fading and shattering), map particles / grass, glossy map textures (like graphics level 1), the "Vel Obtained" chat spam, Rubricatus lightning / particles (attacks and warnings stay visible), and the weapon swing trails of other players. Only on your screen.',
@@ -35210,7 +35243,7 @@ local ok, err = pcall(function()
 				pcall(getgenv().SB2EnsureDamageIndicators, 'damage numbers toggle off')
 			end
 		end
-		HomeBox:AddToggle('HideDmgNumbers', {
+		PT.HomeBox:AddToggle('HideDmgNumbers', {
 			Text = 'Hide damage numbers',
 			Default = dmgSaved(),
 			Tooltip = 'Turns the floating damage numbers off (only on your screen). Saved in PlayerTools/dmgnumoff.',
@@ -35288,13 +35321,13 @@ local ok, err = pcall(function()
 		end
 		getgenv().SB2FlattenHere = flattenHere
 		getgenv().SB2RestoreFlat = restoreFlat
-		HomeBox:AddButton('Flatten area (baseplate)', function()
+		PT.HomeBox:AddButton('Flatten area (baseplate)', function()
 			local ok, err = pcall(flattenHere)
 			pcall(function()
 				Library:Notify(ok and 'Flattened 320x320 here (only you see it)' or ('Flatten failed: ' .. tostring(err)), 4)
 			end)
 		end)
-		HomeBox:AddButton('Restore ground', function()
+		PT.HomeBox:AddButton('Restore ground', function()
 			local had = restoreFlat()
 			pcall(function()
 				Library:Notify(had and 'Ground restored' or 'Nothing to restore', 3)
@@ -35302,9 +35335,9 @@ local ok, err = pcall(function()
 		end)
 	end
 	-- Inventory themes removed (PlayerTools/InventoryThemes.lua is no longer loaded).
-	Menu:AddButton('Rejoin stuck loading now', function()
-		if LoadSkip.overlayUp() then
-			LoadSkip.rejoin('settings')
+	PT.Menu:AddButton('Rejoin stuck loading now', function()
+		if PT.LoadSkip.overlayUp() then
+			PT.LoadSkip.rejoin('settings')
 			Library:Notify('Rejoining via StuckLoadRejoin.iy — keep Autoexecute on.', 6)
 		elseif getgenv().SB2StuckLoadIyOwner ~= true then
 			Library:Notify('Install IY plugin StuckLoadRejoin.iy first', 5)
@@ -35318,7 +35351,7 @@ local ok, err = pcall(function()
 		autoexecute = true
 	end
 
-	Menu:AddToggle('Autoexecute', { Text = 'Autoexecute on teleport', Default = autoexecute, Tooltip = 'Must stay on so PlayerTools (and Anti-AFK) come back after an AFK kick to F1.' }):OnChanged(function(value)
+	PT.Menu:AddToggle('Autoexecute', { Text = 'Autoexecute on teleport', Default = autoexecute, Tooltip = 'Must stay on so PlayerTools (and Anti-AFK) come back after an AFK kick to F1.' }):OnChanged(function(value)
 		if makefolder and writefile then
 			local folder = CONFIG.ConfigFolder
 			if folder ~= '' and folder ~= '.' and type(isfolder) == 'function' and not isfolder(folder) then
@@ -35381,16 +35414,16 @@ local ok, err = pcall(function()
 		if type(getgenv().SB2HiveStop) == 'function' then
 			pcall(getgenv().SB2HiveStop)
 		end
-		if RequiredServices then
+		if PT.RequiredServices then
 			if isToggleOn('ViewPlayersInventory') and Toggles.ViewPlayersInventory then
 				Toggles.ViewPlayersInventory:SetValue(false)
 			end
 			pcall(function()
-				local mine = liveOwnProfile and liveOwnProfile() or Profile
-				if RequiredServices.InventoryUI and mine then
+				local mine = PT.liveOwnProfile and PT.liveOwnProfile() or PT.Profile
+				if PT.RequiredServices.InventoryUI and mine then
 					local fixO = getgenv().SB2InvFixOrig
 					local target = (fixO and type(fixO.GetInventoryData) == 'function') and fixO.GetInventoryData
-						or RequiredServices.InventoryUI.GetInventoryData
+						or PT.RequiredServices.InventoryUI.GetInventoryData
 					debug.setupvalue(target, 2, mine)
 				end
 			end)
@@ -35402,7 +35435,7 @@ local ok, err = pcall(function()
 			pcall(getgenv().SB2WeaponModCleanup)
 		end
 		pcall(function()
-			Camera.CameraSubject = Character
+			Camera.CameraSubject = PT.Character
 		end)
 		if type(getgenv().SB2FixCamera) == 'function' then
 			pcall(getgenv().SB2FixCamera, LocalPlayer.Character)
@@ -35426,13 +35459,13 @@ local ok, err = pcall(function()
 		Library:Notify('PlayerTools unloaded — will not auto-return until you run it again')
 	end
 	getgenv().SB2UnloadPlayerTools = unloadPlayerTools
-	Menu:AddButton('Unload Script', unloadPlayerTools)
+	PT.Menu:AddButton('Unload Script', unloadPlayerTools)
 
 	pcall(function()
-		local ThemeManager = compile(httpGet(CONFIG.UIRepo .. 'addons/ThemeManager.lua'))()
+		local ThemeManager = compile(PT.httpGet(CONFIG.UIRepo .. 'addons/ThemeManager.lua'))()
 		ThemeManager:SetLibrary(Library)
 		ThemeManager:SetFolder(CONFIG.ConfigFolder)
-		ThemeManager:ApplyToTab(Settings)
+		ThemeManager:ApplyToTab(PT.Settings)
 		disableObsidianUiAnimations()
 		pcall(repairObsidianTabCanvas)
 		if type(getgenv().SB2RefreshAllDropdownDisplays) == 'function' then
@@ -35441,7 +35474,7 @@ local ok, err = pcall(function()
 	end)
 
 	pcall(function()
-		local smSource = httpGet(CONFIG.UIRepo .. 'addons/SaveManager.lua')
+		local smSource = PT.httpGet(CONFIG.UIRepo .. 'addons/SaveManager.lua')
 		-- Obsidian defers every control; a hitch can apply them late (or never),
 		-- so the menu looks like the profile never loaded while combat keeps running.
 		smSource = smSource:gsub(
@@ -36587,7 +36620,7 @@ local ok, err = pcall(function()
 				getgenv().SB2UiKeeperQuietUntil = os.clock() + 25
 				getgenv().SB2MenuWantOpen = true
 				getgenv().SB2UiOrphanFails = 0
-				forceShowWindow(true)
+				PT.forceShowWindow(true)
 			end)
 			if type(getgenv().SB2RefreshAllDropdownDisplays) == 'function' then
 				pcall(getgenv().SB2RefreshAllDropdownDisplays)
@@ -37017,12 +37050,12 @@ local ok, err = pcall(function()
 				end,
 			})
 		end)
-		Settings:AddLabel('Autoload is per account. Profiles are shared — Set as autoload only changes this client.')
-		Settings:AddLabel('Autosave: toggles you flip are written to your autoload profile (debounced). No need to smash Overwrite after every change.')
-		Settings:AddLabel('Resume / Auto block also use sidecars. Farm height, flee depth, and skills save in combat_prefs.json (survive profile switch).')
+		PT.Settings:AddLabel('Autoload is per account. Profiles are shared — Set as autoload only changes this client.')
+		PT.Settings:AddLabel('Autosave: toggles you flip are written to your autoload profile (debounced). No need to smash Overwrite after every change.')
+		PT.Settings:AddLabel('Resume / Auto block also use sidecars. Farm height, flee depth, and skills save in combat_prefs.json (survive profile switch).')
 
 		do
-			local UpdateBox = Settings:AddRightGroupbox('GitHub updates')
+			local UpdateBox = PT.Settings:AddRightGroupbox('GitHub updates')
 			UpdateBox:AddLabel('Neuublue-style feed from NickB926/playertools. Friends run bootstrap once; Check/Apply pulls new files.')
 			local updateStatus = UpdateBox:AddLabel('Update: not checked')
 			local function setUpdateLabel(text)
@@ -37996,6 +38029,30 @@ end
 		pcall(function()
 			if isfile('PlayerTools/ItemDelete.lua') then
 				local fn = (loadstring or load)(readfile('PlayerTools/ItemDelete.lua'), '=ItemDelete')
+				if fn then
+					fn()
+				end
+			end
+		end)
+	end)
+
+	-- Every Halloween candy (2026 + older bags) as rows in the inventory currency list.
+	task.spawn(function()
+		pcall(function()
+			if isfile('PlayerTools/CandyCurrency.lua') then
+				local fn = (loadstring or load)(readfile('PlayerTools/CandyCurrency.lua'), '=CandyCurrency')
+				if fn then
+					fn()
+				end
+			end
+		end)
+	end)
+
+	-- Panel over the mob you're fighting: HP, kill req, WB/EF freeze + freeze cooldown.
+	task.spawn(function()
+		pcall(function()
+			if isfile('PlayerTools/FreezeTimers.lua') then
+				local fn = (loadstring or load)(readfile('PlayerTools/FreezeTimers.lua'), '=FreezeTimers')
 				if fn then
 					fn()
 				end

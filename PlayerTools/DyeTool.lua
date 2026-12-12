@@ -18,7 +18,7 @@
     any of the 8 dyes on your held weapon, on your screen only, free
 ]]
 
-local VERSION = 'dye-tool-v7-fastswitch'
+local VERSION = 'dye-tool-v8-nolag'
 local RS = game:GetService('ReplicatedStorage')
 local LP = game:GetService('Players').LocalPlayer
 local G = getgenv()
@@ -69,6 +69,8 @@ local function heldWeapon()
 	return nil
 end
 
+-- v8: is-this-a-dye answered once per item name (was a database lookup for all 13k+ items every scan)
+local isDyeName = {}
 local function ownedDyes()
 	local prof = profile()
 	local list, counts = {}, {}
@@ -76,8 +78,13 @@ local function ownedDyes()
 		return list, counts
 	end
 	for _, it in ipairs(prof.Inventory:GetChildren()) do
-		local db = dbItem(it.Name)
-		if db and db:FindFirstChild('DyeSettings') then
+		local dye = isDyeName[it.Name]
+		if dye == nil then
+			local db = dbItem(it.Name)
+			dye = (db and db:FindFirstChild('DyeSettings')) and true or false
+			isDyeName[it.Name] = dye
+		end
+		if dye then
 			local c = it:FindFirstChild('Count')
 			counts[it.Name] = (counts[it.Name] or 0) + (c and c.Value or 1)
 		end
@@ -438,11 +445,14 @@ return function(env)
 			Library:Notify(msg, 4)
 		end
 	end
-	local function refresh()
+	local function refreshHeld()
 		local wn, dn = held()
 		pcall(function()
 			heldLabel:SetText(wn and ('Held: %s\nDye: %s'):format(wn, dn or 'none') or 'Held: no weapon')
 		end)
+	end
+	local function refresh()
+		refreshHeld()
 		local list, counts = ownedDyes()
 		local values = {}
 		labelToName = {}
@@ -630,9 +640,16 @@ return function(env)
 		refresh()
 		local right = prof.Equip:FindFirstChild('Right')
 		if right then
-			right.Changed:Connect(function()
+			-- v8: one listener only (reloads used to stack them), and swapping weapons only
+			-- updates the Held line: your dye counts don't change when you equip.
+			if G.SB2DyeToolEquipConn then
+				pcall(function()
+					G.SB2DyeToolEquipConn:Disconnect()
+				end)
+			end
+			G.SB2DyeToolEquipConn = right.Changed:Connect(function()
 				task.wait(0.2)
-				refresh()
+				refreshHeld()
 			end)
 		end
 	end)

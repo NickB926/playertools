@@ -17,6 +17,9 @@
       Admin    = names in ADMINS below (wins over everything)
       PvP on   = green (overrides the role color)
       Whitelisted = white (PlayerTools whitelist; overrides everything, PvP included)
+      Kill req met = gold: they've dealt 5%+ of the max health of the mob they're fighting
+                     (nearest mob they've damaged). Wins over every other color. Their label
+                     shows that mob and their damage share either way, e.g. "· Kraken 7.9%".
     Name tags stack for everything that applies: ADMIN, STAFF, TESTER, PVP
 ]]
 
@@ -45,6 +48,8 @@ local ADMIN_COLOR = Color3.fromRGB(255, 210, 45)
 local STAFF_COLOR = Color3.fromRGB(190, 110, 255) -- Community Staff (purple)
 local PVP_COLOR = Color3.fromRGB(60, 230, 90) -- PvP enabled (green, overrides role color)
 local WHITELIST_COLOR = Color3.fromRGB(255, 255, 255) -- PlayerTools whitelist (white, wins over everything)
+local KILLREQ_COLOR = Color3.fromRGB(255, 165, 0) -- dealt 5%+ of the mob they're fighting (gold, wins over everything)
+local KILLREQ_SHARE = 0.05
 local TESTER_ITEM = 'Astral Abyss'
 local MAX_DIST_LABEL = 50000
 
@@ -715,6 +720,61 @@ local function staggerNameLabels()
 	end
 end
 
+-- Kill requirement: each mob's Entity.Health holds a NumberValue per player with the damage
+-- they've dealt. 10% of the mob's max health = they get the kill. The mob a player is
+-- fighting = the nearest live mob they've damaged. Index rebuilt at most 4x a second.
+local killIndex, killIndexAt = {}, -1
+local function mobRootPos(m)
+	local p = m.PrimaryPart or m:FindFirstChild('HumanoidRootPart') or m:FindFirstChildWhichIsA('BasePart', true)
+	return p and p.Position
+end
+local function rebuildKillIndex()
+	killIndex = {}
+	local mobs = workspace:FindFirstChild('Mobs')
+	if not mobs then
+		return
+	end
+	for _, m in ipairs(mobs:GetChildren()) do
+		local ent = m:FindFirstChild('Entity')
+		local h = ent and ent:FindFirstChild('Health')
+		local maxHp = h and tonumber(h.MaxValue)
+		if h and maxHp and maxHp > 0 and h.Value > 0 then
+			for _, c in ipairs(h:GetChildren()) do
+				if c:IsA('NumberValue') or c:IsA('IntValue') then
+					local list = killIndex[c.Name]
+					if not list then
+						list = {}
+						killIndex[c.Name] = list
+					end
+					list[#list + 1] = { mob = m, share = (tonumber(c.Value) or 0) / maxHp }
+				end
+			end
+		end
+	end
+end
+local function killReqFor(plr, root)
+	local now = os.clock()
+	if now - killIndexAt > 0.25 then
+		killIndexAt = now
+		rebuildKillIndex()
+	end
+	local list = killIndex[plr.Name]
+	if not list then
+		return nil
+	end
+	local best, bestD
+	for _, it in ipairs(list) do
+		local pos = it.mob.Parent and mobRootPos(it.mob)
+		if pos then
+			local d = (pos - root.Position).Magnitude
+			if d < 300 and (not bestD or d < bestD) then
+				best, bestD = it, d
+			end
+		end
+	end
+	return best
+end
+
 local function updateOne(plr, myRoot)
 	if not plr or plr == LocalPlayer then
 		return
@@ -730,10 +790,19 @@ local function updateOne(plr, myRoot)
 	local role, flags = classifyPlayer(plr)
 	local pvp = hasPvpOn(plr)
 	local color = (role == 'Whitelisted' and WHITELIST_COLOR) or (pvp and PVP_COLOR) or roleColor(role)
+	local fight = state.killReq ~= false and killReqFor(plr, theirRoot) or nil
+	local killTag = ''
+	if fight then
+		local met = fight.share >= KILLREQ_SHARE
+		if met then
+			color = KILLREQ_COLOR
+		end
+		killTag = string.format(' · %s %.1f%%%s', fight.mob.Name, fight.share * 100, met and ' KILL' or '')
+	end
 	ensureHighlight(plr, char, color)
 
 	local dist = (theirRoot.Position - myRoot.Position).Magnitude
-	local label = string.format('%s [%s]%s', plr.Name, formatDist(dist), roleTags(flags, pvp))
+	local label = string.format('%s [%s]%s%s', plr.Name, formatDist(dist), roleTags(flags, pvp), killTag)
 	state.labels = state.labels or {}
 	state.labels[plr.Name] = label
 

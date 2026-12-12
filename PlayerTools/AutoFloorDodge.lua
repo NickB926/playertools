@@ -1,7 +1,7 @@
 --[[
 	Split from PlayerTools_Obsidian.lua (Luau 200-local register cap).
 ]]
-	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v83-player-gap'
+	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v86-lava-hover'
 
 -- Thunder wave recorder: the 8 big lightning bars (VFX parts 116.8 long) that appear on
 -- Tempest waves and tick 2% HP every 0.05s. Logs where they are / how they move and your HP
@@ -149,7 +149,7 @@ do
 			local ok, a, m = pcall(G.SB2TempestAnchor)
 			if ok then anchor, isMob = a, m end
 		end
-		local leash = isMob and (tonumber(G.SB2TempestLeashR) or 33) or (tonumber(G.SB2TempestEdgeR) or 60)
+		local leash = isMob and (tonumber(G.SB2TempestLeashR) or 25) or (tonumber(G.SB2TempestEdgeR) or 60)
 		local best, bestScore
 		for ring = 1, 4 do
 			local rad = 14 + ring * 12
@@ -267,6 +267,8 @@ getgenv().SB2AcctPath = function(p)
 end
 
 return function(env)
+	-- Top-level settings/state live in one table: Luau allows only 200 locals per function.
+	local DF = {}
 	local CombatBox = env.CombatBox
 	local RunService = env.RunService
 	local LocalPlayer = env.LocalPlayer
@@ -982,88 +984,236 @@ return function(env)
 			getgenv().SB2DodgeWhy = 'beam'
 			return Vector3.new(beam.X, y, beam.Z)
 		end
+		-- v84: boss Soul barrage + "taking big hits while standing still" safety net.
+		local soulFn = getgenv().SB2DodgeSoulGoal
+		if type(soulFn) == 'function' then
+			local okS, sg, why = pcall(soulFn, hrp, y)
+			if okS and typeof(sg) == 'Vector3' then
+				getgenv().SB2DodgeWhy = why or 'soul'
+				return sg
+			end
+		end
+		return nil
+	end
+
+	-- v84: Elite deaths 2026-12-10 (Magnor wave 79, The Cucurbita wave 84): the boss walks up,
+	-- spawns groups of 4 'Soul' parts (workspace children, size 0, at the boss) and hits 20-25%
+	-- every ~1s. The dodge saw no circle / telegraph, made no goal, and you stood still until dead.
+	--  1) Soul parts within 40 studs -> go ~40 studs away from where they are (the boss).
+	--  2) Lost >= 35% HP in 3s without moving -> go 35 studs away from the nearest mob, hold 2.5s.
+	-- (Global, not locals: this function is near Luau's 200-local cap.)
+	getgenv().SB2DodgeSoulGoal = function(hrp, y)
+		local G = getgenv()
+		local st = G.SB2DodgeSoulState
+		if type(st) ~= 'table' then
+			st = { hp = {}, kiteGoal = nil, kiteUntil = 0 }
+			G.SB2DodgeSoulState = st
+		end
+		local now = os.clock()
+		local pos = hrp.Position
+		local function flat(v)
+			return Vector3.new(v.X, 0, v.Z)
+		end
+		local awayFrom
+		awayFrom = function(origin, dist)
+			local d = flat(pos) - flat(origin)
+			if d.Magnitude < 0.5 then
+				d = Vector3.new(1, 0, 0)
+			end
+			local g = flat(origin) + d.Unit * dist
+			return Vector3.new(g.X, y or pos.Y, g.Z)
+		end
+		-- v85: keep escapes inside the arena (rifts sit ~137 out; stay within 100 of the middle).
+		local mid = G.SB2DodgeArenaMid
+		if typeof(mid) ~= 'Vector3' then
+			mid = Vector3.new(11.4, 0, 2.8)
+		end
+		local function inArena(g)
+			local off = flat(g) - flat(mid)
+			if off.Magnitude > 100 then
+				off = off.Unit * 100
+				return Vector3.new(mid.X + off.X, g.Y, mid.Z + off.Z)
+			end
+			return g
+		end
+		-- Escape from 'origin': try straight away first, then turned up to 135 deg (so the arena
+		-- wall doesn't pin you), keeping the spot that ends farthest from origin.
+		local function fleeFrom(origin, dist)
+			local d = flat(pos) - flat(origin)
+			if d.Magnitude < 0.5 then
+				d = Vector3.new(1, 0, 0)
+			end
+			d = d.Unit
+			local best, bestD
+			for _, a in ipairs({ 0, 45, -45, 90, -90, 135, -135 }) do
+				local r = math.rad(a)
+				local dir = Vector3.new(d.X * math.cos(r) - d.Z * math.sin(r), 0, d.X * math.sin(r) + d.Z * math.cos(r))
+				local g = inArena(Vector3.new(origin.X + dir.X * dist, y or pos.Y, origin.Z + dir.Z * dist))
+				local gd = (flat(g) - flat(origin)).Magnitude
+				if not bestD or gd > bestD + 5 then
+					best, bestD = g, gd
+				end
+			end
+			return best
+		end
+		awayFrom = fleeFrom
+		-- 0) chasing Halloween bosses: never let them get within 30 studs
+		do
+			local mobsF = workspace:FindFirstChild('Mobs')
+			local near, nearD = nil, 30
+			for _, m in ipairs(mobsF and mobsF:GetChildren() or {}) do
+				local key = string.gsub(string.lower(m.Name), '[%p%s]+', '')
+				if string.find(key, 'headlesshorseman', 1, true) or string.find(key, 'cucurbita', 1, true)
+					or string.find(key, 'magnor', 1, true) or string.find(key, 'alphawerewolf', 1, true)
+					or string.find(key, 'dracula', 1, true) or string.find(key, 'terrorincarnat', 1, true)
+				then
+					local okP, piv = pcall(m.GetPivot, m)
+					if okP then
+						local d = (flat(piv.Position) - flat(pos)).Magnitude
+						if d < nearD then
+							near, nearD = piv.Position, d
+						end
+					end
+				end
+			end
+			if near then
+				st.kiteGoal = nil
+				return fleeFrom(near, 60), 'keepaway'
+			end
+		end
+		-- still holding a kite spot from a recent trigger
+		if st.kiteGoal and now < st.kiteUntil then
+			return st.kiteGoal, 'kite'
+		end
+		st.kiteGoal = nil
+		-- 1) Soul barrage
+		local sum, n = Vector3.zero, 0
+		for _, ch in ipairs(workspace:GetChildren()) do
+			if ch.Name == 'Soul' and ch:IsA('BasePart') then
+				local p = ch.Position
+				if (flat(p) - flat(pos)).Magnitude < 40 then
+					sum += p
+					n += 1
+				end
+			end
+		end
+		if n > 0 then
+			local goal = awayFrom(sum / n, 40)
+			st.kiteGoal, st.kiteUntil = goal, now + 1.5
+			return goal, 'soul'
+		end
+		-- 2) big HP loss while standing still
+		local hum = hrp.Parent and hrp.Parent:FindFirstChildOfClass('Humanoid')
+		if not hum or hum.MaxHealth <= 0 then
+			return nil
+		end
+		local h = st.hp
+		h[#h + 1] = { t = now, hp = hum.Health, p = pos }
+		while #h > 0 and now - h[1].t > 3 do
+			table.remove(h, 1)
+		end
+		local first = h[1]
+		if first and (first.hp - hum.Health) / hum.MaxHealth >= 0.35 and (flat(first.p) - flat(pos)).Magnitude < 3 then
+			local mobs = workspace:FindFirstChild('Mobs')
+			local best, bestD = nil, 80
+			for _, m in ipairs(mobs and mobs:GetChildren() or {}) do
+				local okP, piv = pcall(m.GetPivot, m)
+				if okP then
+					local d = (flat(piv.Position) - flat(pos)).Magnitude
+					if d < bestD then
+						best, bestD = piv.Position, d
+					end
+				end
+			end
+			if best then
+				local goal = awayFrom(best, 35)
+				st.kiteGoal, st.kiteUntil = goal, now + 2.5
+				table.clear(h)
+				return goal, 'kite'
+			end
+		end
 		return nil
 	end
 
 	-- Non-WD lava fallback (ground + offset). WD uses WD_LAVA_FIGHT_Y (probed 2144).
-	local LAVA_CLEARANCE = 32
-	local WD_LAVA_FLOOR_Y = 28
-	local WD_LAVA_FIGHT_Y = 173
-	local BOSS_CLEARANCE = 120
+	DF.LAVA_CLEARANCE = 32
+	DF.WD_LAVA_FLOOR_Y = 28
+	DF.WD_LAVA_FIGHT_Y = 173
+	DF.BOSS_CLEARANCE = 120
 	-- Sentinel: boss-hover branch uses mob head-top Y (not floor + studs).
-	local AEGANATOS_CLEARANCE = 3
-	local AEGANATOS_HEAD_ABOVE = 16
-	local WENDIGO_BEHIND = 150
+	DF.AEGANATOS_CLEARANCE = 3
+	DF.AEGANATOS_HEAD_ABOVE = 16
+	DF.WENDIGO_BEHIND = 150
 	-- Y300 above center still sat in Bob's column. Park higher and fully outside the ring.
 	-- World Y400 streamed the map; 360 + 280 studs off-center stays loaded and off-arena.
-	local BOB_HOLD_Y = 360
-	local BOB_SIDE_OFFSET = 280
-	local BOB_HOLD_GRACE = 8
-	local VAELITH_MISSILE_CLEAR = 12
-	local VAELITH_MISSILE_MAX_PUSH = 18
-	local VAELITH_MISSILE_WARN = 90
-	local VAELITH_MISSILE_GRACE = 9
-	local vaelithMissileParts = {}
-	local vaelithMissileCount = 0
-	local vaelithSeenUntil = 0
-	local vaelithMobCached = nil
-	local vaelithMobCachedAt = 0
-	local bobAnchorY = nil
-	local bobHoldY = nil
-	local bobSeenUntil = 0
-	local bobEscapeFlat = nil
+	DF.BOB_HOLD_Y = 360
+	DF.BOB_SIDE_OFFSET = 280
+	DF.BOB_HOLD_GRACE = 8
+	DF.VAELITH_MISSILE_CLEAR = 12
+	DF.VAELITH_MISSILE_MAX_PUSH = 18
+	DF.VAELITH_MISSILE_WARN = 90
+	DF.VAELITH_MISSILE_GRACE = 9
+	DF.vaelithMissileParts = {}
+	DF.vaelithMissileCount = 0
+	DF.vaelithSeenUntil = 0
+	DF.vaelithMobCached = nil
+	DF.vaelithMobCachedAt = 0
+	DF.bobAnchorY = nil
+	DF.bobHoldY = nil
+	DF.bobSeenUntil = 0
+	DF.bobEscapeFlat = nil
 	-- Rift spawns sit ~137 studs from center, right at the server hit limit; leaning 7 studs
 	-- toward one rift at a time brings each into reach in turn.
-	local RIFT_HOP_LEAN = 7
+	DF.RIFT_HOP_LEAN = 7
 	-- Waves 1–99: snap onto each of the 4 portal spawns. 102 sat inside the ring
 	-- and a 0.12s MoveCharacter lerp ate the teleport (looked parked).
 	-- Hover Y130 (floor 28 + 102). Spawns are ~137 from center.
-	local PACK_HOP_LEAN = 132
-	local RIFT_HOP_INTERVAL = 0.22
-	local riftHopIndex = 0
-	local riftHopAt = 0
-	local rubricatusNukeUntil = 0
-	local rubricatusPillarCount = 0
-	local rubricatusCoverPart = nil
-	local rubricatusCoverGoalFlat = nil
-	local rubricatusTeleScanAt = 0
-	local rubricatusTeleCached = false
-	local rubricatusThreatScanAt = 0
-	local rubricatusThreatCache = nil
-	local rubricatusNukeStartedAt = 0
+	DF.PACK_HOP_LEAN = 132
+	DF.RIFT_HOP_INTERVAL = 0.22
+	DF.riftHopIndex = 0
+	DF.riftHopAt = 0
+	DF.rubricatusNukeUntil = 0
+	DF.rubricatusPillarCount = 0
+	DF.rubricatusCoverPart = nil
+	DF.rubricatusCoverGoalFlat = nil
+	DF.rubricatusTeleScanAt = 0
+	DF.rubricatusTeleCached = false
+	DF.rubricatusThreatScanAt = 0
+	DF.rubricatusThreatCache = nil
+	DF.rubricatusNukeStartedAt = 0
 	-- Hard nuke detonates ~10s after pillars, often AFTER they vanish. 8s released
 	-- you into the 100% blast; 11.5% still chips you if you stand outside the model.
-	local RUBRICATUS_NUKE_HOLD = 11
-	local RUBRICATUS_NUKE_AFTER = 4.5
-	local RUBRICATUS_NUKE_MAX = 15
-	local RUBRICATUS_ENGAGE = 10
+	DF.RUBRICATUS_NUKE_HOLD = 11
+	DF.RUBRICATUS_NUKE_AFTER = 4.5
+	DF.RUBRICATUS_NUKE_MAX = 15
+	DF.RUBRICATUS_ENGAGE = 10
 	-- 13x46x13 nuke models: stand INSIDE the footprint. 2.5 behind halfW sat 9
 	-- studs out and still ate 11.5%.
-	local PILLAR_BEHIND_OFFSET = 2
-	local PILLAR_SHADOW_MARGIN = 1.8
-	local PILLAR_BASE_CLEAR = 1
-	local PILLAR_TOP_CLEAR = 8
-	local RUBRICATUS_DODGE_CLEAR = 14
-	local RUBRICATUS_DODGE_MAX_PUSH = 56
+	DF.PILLAR_BEHIND_OFFSET = 2
+	DF.PILLAR_SHADOW_MARGIN = 1.8
+	DF.PILLAR_BASE_CLEAR = 1
+	DF.PILLAR_TOP_CLEAR = 8
+	DF.RUBRICATUS_DODGE_CLEAR = 14
+	DF.RUBRICATUS_DODGE_MAX_PUSH = 56
 	-- After death the 90s survive phase parks at Y300. Only armed while we actually
 	-- saw him — leftover FX names must not steal Wendigo / other waves.
-	local RUBRICATUS_LEFTOVER_GRACE = 92
-	local RUBRICATUS_KEEP_RANGE = 70
-	local rubricatusSeenUntil = 0
-	local lastRubricatusFlat = nil
-	local lavaStandY = nil
-	local lavaFightY = nil
-	local lavaSeenUntil = 0
-	local lavaScanAt = 0
-	local lavaClearAt = 0
-	local LAVA_ACTIVE_HOLD = 0.45
-	local bossSeenUntil = 0
-	local bossScanAt = 0
-	local bossClearanceHeld = nil
-	local aeganatosStandY = nil
-	local aeganatosYRefreshAt = 0
-	local AEGANATOS_Y_DEADBAND = 2.25
-	local BOSS_NEEDLES = {
+	DF.RUBRICATUS_LEFTOVER_GRACE = 92
+	DF.RUBRICATUS_KEEP_RANGE = 70
+	DF.rubricatusSeenUntil = 0
+	DF.lastRubricatusFlat = nil
+	DF.lavaStandY = nil
+	DF.lavaFightY = nil
+	DF.lavaSeenUntil = 0
+	DF.lavaScanAt = 0
+	DF.lavaClearAt = 0
+	DF.LAVA_ACTIVE_HOLD = 0.45
+	DF.bossSeenUntil = 0
+	DF.bossScanAt = 0
+	DF.bossClearanceHeld = nil
+	DF.aeganatosStandY = nil
+	DF.aeganatosYRefreshAt = 0
+	DF.AEGANATOS_Y_DEADBAND = 2.25
+	DF.BOSS_NEEDLES = {
 		'aegor',
 		'vaelith',
 		'rubricatus',
@@ -1099,7 +1249,7 @@ return function(env)
 			return true
 		end
 		if typeof(groundY) == 'number' then
-			if math.abs(groundY - WD_LAVA_FLOOR_Y) <= 12 then
+			if math.abs(groundY - DF.WD_LAVA_FLOOR_Y) <= 12 then
 				return true
 			end
 			-- LavaHazardRegion mesh sits slightly above the 28 floor plane.
@@ -1112,7 +1262,7 @@ return function(env)
 
 	local function resolveLavaFightY(hrp, groundY)
 		if isWdLavaArena(groundY) then
-			return WD_LAVA_FIGHT_Y
+			return DF.WD_LAVA_FIGHT_Y
 		end
 		return hrp.Position.Y
 	end
@@ -1222,10 +1372,10 @@ return function(env)
 			end
 			local top = part.Position.Y + tall * 0.5 + (isMeat and 18 or 24)
 			if isMeat then
-				top = math.max(top, WD_LAVA_FLOOR_Y + 80)
+				top = math.max(top, DF.WD_LAVA_FLOOR_Y + 80)
 				meatHold = true
 			elseif wide >= 90 then
-				top = math.max(top, WD_LAVA_FLOOR_Y + BOSS_CLEARANCE)
+				top = math.max(top, DF.WD_LAVA_FLOOR_Y + DF.BOSS_CLEARANCE)
 			end
 			if not best or top > best then
 				best = top
@@ -1352,32 +1502,32 @@ return function(env)
 		if not topY then
 			return nil
 		end
-		return topY + AEGANATOS_HEAD_ABOVE
+		return topY + DF.AEGANATOS_HEAD_ABOVE
 	end
 
 	local function refreshAeganatosHoverY()
 		local mob = findAeganatosMob()
 		if not mob then
-			return typeof(aeganatosStandY) == 'number' and aeganatosStandY or nil
+			return typeof(DF.aeganatosStandY) == 'number' and DF.aeganatosStandY or nil
 		end
 		local y = aeganatosHeadTopY(mob)
 		if not y then
-			return aeganatosStandY
+			return DF.aeganatosStandY
 		end
 		local now = os.clock()
-		if typeof(aeganatosStandY) == 'number' then
-			local dy = y - aeganatosStandY
-			if math.abs(dy) < AEGANATOS_Y_DEADBAND and now - aeganatosYRefreshAt < 0.5 then
-				return aeganatosStandY
+		if typeof(DF.aeganatosStandY) == 'number' then
+			local dy = y - DF.aeganatosStandY
+			if math.abs(dy) < DF.AEGANATOS_Y_DEADBAND and now - DF.aeganatosYRefreshAt < 0.5 then
+				return DF.aeganatosStandY
 			end
-			if math.abs(dy) < AEGANATOS_Y_DEADBAND then
-				return aeganatosStandY
+			if math.abs(dy) < DF.AEGANATOS_Y_DEADBAND then
+				return DF.aeganatosStandY
 			end
 		end
-		aeganatosStandY = y
-		aeganatosYRefreshAt = now
+		DF.aeganatosStandY = y
+		DF.aeganatosYRefreshAt = now
 		getgenv().SB2AeganatosFightY = y
-		return aeganatosStandY
+		return DF.aeganatosStandY
 	end
 
 	local uiSaysFloorLava
@@ -1559,13 +1709,13 @@ return function(env)
 	end
 
 	local function floorLavaActive(now)
-		if now - lavaScanAt >= 0.25 then
-			lavaScanAt = now
+		if now - DF.lavaScanAt >= 0.25 then
+			DF.lavaScanAt = now
 			if uiSaysFloorLava() or worldSaysFloorLava() then
-				lavaSeenUntil = now + LAVA_ACTIVE_HOLD
+				DF.lavaSeenUntil = now + DF.LAVA_ACTIVE_HOLD
 			end
 		end
-		return now < lavaSeenUntil
+		return now < DF.lavaSeenUntil
 	end
 
 	pcall(function()
@@ -1578,7 +1728,7 @@ return function(env)
 			for _, c in ipairs(folder:GetChildren()) do
 				local first = string.lower(tostring(c.Name)):match('^[%a\']+')
 				if first and #first >= 4 then
-					BOSS_NEEDLES[#BOSS_NEEDLES + 1] = first
+					DF.BOSS_NEEDLES[#DF.BOSS_NEEDLES + 1] = first
 				end
 			end
 		end
@@ -1638,8 +1788,8 @@ return function(env)
 			return false
 		end
 		local key = string.gsub(lower, '[%p%s]+', '')
-		for i = 1, #BOSS_NEEDLES do
-			if string.find(key, BOSS_NEEDLES[i], 1, true) then
+		for i = 1, #DF.BOSS_NEEDLES do
+			if string.find(key, DF.BOSS_NEEDLES[i], 1, true) then
 				return true
 			end
 		end
@@ -1682,8 +1832,8 @@ return function(env)
 		return true
 	end
 
-	local wendigoMob = nil
-	local wendigoScanAt = 0
+	DF.wendigoMob = nil
+	DF.wendigoScanAt = 0
 
 	local function isEnragedWendigo(mob)
 		if mobIsDead(mob) then
@@ -1727,14 +1877,14 @@ return function(env)
 	end
 
 	local function refreshWendigo(now)
-		if wendigoMob and (not wendigoMob.Parent or not isEnragedWendigo(wendigoMob)) then
-			wendigoMob = nil
+		if DF.wendigoMob and (not DF.wendigoMob.Parent or not isEnragedWendigo(DF.wendigoMob)) then
+			DF.wendigoMob = nil
 		end
-		if not wendigoMob or now - wendigoScanAt >= 0.2 then
-			wendigoScanAt = now
-			wendigoMob = findEnragedWendigo()
+		if not DF.wendigoMob or now - DF.wendigoScanAt >= 0.2 then
+			DF.wendigoScanAt = now
+			DF.wendigoMob = findEnragedWendigo()
 		end
-		return wendigoMob
+		return DF.wendigoMob
 	end
 
 	local function mobFlatLook(mob)
@@ -1808,7 +1958,7 @@ return function(env)
 		end
 		local key = string.gsub(string.lower(tostring(mob.Name)), '[%p%s]+', '')
 		if textIsAeganatos(mob.Name) then
-			return AEGANATOS_CLEARANCE
+			return DF.AEGANATOS_CLEARANCE
 		end
 		if string.find(key, 'rubricatus', 1, true)
 			or string.find(key, 'grim', 1, true)
@@ -1821,10 +1971,10 @@ return function(env)
 		local plate = mob:FindFirstChild('Nameplate')
 		local label = plate and plate:FindFirstChildWhichIsA('TextLabel', true)
 		if nameWantsAirHover(mob.Name) or (label and nameWantsAirHover(label.Text)) then
-			return BOSS_CLEARANCE
+			return DF.BOSS_CLEARANCE
 		end
 		if label and textIsAeganatos(label.Text) then
-			return AEGANATOS_CLEARANCE
+			return DF.AEGANATOS_CLEARANCE
 		end
 		local p = getgenv().SB2AFD_mobStrikePos(mob)
 		-- Floor bosses (Nythrane / Aegor ~Y30–50): 4-spot hop at fight height, not +120.
@@ -1838,16 +1988,16 @@ return function(env)
 	local function bossHoverActive(now)
 		-- +120 boss hover is WD-only — on story floors it launched spawns into the sky.
 		if not inWdDodgeContext() then
-			bossClearanceHeld = nil
+			DF.bossClearanceHeld = nil
 			return nil
 		end
 		-- WD lava floor: lava branch owns Y173 — do not stack +80 boss clearance on top.
 		if isWdWaveInstance() and floorLavaActive(now) then
-			bossClearanceHeld = nil
+			DF.bossClearanceHeld = nil
 			return nil
 		end
-		if now - bossScanAt >= 0.2 then
-			bossScanAt = now
+		if now - DF.bossScanAt >= 0.2 then
+			DF.bossScanAt = now
 			local folder = workspace:FindFirstChild('Mobs')
 			local best = nil
 			if folder then
@@ -1871,10 +2021,10 @@ return function(env)
 								continue
 							end
 							if textIsAeganatos(desc.Text) then
-								best = AEGANATOS_CLEARANCE
+								best = DF.AEGANATOS_CLEARANCE
 								break
 							elseif nameWantsAirHover(desc.Text) then
-								best = BOSS_CLEARANCE
+								best = DF.BOSS_CLEARANCE
 								break
 							end
 						end
@@ -1882,17 +2032,17 @@ return function(env)
 				end
 			end
 			if best then
-				bossClearanceHeld = best
-				bossSeenUntil = now + 1.2
+				DF.bossClearanceHeld = best
+				DF.bossSeenUntil = now + 1.2
 			else
-				bossClearanceHeld = nil
-				bossSeenUntil = 0
+				DF.bossClearanceHeld = nil
+				DF.bossSeenUntil = 0
 			end
 		end
-		if now < bossSeenUntil and bossClearanceHeld then
-			return bossClearanceHeld
+		if now < DF.bossSeenUntil and DF.bossClearanceHeld then
+			return DF.bossClearanceHeld
 		end
-		bossClearanceHeld = nil
+		DF.bossClearanceHeld = nil
 		return nil
 	end
 
@@ -1989,7 +2139,7 @@ return function(env)
 				params.FilterType = Enum.RaycastFilterType.Include
 				params.FilterDescendantsInstances = { barriers }
 				local ok, hit = pcall(function()
-					return workspace:Raycast(Vector3.new(pos.X, WD_LAVA_FLOOR_Y + 6, pos.Z), Vector3.new(0, 2000, 0), params)
+					return workspace:Raycast(Vector3.new(pos.X, DF.WD_LAVA_FLOOR_Y + 6, pos.Z), Vector3.new(0, 2000, 0), params)
 				end)
 				ceil = (ok and hit) and hit.Position.Y or false
 				cache[key] = { at = now, y = ceil }
@@ -2087,24 +2237,24 @@ return function(env)
 		return true
 	end
 
-	local hoverGroundY = nil
+	DF.hoverGroundY = nil
 
 	local function clearLavaHover()
 		getgenv().SB2LavaHoverY = nil
-		lavaStandY = nil
-		hoverGroundY = nil
-		lavaSeenUntil = 0
-		bossSeenUntil = 0
-		bossClearanceHeld = nil
-		aeganatosStandY = nil
-		aeganatosYRefreshAt = 0
+		DF.lavaStandY = nil
+		DF.hoverGroundY = nil
+		DF.lavaSeenUntil = 0
+		DF.bossSeenUntil = 0
+		DF.bossClearanceHeld = nil
+		DF.aeganatosStandY = nil
+		DF.aeganatosYRefreshAt = 0
 		getgenv().SB2AeganatosFightY = nil
-		lavaFightY = nil
+		DF.lavaFightY = nil
 		getgenv().SB2LavaFightY = nil
-		bobAnchorY = nil
-		bobHoldY = nil
-		bobSeenUntil = 0
-		bobEscapeFlat = nil
+		DF.bobAnchorY = nil
+		DF.bobHoldY = nil
+		DF.bobSeenUntil = 0
+		DF.bobEscapeFlat = nil
 		getgenv().SB2BobHoldY = nil
 		getgenv().SB2BobEscapeActive = false
 		getgenv().SB2LavaEscapeActive = false
@@ -2115,7 +2265,7 @@ return function(env)
 
 	local function clearWdDodgeHoverState()
 		clearLavaHover()
-		lavaClearAt = 0
+		DF.lavaClearAt = 0
 		getgenv().SB2WdRiftHopGoal = nil
 		getgenv().SB2WdRiftHopActive = false
 		getgenv().SB2DarknerOrbXZ = nil
@@ -2307,12 +2457,12 @@ return function(env)
 		if typeof(cover) == 'Vector3' then
 			getgenv().SB2RubCoverExit = cover
 		end
-		rubricatusNukeUntil = 0
-		rubricatusNukeStartedAt = 0
+		DF.rubricatusNukeUntil = 0
+		DF.rubricatusNukeStartedAt = 0
 		getgenv().SB2RubricatusNukeUntil = 0
 		getgenv().SB2RubricatusCoverPos = nil
-		rubricatusCoverPart = nil
-		rubricatusCoverGoalFlat = nil
+		DF.rubricatusCoverPart = nil
+		DF.rubricatusCoverGoalFlat = nil
 		if typeof(cover) == 'Vector3' and typeof(getgenv().SB2DivePinPos) == 'Vector3' then
 			local pin = getgenv().SB2DivePinPos
 			if (pin - cover).Magnitude < 4 then
@@ -2384,7 +2534,7 @@ return function(env)
 		-- of the floor (bottom below floor level) means a nuke was just cast.
 		local rising = false
 		for i = 1, n do
-			if pillars[i].bottom < WD_LAVA_FLOOR_Y - 6 then
+			if pillars[i].bottom < DF.WD_LAVA_FLOOR_Y - 6 then
 				rising = true
 				break
 			end
@@ -2408,15 +2558,15 @@ return function(env)
 			end)
 		end
 		local boomAt = tonumber(getgenv().SB2RubNukeBoomAt) or -1e9
-		if rubricatusNukeStartedAt > 0 and boomAt >= rubricatusNukeStartedAt and nowPre - boomAt > 1 then
+		if DF.rubricatusNukeStartedAt > 0 and boomAt >= DF.rubricatusNukeStartedAt and nowPre - boomAt > 1 then
 			rising = false
-			rubricatusNukeUntil = 0
-			rubricatusNukeStartedAt = 0
+			DF.rubricatusNukeUntil = 0
+			DF.rubricatusNukeStartedAt = 0
 			getgenv().SB2RubricatusNukeUntil = 0
 		end
 		if rising then
-			if rubricatusNukeStartedAt == 0 then
-				rubricatusNukeStartedAt = nowPre
+			if DF.rubricatusNukeStartedAt == 0 then
+				DF.rubricatusNukeStartedAt = nowPre
 				getgenv().SB2RubNukeT0 = nowPre
 				local logFn = getgenv().SB2DodgeLog
 				if type(logFn) == 'function' then
@@ -2509,21 +2659,21 @@ return function(env)
 					end)
 				end
 			end
-			rubricatusNukeUntil = nowPre + RUBRICATUS_NUKE_HOLD
-			getgenv().SB2RubricatusNukeUntil = rubricatusNukeUntil
-			rubricatusCoverPart = nil
-		elseif n == 0 and rubricatusNukeStartedAt > 0 then
-			rubricatusNukeUntil = math.max(rubricatusNukeUntil, nowPre + RUBRICATUS_NUKE_AFTER)
-			getgenv().SB2RubricatusNukeUntil = rubricatusNukeUntil
-			rubricatusNukeStartedAt = 0
+			DF.rubricatusNukeUntil = nowPre + DF.RUBRICATUS_NUKE_HOLD
+			getgenv().SB2RubricatusNukeUntil = DF.rubricatusNukeUntil
+			DF.rubricatusCoverPart = nil
+		elseif n == 0 and DF.rubricatusNukeStartedAt > 0 then
+			DF.rubricatusNukeUntil = math.max(DF.rubricatusNukeUntil, nowPre + DF.RUBRICATUS_NUKE_AFTER)
+			getgenv().SB2RubricatusNukeUntil = DF.rubricatusNukeUntil
+			DF.rubricatusNukeStartedAt = 0
 		end
-		if rubricatusNukeStartedAt > 0 and nowPre - rubricatusNukeStartedAt > RUBRICATUS_NUKE_MAX then
-			rubricatusNukeUntil = math.min(rubricatusNukeUntil, nowPre + RUBRICATUS_NUKE_AFTER)
-			rubricatusNukeStartedAt = 0
+		if DF.rubricatusNukeStartedAt > 0 and nowPre - DF.rubricatusNukeStartedAt > DF.RUBRICATUS_NUKE_MAX then
+			DF.rubricatusNukeUntil = math.min(DF.rubricatusNukeUntil, nowPre + DF.RUBRICATUS_NUKE_AFTER)
+			DF.rubricatusNukeStartedAt = 0
 		end
-		rubricatusPillarCount = n
-		local active = nowPre < rubricatusNukeUntil
-		if not active and (typeof(getgenv().SB2RubricatusCoverPos) == 'Vector3' or rubricatusCoverPart) then
+		DF.rubricatusPillarCount = n
+		local active = nowPre < DF.rubricatusNukeUntil
+		if not active and (typeof(getgenv().SB2RubricatusCoverPos) == 'Vector3' or DF.rubricatusCoverPart) then
 			rubricatusReleaseCover()
 		end
 		return active
@@ -2582,8 +2732,8 @@ return function(env)
 		if dist >= thick + 8 then
 			return nil, 0
 		end
-		local push = (thick + RUBRICATUS_DODGE_CLEAR) - dist
-		push = math.clamp(push, 0, RUBRICATUS_DODGE_MAX_PUSH)
+		local push = (thick + DF.RUBRICATUS_DODGE_CLEAR) - dist
+		push = math.clamp(push, 0, DF.RUBRICATUS_DODGE_MAX_PUSH)
 		if push < 2 then
 			return nil, 0
 		end
@@ -2613,7 +2763,7 @@ return function(env)
 		if flat.Magnitude < 0.05 then
 			return nil, 0
 		end
-		local push = math.clamp(flat.Magnitude, 2.5, RUBRICATUS_DODGE_MAX_PUSH)
+		local push = math.clamp(flat.Magnitude, 2.5, DF.RUBRICATUS_DODGE_MAX_PUSH)
 		local dir = flat.Unit
 		return Vector3.new(origin.X + dir.X * push, origin.Y, origin.Z + dir.Z * push), push
 	end
@@ -2628,16 +2778,16 @@ return function(env)
 		if m < 0.05 then
 			return nil
 		end
-		if m > RUBRICATUS_DODGE_MAX_PUSH then
-			local s = RUBRICATUS_DODGE_MAX_PUSH / m
+		if m > DF.RUBRICATUS_DODGE_MAX_PUSH then
+			local s = DF.RUBRICATUS_DODGE_MAX_PUSH / m
 			dx *= s
 			dz *= s
 		end
 		local dest = Vector3.new(hrpPos.X + dx, fightY, hrpPos.Z + dz)
 		if typeof(keepFlat) == 'Vector3' then
 			local away = Vector3.new(dest.X - keepFlat.X, 0, dest.Z - keepFlat.Z)
-			if away.Magnitude > RUBRICATUS_KEEP_RANGE then
-				away = away.Unit * RUBRICATUS_KEEP_RANGE
+			if away.Magnitude > DF.RUBRICATUS_KEEP_RANGE then
+				away = away.Unit * DF.RUBRICATUS_KEEP_RANGE
 				dest = Vector3.new(keepFlat.X + away.X, fightY, keepFlat.Z + away.Z)
 			end
 		end
@@ -2816,11 +2966,11 @@ return function(env)
 	end
 
 	local function rubricatusThreatsCached(hrpPos, now)
-		if now - rubricatusThreatScanAt >= 0.08 then
-			rubricatusThreatScanAt = now
-			rubricatusThreatCache = rubricatusCollectThreats(hrpPos)
+		if now - DF.rubricatusThreatScanAt >= 0.08 then
+			DF.rubricatusThreatScanAt = now
+			DF.rubricatusThreatCache = rubricatusCollectThreats(hrpPos)
 		end
-		return rubricatusThreatCache or {}
+		return DF.rubricatusThreatCache or {}
 	end
 
 	local function rubricatusResolveThreats(hrpPos, fightY, threats)
@@ -3066,7 +3216,7 @@ return function(env)
 	end
 
 	local function rubricatusGeneralDodgeGoal(hrpPos, fightY, bossMob, now)
-		local keepFlat = bossMob and lastRubricatusFlat or nil
+		local keepFlat = bossMob and DF.lastRubricatusFlat or nil
 		local laserOut = getgenv().SB2RedLaser and getgenv().SB2RedLaser.escape(hrpPos, nil)
 		if laserOut then
 			return rubricatusLimitStep(hrpPos, Vector3.new(laserOut.X, fightY, laserOut.Z), fightY, nil)
@@ -3124,7 +3274,7 @@ return function(env)
 		-- Stand just OUTSIDE the pillar's back face, not inside it. Inside its body the hold got
 		-- shoved up onto the top (exposed above it: one-shot at wave 100 Elite), and a ray that
 		-- starts inside a part never hits that part, so the pillar may not count as cover at all.
-		local inset = entry.halfW + PILLAR_BEHIND_OFFSET + 1.5
+		local inset = entry.halfW + DF.PILLAR_BEHIND_OFFSET + 1.5
 		local stand = ph + (bh / bhMag) * inset
 		return Vector3.new(stand.X, fightY, stand.Z)
 	end
@@ -3142,14 +3292,14 @@ return function(env)
 			return false
 		end
 		local perp = (entry.flat - (bossFlat + dir * t)).Magnitude
-		return perp <= math.max(entry.halfW - PILLAR_SHADOW_MARGIN, 1.2)
-			and (playerFlat - entry.flat).Magnitude <= entry.halfW + PILLAR_BEHIND_OFFSET + 4
+		return perp <= math.max(entry.halfW - DF.PILLAR_SHADOW_MARGIN, 1.2)
+			and (playerFlat - entry.flat).Magnitude <= entry.halfW + DF.PILLAR_BEHIND_OFFSET + 4
 	end
 
 	-- Above the pillar top the boss still sees you, so cover height must sit inside its span.
 	local function rubricatusCoverY(entry, currentY)
-		local lo = entry.bottom + PILLAR_BASE_CLEAR
-		local hi = entry.top - PILLAR_TOP_CLEAR
+		local lo = entry.bottom + DF.PILLAR_BASE_CLEAR
+		local hi = entry.top - DF.PILLAR_TOP_CLEAR
 		if hi < lo then
 			return (entry.bottom + entry.top) * 0.5
 		end
@@ -3162,10 +3312,10 @@ return function(env)
 		end
 		bossMob = bossMob or findRubricatusMob()
 		-- He can die with a nuke still charging: hide from where he last stood.
-		local deadFlat = (not bossMob) and typeof(lastRubricatusFlat) == 'Vector3' and lastRubricatusFlat or nil
+		local deadFlat = (not bossMob) and typeof(DF.lastRubricatusFlat) == 'Vector3' and DF.lastRubricatusFlat or nil
 		if not bossMob and not deadFlat then
-			rubricatusCoverPart = nil
-			rubricatusCoverGoalFlat = nil
+			DF.rubricatusCoverPart = nil
+			DF.rubricatusCoverGoalFlat = nil
 			return nil
 		end
 		local bossFlat = deadFlat or rubricatusBossFlat(bossMob)
@@ -3176,16 +3326,16 @@ return function(env)
 		local playerFlat = flatXZ(hrpPos)
 		local pillars = collectRubricatusPillars(playerFlat, 480)
 		if #pillars == 0 then
-			rubricatusCoverPart = nil
-			rubricatusCoverGoalFlat = nil
+			DF.rubricatusCoverPart = nil
+			DF.rubricatusCoverGoalFlat = nil
 			return nil
 		end
 
 		-- Prefer the nearest pillar to you. Locked far leftovers sent you 150 studs off.
 		local pick = nil
-		if rubricatusCoverPart then
+		if DF.rubricatusCoverPart then
 			for i = 1, #pillars do
-				if pillars[i].part == rubricatusCoverPart then
+				if pillars[i].part == DF.rubricatusCoverPart then
 					local lockedDist = (pillars[i].flat - playerFlat).Magnitude
 					local nearer = false
 					for j = 1, #pillars do
@@ -3212,16 +3362,16 @@ return function(env)
 			end
 		end
 		if not pick then
-			rubricatusCoverPart = nil
-			rubricatusCoverGoalFlat = nil
+			DF.rubricatusCoverPart = nil
+			DF.rubricatusCoverGoalFlat = nil
 			return nil
 		end
-		rubricatusCoverPart = pick.part
+		DF.rubricatusCoverPart = pick.part
 		-- The blast goes off at floor level (Y~27). At the pillar's base (v14) it killed you; high
 		-- inside it (Y~68, v13) you took nothing. Sit at the middle of the pillar's height.
 		local coverY = rubricatusCoverY(pick, (pick.bottom + pick.top) * 0.5)
 		if rubricatusShadowedBy(bossFlat, playerFlat, pick) and math.abs(hrpPos.Y - coverY) < 4 then
-			rubricatusCoverGoalFlat = playerFlat
+			DF.rubricatusCoverGoalFlat = playerFlat
 			return Vector3.new(hrpPos.X, coverY, hrpPos.Z)
 		end
 		local stand = rubricatusStandBehind(pick, bossFlat, coverY)
@@ -3231,7 +3381,7 @@ return function(env)
 		if (flatXZ(stand) - pick.flat).Magnitude > 18 then
 			stand = Vector3.new(pick.flat.X, coverY, pick.flat.Z)
 		end
-		rubricatusCoverGoalFlat = flatXZ(stand)
+		DF.rubricatusCoverGoalFlat = flatXZ(stand)
 		return stand
 	end
 
@@ -3249,7 +3399,7 @@ return function(env)
 		else
 			away = away.Unit
 		end
-		return Vector3.new(bossFlat.X + away.X * RUBRICATUS_ENGAGE, fightY, bossFlat.Z + away.Z * RUBRICATUS_ENGAGE)
+		return Vector3.new(bossFlat.X + away.X * DF.RUBRICATUS_ENGAGE, fightY, bossFlat.Z + away.Z * DF.RUBRICATUS_ENGAGE)
 	end
 
 	local function waveDefenseRiftsCenterFlat()
@@ -3415,10 +3565,10 @@ return function(env)
 			return nil
 		end
 		local n = #dirs
-		riftHopIndex = (math.floor(now / RIFT_HOP_INTERVAL) % n) + 1
-		riftHopAt = now
-		local dir = dirs[math.clamp(riftHopIndex, 1, n)]
-		local dist = tonumber(lean) or RIFT_HOP_LEAN
+		DF.riftHopIndex = (math.floor(now / DF.RIFT_HOP_INTERVAL) % n) + 1
+		DF.riftHopAt = now
+		local dir = dirs[math.clamp(DF.riftHopIndex, 1, n)]
+		local dist = tonumber(lean) or DF.RIFT_HOP_LEAN
 		return Vector3.new(center.X + dir.X * dist, fightY, center.Z + dir.Z * dist)
 	end
 
@@ -3442,9 +3592,9 @@ return function(env)
 			return getgenv().SB2LavaFightY
 		end
 		if hrp then
-			return math.clamp(hrp.Position.Y, WD_LAVA_FLOOR_Y + 4, WD_LAVA_FLOOR_Y + 18)
+			return math.clamp(hrp.Position.Y, DF.WD_LAVA_FLOOR_Y + 4, DF.WD_LAVA_FLOOR_Y + 18)
 		end
-		return WD_LAVA_FLOOR_Y + 8
+		return DF.WD_LAVA_FLOOR_Y + 8
 	end
 
 	local function textIsBob(text)
@@ -3525,37 +3675,37 @@ return function(env)
 	-- Air holds (lava, Bob, boss hover) park at arena center so killaura reaches the whole wave.
 	-- A sidestep pauses recentering briefly so the dodge is not undone the next tick.
 	-- Leftover ledge / rim mobs: walk onto them with writeHeldCF (never event-dive blink).
-	local AIR_DODGE_HOLD = 1.5
-	local AIR_RECENTER_MIN = 4
-	local STRIKE_REACH = 20
-	local STRIKE_ABOVE = 6
-	local STRIKE_STEP = 48
-	local STRIKE_Y_SLACK = 16
-	local airDodgeUntil = 0
-	local strikeBossPos = nil
+	DF.AIR_DODGE_HOLD = 1.5
+	DF.AIR_RECENTER_MIN = 4
+	DF.STRIKE_REACH = 20
+	DF.STRIKE_ABOVE = 6
+	DF.STRIKE_STEP = 48
+	DF.STRIKE_Y_SLACK = 16
+	DF.airDodgeUntil = 0
+	DF.strikeBossPos = nil
 
 	local function noteAirDodge(now)
-		airDodgeUntil = (now or os.clock()) + AIR_DODGE_HOLD
+		DF.airDodgeUntil = (now or os.clock()) + DF.AIR_DODGE_HOLD
 	end
 
 	-- Normal jumps/falls must never be recentered (snapping mid-air = jitter + slow fall).
 	-- Only a body parked well above the floor, not falling, with no move input, counts.
-	local AIR_STUCK_MIN_HEIGHT = 12
-	local AIR_STUCK_MAX_VY = 3
+	DF.AIR_STUCK_MIN_HEIGHT = 12
+	DF.AIR_STUCK_MAX_VY = 3
 
 	local function airStuckHovering(hrp)
 		local hum = hrp.Parent and hrp.Parent:FindFirstChildOfClass('Humanoid')
 		if hum and hum.MoveDirection.Magnitude > 0.1 then
 			return false
 		end
-		if math.abs(hrp.AssemblyLinearVelocity.Y) > AIR_STUCK_MAX_VY then
+		if math.abs(hrp.AssemblyLinearVelocity.Y) > DF.AIR_STUCK_MAX_VY then
 			return false
 		end
 		local gy = groundYAt(hrp)
 		if not gy then
 			return false
 		end
-		return hrp.Position.Y - gy - humanoidHip(hrp) - hrp.Size.Y * 0.5 >= AIR_STUCK_MIN_HEIGHT
+		return hrp.Position.Y - gy - humanoidHip(hrp) - hrp.Size.Y * 0.5 >= DF.AIR_STUCK_MIN_HEIGHT
 	end
 
 	-- Hit knockups look like a jump (Freefall + upward speed). The old check ignored
@@ -3563,6 +3713,12 @@ return function(env)
 	-- Lava, Bob's perch, and Rubricatus cover still own Y.
 	local function unstickIdleFreefall(hrp)
 		if getgenv().SB2BobEscapeActive == true then
+			return
+		end
+		-- v85: an air mode (hover 160 / Wendigo / Aeganatos / orb) ran this tick. This used to
+		-- drop you straight back to the floor every frame, so "hovering" kept you on the ground
+		-- in the middle (Elite deaths 2026-12-10: Magnor, Cucurbita, Horseman, Wendigo).
+		if os.clock() - (tonumber(getgenv().SB2DodgeAirAt) or -1e9) < 0.5 then
 			return
 		end
 		if getgenv().SB2RubricatusSurviveActive == true or typeof(getgenv().SB2RubricatusCoverPos) == 'Vector3' then
@@ -3634,7 +3790,7 @@ return function(env)
 	getgenv().SB2AFD_mobStrikePos = mobStrikePos -- used by code above its definition
 
 	local function refreshStrikeBossPos(hrp)
-		strikeBossPos = nil
+		DF.strikeBossPos = nil
 		getgenv().SB2StrikeBossPos = nil
 		if not hrp then
 			return nil
@@ -3643,7 +3799,7 @@ return function(env)
 		if not folder then
 			return nil
 		end
-		local meleeSq = STRIKE_REACH * STRIKE_REACH
+		local meleeSq = DF.STRIKE_REACH * DF.STRIKE_REACH
 		local tracked = getgenv().SB2WaveKillTargetTracked
 		local inMelee = false
 		local bestP, bestD = nil, nil
@@ -3663,7 +3819,7 @@ return function(env)
 				continue
 			end
 			local named = mobIsNamedWdBoss(mob) or textIsBob(mob.Name)
-			local fightY = p.Y + STRIKE_ABOVE
+			local fightY = p.Y + DF.STRIKE_ABOVE
 			local plate = mob:FindFirstChild('Nameplate')
 			local label = plate and plate:FindFirstChildWhichIsA('TextLabel', true)
 			local flying = nameWantsAirHover(mob.Name)
@@ -3672,7 +3828,7 @@ return function(env)
 			if flying then
 				fightY = math.max(
 					aeganatosHeadTopY(mob) or (p.Y + 24),
-					WD_LAVA_FLOOR_Y + BOSS_CLEARANCE
+					DF.WD_LAVA_FLOOR_Y + DF.BOSS_CLEARANCE
 				)
 			end
 			local stand = Vector3.new(p.X, fightY, p.Z)
@@ -3688,7 +3844,7 @@ return function(env)
 				if not namedD or dsq < namedD then
 					namedP, namedD = stand, dsq
 				end
-			elseif dsq <= meleeSq and dy <= STRIKE_Y_SLACK then
+			elseif dsq <= meleeSq and dy <= DF.STRIKE_Y_SLACK then
 				inMelee = true
 			else
 				if not bestD or dsq < bestD then
@@ -3704,14 +3860,14 @@ return function(env)
 		if not pick and not inMelee then
 			pick = trackedP or bestP
 		end
-		strikeBossPos = pick
+		DF.strikeBossPos = pick
 		getgenv().SB2StrikeBossPos = pick
 		return pick
 	end
 
 	local function airHoldXZ(hrp)
 		local here = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
-		if os.clock() < airDodgeUntil then
+		if os.clock() < DF.airDodgeUntil then
 			return here
 		end
 		if getgenv().SB2DiveFarmOn == true and isToggleOn('DiveFarm') then
@@ -3720,10 +3876,10 @@ return function(env)
 		if not inWdDodgeContext() then
 			return here
 		end
-		if getgenv().SB2BobEscapeActive == true and typeof(bobEscapeFlat) == 'Vector3' then
-			return bobEscapeFlat
+		if getgenv().SB2BobEscapeActive == true and typeof(DF.bobEscapeFlat) == 'Vector3' then
+			return DF.bobEscapeFlat
 		end
-		local strike = strikeBossPos
+		local strike = DF.strikeBossPos
 		if typeof(strike) == 'Vector3' then
 			local flat = Vector3.new(strike.X, 0, strike.Z)
 			if (flat - here).Magnitude >= 6 then
@@ -3732,7 +3888,7 @@ return function(env)
 			return here
 		end
 		local center = waveDefenseRiftsCenterFlat()
-		if not center or (center - here).Magnitude < AIR_RECENTER_MIN then
+		if not center or (center - here).Magnitude < DF.AIR_RECENTER_MIN then
 			return here
 		end
 		return center
@@ -3766,17 +3922,17 @@ return function(env)
 		local bob = findBobMob()
 		local bobP = bob and mobStrikePos(bob)
 		-- His body is ~200 studs across. If he walks onto the perch, flip to the far side.
-		if typeof(bobEscapeFlat) == 'Vector3' then
+		if typeof(DF.bobEscapeFlat) == 'Vector3' then
 			local keep = true
 			if bobP then
-				local dx = bobEscapeFlat.X - bobP.X
-				local dz = bobEscapeFlat.Z - bobP.Z
+				local dx = DF.bobEscapeFlat.X - bobP.X
+				local dz = DF.bobEscapeFlat.Z - bobP.Z
 				keep = (dx * dx + dz * dz) > (170 * 170)
 			end
 			if keep then
-				return getgenv().SB2AFD_roofClamp(Vector3.new(bobEscapeFlat.X, holdY, bobEscapeFlat.Z))
+				return getgenv().SB2AFD_roofClamp(Vector3.new(DF.bobEscapeFlat.X, holdY, DF.bobEscapeFlat.Z))
 			end
-			bobEscapeFlat = nil
+			DF.bobEscapeFlat = nil
 		end
 		local center = waveDefenseRiftsCenterFlat()
 		if not center then
@@ -3798,7 +3954,7 @@ return function(env)
 		-- at Y 360 put you INSIDE them, and the physics kept ejecting you at 500-20,000 studs/s
 		-- until your root part was deleted. Pull the perch in until it is clear of every wall
 		-- (the Roof block covers the whole arena from ~Y 170 up, so it is ignored like before).
-		local offset = BOB_SIDE_OFFSET
+		local offset = DF.BOB_SIDE_OFFSET
 		local barriers = workspace:FindFirstChild('Barriers')
 		if barriers then
 			local walls = {}
@@ -3824,12 +3980,12 @@ return function(env)
 				end
 			end
 		end
-		bobEscapeFlat = Vector3.new(
+		DF.bobEscapeFlat = Vector3.new(
 			center.X + away.X * offset,
 			0,
 			center.Z + away.Z * offset
 		)
-		return getgenv().SB2AFD_roofClamp(Vector3.new(bobEscapeFlat.X, holdY, bobEscapeFlat.Z))
+		return getgenv().SB2AFD_roofClamp(Vector3.new(DF.bobEscapeFlat.X, holdY, DF.bobEscapeFlat.Z))
 	end
 
 	local function bobLiftWarp(hrp, holdY, fresh)
@@ -3858,13 +4014,13 @@ return function(env)
 
 	local function findVaelithMob()
 		local now = os.clock()
-		if now - vaelithMobCachedAt < 0.2 then
-			if vaelithMobCached and vaelithMobCached.Parent and not mobIsDead(vaelithMobCached) then
-				return vaelithMobCached
+		if now - DF.vaelithMobCachedAt < 0.2 then
+			if DF.vaelithMobCached and DF.vaelithMobCached.Parent and not mobIsDead(DF.vaelithMobCached) then
+				return DF.vaelithMobCached
 			end
 		end
-		vaelithMobCached = nil
-		vaelithMobCachedAt = now
+		DF.vaelithMobCached = nil
+		DF.vaelithMobCachedAt = now
 		if not workspace:FindFirstChild('WaveDefenseStuff') then
 			return nil
 		end
@@ -3877,13 +4033,13 @@ return function(env)
 				continue
 			end
 			if mobNameIsVaelith(mob.Name) then
-				vaelithMobCached = mob
+				DF.vaelithMobCached = mob
 				return mob
 			end
 			local plate = mob:FindFirstChild('Nameplate')
 			local label = plate and plate:FindFirstChildWhichIsA('TextLabel', true)
 			if label and mobNameIsVaelith(label.Text) then
-				vaelithMobCached = mob
+				DF.vaelithMobCached = mob
 				return mob
 			end
 		end
@@ -3896,10 +4052,10 @@ return function(env)
 
 	local function noteVaelithSeen()
 		if findVaelithMob() then
-			vaelithSeenUntil = os.clock() + VAELITH_MISSILE_GRACE
+			DF.vaelithSeenUntil = os.clock() + DF.VAELITH_MISSILE_GRACE
 			return true
 		end
-		return os.clock() < vaelithSeenUntil
+		return os.clock() < DF.vaelithSeenUntil
 	end
 
 	local function vaelithMissileContext()
@@ -3909,7 +4065,7 @@ return function(env)
 		if workspace:GetAttribute('WaveDefenseEnvironment') == 'Vaelith' then
 			return true
 		end
-		return vaelithMissileCount > 0
+		return DF.vaelithMissileCount > 0
 	end
 
 	local function partLooksVaelithMissile(part)
@@ -3938,21 +4094,21 @@ return function(env)
 	end
 
 	local function unregisterVaelithMissile(part)
-		if vaelithMissileParts[part] then
-			vaelithMissileParts[part] = nil
-			vaelithMissileCount = math.max(0, vaelithMissileCount - 1)
+		if DF.vaelithMissileParts[part] then
+			DF.vaelithMissileParts[part] = nil
+			DF.vaelithMissileCount = math.max(0, DF.vaelithMissileCount - 1)
 		end
 	end
 
 	local function registerVaelithMissile(part)
-		if not part or vaelithMissileParts[part] then
+		if not part or DF.vaelithMissileParts[part] then
 			return
 		end
 		if not part:IsA('BasePart') then
 			return
 		end
-		vaelithMissileParts[part] = true
-		vaelithMissileCount += 1
+		DF.vaelithMissileParts[part] = true
+		DF.vaelithMissileCount += 1
 		part.Destroying:Connect(function()
 			unregisterVaelithMissile(part)
 		end)
@@ -4009,8 +4165,8 @@ return function(env)
 		task.defer(seedVaelithMissiles)
 	end
 
-	local VAELITH_ENGAGE_REACH = 7
-	local VAELITH_REENGAGE_PAD = 4
+	DF.VAELITH_ENGAGE_REACH = 7
+	DF.VAELITH_REENGAGE_PAD = 4
 
 	local function vaelithReengageGoal(hrp, mob)
 		if not hrp or not mob then
@@ -4021,13 +4177,13 @@ return function(env)
 			return nil
 		end
 		local flatToBoss = Vector3.new(hrp.Position.X - pos.X, 0, hrp.Position.Z - pos.Z)
-		if flatToBoss.Magnitude <= VAELITH_ENGAGE_REACH + VAELITH_REENGAGE_PAD then
+		if flatToBoss.Magnitude <= DF.VAELITH_ENGAGE_REACH + DF.VAELITH_REENGAGE_PAD then
 			return nil
 		end
 		return Vector3.new(
-			pos.X - look.X * VAELITH_ENGAGE_REACH,
+			pos.X - look.X * DF.VAELITH_ENGAGE_REACH,
 			wdArenaFightY(hrp),
-			pos.Z - look.Z * VAELITH_ENGAGE_REACH
+			pos.Z - look.Z * DF.VAELITH_ENGAGE_REACH
 		), pos
 	end
 
@@ -4049,7 +4205,7 @@ return function(env)
 		end
 		local bestGoal = nil
 		local worstGap = nil
-		for inst in pairs(vaelithMissileParts) do
+		for inst in pairs(DF.vaelithMissileParts) do
 			if not inst.Parent then
 				unregisterVaelithMissile(inst)
 				continue
@@ -4069,18 +4225,18 @@ return function(env)
 			if velFlat.Magnitude > 3 and dist > 0.5 then
 				homing = velFlat.Unit:Dot(flat.Unit) > 0.15 or dist < 70
 			end
-			if not homing and dist > VAELITH_MISSILE_WARN then
+			if not homing and dist > DF.VAELITH_MISSILE_WARN then
 				continue
 			end
 			local gap = dist - threatR
-			if gap >= VAELITH_MISSILE_CLEAR + 6 then
+			if gap >= DF.VAELITH_MISSILE_CLEAR + 6 then
 				continue
 			end
-			local push = (threatR + VAELITH_MISSILE_CLEAR) - dist
+			local push = (threatR + DF.VAELITH_MISSILE_CLEAR) - dist
 			if push < 2.0 then
 				push = 8
 			end
-			push = math.clamp(push, 4, VAELITH_MISSILE_MAX_PUSH)
+			push = math.clamp(push, 4, DF.VAELITH_MISSILE_MAX_PUSH)
 			local dir
 			if velFlat.Magnitude > 2 then
 				dir = Vector3.new(-velFlat.Z, 0, velFlat.X)
@@ -4100,7 +4256,7 @@ return function(env)
 				worstGap = score
 				bestGoal = Vector3.new(
 					hrpPos.X + dir.X * push,
-					math.clamp(hrpPos.Y, WD_LAVA_FLOOR_Y + 4, WD_LAVA_FLOOR_Y + 18),
+					math.clamp(hrpPos.Y, DF.WD_LAVA_FLOOR_Y + 4, DF.WD_LAVA_FLOOR_Y + 18),
 					hrpPos.Z + dir.Z * push
 				)
 			end
@@ -4224,7 +4380,7 @@ return function(env)
 			local untilT = tonumber(getgenv().SB2LightningHoldUntil) or 0
 			local mid0, isMob0 = getgenv().SB2TempestAnchor()
 			if typeof(held) == 'Vector3' and mid0 then
-				local edge0 = isMob0 and (tonumber(getgenv().SB2TempestLeashR) or 33) or (tonumber(getgenv().SB2TempestEdgeR) or 60)
+				local edge0 = isMob0 and (tonumber(getgenv().SB2TempestLeashR) or 25) or (tonumber(getgenv().SB2TempestEdgeR) or 60)
 				if Vector3.new(held.X - mid0.X, 0, held.Z - mid0.Z).Magnitude > edge0 then
 					held = nil
 					getgenv().SB2LightningHoldGoal = nil
@@ -4243,7 +4399,7 @@ return function(env)
 		-- Tempest edge: past ~70 studs from the middle you take 3% HP every 0.05s (60%/s).
 		-- Bolt dodge used to pick spots up to 94 out and held you at 74 until you died.
 		local anchor, isMob = getgenv().SB2TempestAnchor()
-		local edgeR = isMob and (tonumber(getgenv().SB2TempestLeashR) or 33) or (tonumber(getgenv().SB2TempestEdgeR) or 60)
+		local edgeR = isMob and (tonumber(getgenv().SB2TempestLeashR) or 25) or (tonumber(getgenv().SB2TempestEdgeR) or 60)
 		local function tryAt(x, z)
 			if anchor then
 				local ex, ez = x - anchor.X, z - anchor.Z
@@ -4365,7 +4521,7 @@ return function(env)
 			if not flat then
 				flat = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
 			end
-			local standAt = Vector3.new(flat.X, WD_LAVA_FLOOR_Y + 8, flat.Z)
+			local standAt = Vector3.new(flat.X, DF.WD_LAVA_FLOOR_Y + 8, flat.Z)
 			local y = darknerOrbStandY(hrp, standAt)
 			local dest = Vector3.new(flat.X, y, flat.Z)
 			getgenv().SB2WdRiftHopGoal = nil
@@ -4391,7 +4547,7 @@ return function(env)
 		if findRubricatusMob() then
 			return false
 		end
-		local hop = waveDefenseRiftHopGoal(WD_LAVA_FLOOR_Y + 102, os.clock(), PACK_HOP_LEAN)
+		local hop = waveDefenseRiftHopGoal(DF.WD_LAVA_FLOOR_Y + 102, os.clock(), DF.PACK_HOP_LEAN)
 		if not hop then
 			return false
 		end
@@ -4524,7 +4680,8 @@ return function(env)
 			local sx = goal.X - hrp.Position.X
 			local sz = goal.Z - hrp.Position.Z
 			local sm = math.sqrt(sx * sx + sz * sz)
-			local cap = getgenv().SB2DodgeWhy == 'tempest' and 110 or 12
+			local whyC = getgenv().SB2DodgeWhy
+			local cap = (whyC == 'tempest' and 110) or ((whyC == 'soul' or whyC == 'kite' or whyC == 'keepaway') and 45) or 12
 			if sm > cap then
 				goal = Vector3.new(hrp.Position.X + sx / sm * cap, hrp.Position.Y, hrp.Position.Z + sz / sm * cap)
 			else
@@ -4536,7 +4693,7 @@ return function(env)
 			and type(getgenv().SB2TempestAnchor) == 'function' then
 			local anc, isMobA = getgenv().SB2TempestAnchor()
 			if anc and isMobA then
-				local lr = tonumber(getgenv().SB2TempestLeashR) or 33
+				local lr = tonumber(getgenv().SB2TempestLeashR) or 25
 				local off = Vector3.new(goal.X - anc.X, 0, goal.Z - anc.Z)
 				if off.Magnitude > lr then
 					goal = Vector3.new(anc.X + off.Unit.X * lr, goal.Y, anc.Z + off.Unit.Z * lr)
@@ -4753,7 +4910,8 @@ return function(env)
 			if tostring(workspace:GetAttribute('WaveDefenseEnvironment')) == 'Tempest' then
 				local midT, isMobT = getgenv().SB2TempestAnchor()
 				local hp = hrp.Position
-				local edgeR = isMobT and 30 or (tonumber(getgenv().SB2TempestEdgeR) or 60)
+				-- v85: damage starts ~27 studs from the Tempest (3% every 0.05s), so pull in from 25.
+				local edgeR = isMobT and 25 or (tonumber(getgenv().SB2TempestEdgeR) or 60)
 				if midT then
 					local off = Vector3.new(hp.X - midT.X, 0, hp.Z - midT.Z)
 					local recent = 0
@@ -4764,7 +4922,7 @@ return function(env)
 						recent += 1
 					end
 					if off.Magnitude > edgeR and recent >= 2 and now - (st.edgeAt or 0) > 0.25 then
-						local tgt = midT + off.Unit * math.min(isMobT and 15 or 35, off.Magnitude)
+						local tgt = midT + off.Unit * math.min(isMobT and 12 or 35, off.Magnitude)
 						local stand = M.floorStandY(hrp, tgt.X, tgt.Z)
 						if stand then
 							getgenv().SB2LightningHoldGoal = nil
@@ -4908,8 +5066,8 @@ return function(env)
 				-- falls through to the move below
 			elseif not stand then
 				-- Parked off the map (Bob perch): come back over the arena first.
-				if getgenv().SB2BobEscapeActive ~= true and typeof(bobEscapeFlat) ~= 'Vector3'
-					and hrp.Position.Y < WD_LAVA_FLOOR_Y + 60
+				if getgenv().SB2BobEscapeActive ~= true and typeof(DF.bobEscapeFlat) ~= 'Vector3'
+					and hrp.Position.Y < DF.WD_LAVA_FLOOR_Y + 60
 				then
 					return false
 				end
@@ -4918,7 +5076,7 @@ return function(env)
 					return false
 				end
 				x, z = center.X, center.Z
-				stand = M.floorStandY(hrp, x, z) or (WD_LAVA_FLOOR_Y + humanoidHip(hrp) + hrp.Size.Y * 0.5)
+				stand = M.floorStandY(hrp, x, z) or (DF.WD_LAVA_FLOOR_Y + humanoidHip(hrp) + hrp.Size.Y * 0.5)
 			elseif hrp.Position.Y <= stand + 6 then
 				return false
 			end
@@ -4928,7 +5086,7 @@ return function(env)
 			getgenv().SB2LavaHoverY = nil
 			getgenv().SB2BobEscapeActive = false
 			getgenv().SB2BobHoldY = nil
-			bobEscapeFlat = nil
+			DF.bobEscapeFlat = nil
 			writeHeldCF(hrp, dest, nil, 0, true, true)
 			resetHold(dest)
 			getgenv().SB2DodgeLog(why or 'descend', nil, dest)
@@ -4943,9 +5101,9 @@ return function(env)
 		function M.bob(hrp, fresh)
 			getgenv().SB2DodgeAirAt = os.clock()
 			getgenv().SB2BobEscapeActive = true
-			getgenv().SB2BobHoldY = BOB_HOLD_Y
-			bobHoldY = BOB_HOLD_Y
-			bobLiftWarp(hrp, BOB_HOLD_Y, fresh)
+			getgenv().SB2BobHoldY = DF.BOB_HOLD_Y
+			DF.bobHoldY = DF.BOB_HOLD_Y
+			bobLiftWarp(hrp, DF.BOB_HOLD_Y, fresh)
 			local pin = getgenv().SB2DivePinPos
 			if typeof(pin) == 'Vector3' then
 				resetHold(pin)
@@ -5249,10 +5407,10 @@ return function(env)
 					return
 				end
 				-- Void, every frame: below -500 Roblox deletes your HumanoidRootPart (that is a death).
-				if hrp.Position.Y < WD_LAVA_FLOOR_Y - 60 then
+				if hrp.Position.Y < DF.WD_LAVA_FLOOR_Y - 60 then
 					local mid = waveDefenseRiftsCenterFlat()
 					if mid then
-						local safe = Vector3.new(mid.X, WD_LAVA_FLOOR_Y + 4, mid.Z)
+						local safe = Vector3.new(mid.X, DF.WD_LAVA_FLOOR_Y + 4, mid.Z)
 						local fellY = hrp.Position.Y
 						pcall(function()
 							hrp.AssemblyLinearVelocity = Vector3.zero
@@ -5732,6 +5890,11 @@ return function(env)
 			if getgenv().SB2DodgeHover160 == false then
 				return false
 			end
+			-- v84: the server kept snapping you back to the floor (Elite 2026-12-10, Default /
+			-- Floor 12 arenas): hover did nothing and ground dodging never ran. Ground mode for a bit.
+			if os.clock() < (tonumber(getgenv().SB2Hover160BlockedUntil) or 0) then
+				return false
+			end
 			if getgenv().SB2DiveFarmOn == true or getgenv().SB2DiveUnderMap == true then
 				return false
 			end
@@ -5799,7 +5962,7 @@ return function(env)
 			local dest = getgenv().SB2Hover160Pos
 			if typeof(dest) ~= 'Vector3' or now - (tonumber(getgenv().SB2Hover160At) or 0) > 1 then
 				-- Floor under the middle (looked up from just above it, not from up here).
-				local floorY = groundYAtPos(mid.X, WD_LAVA_FLOOR_Y + 40, mid.Z, hrp) or WD_LAVA_FLOOR_Y
+				local floorY = groundYAtPos(mid.X, DF.WD_LAVA_FLOOR_Y + 40, mid.Z, hrp) or DF.WD_LAVA_FLOOR_Y
 				local y = floorY + (tonumber(getgenv().SB2DodgeHoverAbove) or 160)
 				local fresh = typeof(dest) ~= 'Vector3'
 				dest = Vector3.new(mid.X, y, mid.Z)
@@ -5814,6 +5977,20 @@ return function(env)
 				end
 			end
 			getgenv().SB2DodgeAirAt = now
+			-- v84/v86: snapped back to the floor? Within 40 of the floor for 1s -> 15s of ground mode.
+			-- (v86: was "25 below the hover spot", but Lava hovers settle at Y161 vs 187 and tripped it.)
+			if hrp.Position.Y < dest.Y - (tonumber(getgenv().SB2DodgeHoverAbove) or 160) + 40 then
+				getgenv().SB2HoverLowSince = getgenv().SB2HoverLowSince or now
+				if now - getgenv().SB2HoverLowSince > 1 then
+					getgenv().SB2HoverLowSince = nil
+					getgenv().SB2Hover160BlockedUntil = now + 15
+					getgenv().SB2Hover160Pos = nil
+					getgenv().SB2DodgeLog('hover-blocked', ('stuck at Y%.0f, wanted Y%.0f: ground dodge 15s'):format(hrp.Position.Y, dest.Y), hrp.Position)
+					return false
+				end
+			else
+				getgenv().SB2HoverLowSince = nil
+			end
 			local orbOut = M.projectileEscape(hrp, now)
 			if orbOut then
 				dest = Vector3.new(orbOut.X, dest.Y, orbOut.Z)
@@ -5904,7 +6081,7 @@ return function(env)
 			getgenv().SB2DodgeAirAt = now
 			local mid = waveDefenseRiftsCenterFlat()
 			local x, z = mid and mid.X or hrp.Position.X, mid and mid.Z or hrp.Position.Z
-			local floorY = groundYAtPos(x, math.min(hrp.Position.Y, WD_LAVA_FLOOR_Y + 40) + 20, z, hrp) or WD_LAVA_FLOOR_Y
+			local floorY = groundYAtPos(x, math.min(hrp.Position.Y, DF.WD_LAVA_FLOOR_Y + 40) + 20, z, hrp) or DF.WD_LAVA_FLOOR_Y
 			local dest = getgenv().SB2AFD_roofClamp(Vector3.new(x, floorY + (tonumber(getgenv().SB2DodgeRubFinalAbove) or 340), z))
 			local fresh = typeof(getgenv().SB2RubFinalPos) ~= 'Vector3'
 			getgenv().SB2RubFinalPos = dest
@@ -5959,7 +6136,7 @@ return function(env)
 			-- parks over the arena center, right under his falling rocks (they hit the whole column,
 			-- 20% max HP each): it pulled you off his perch and you died at Y161 on Elite wave 12.
 			-- Bob's perch (high + 280 out) is the safe spot, so let the Bob path keep you there.
-			if os.clock() < (tonumber(bobSeenUntil) or 0) or getgenv().SB2BobEscapeActive == true then
+			if os.clock() < (tonumber(DF.bobSeenUntil) or 0) or getgenv().SB2BobEscapeActive == true then
 				if getgenv().SB2LowHpActive == true then
 					getgenv().SB2LowHpActive = false
 					getgenv().SB2LowHpPos = nil
@@ -5998,7 +6175,7 @@ return function(env)
 				local mid = waveDefenseRiftsCenterFlat()
 				local x, z = mid and mid.X or hrp.Position.X, mid and mid.Z or hrp.Position.Z
 				-- Measure the floor from just above it, not from wherever you are hovering.
-				local floorY = groundYAtPos(x, math.min(hrp.Position.Y, WD_LAVA_FLOOR_Y + 40) + 20, z, hrp) or (hrp.Position.Y - 3)
+				local floorY = groundYAtPos(x, math.min(hrp.Position.Y, DF.WD_LAVA_FLOOR_Y + 40) + 20, z, hrp) or (hrp.Position.Y - 3)
 				local top = floorY
 				local folder = workspace:FindFirstChild('Mobs')
 				if folder then
@@ -6150,8 +6327,8 @@ return function(env)
 			local body = humanoidHip(hrp) + hrp.Size.Y * 0.5
 			-- Floor under the orb, looked up from above the arena (from your own height it found
 			-- nothing once you were already under the map, and left you there).
-			local gy = groundYAtPos(orbPos.X, math.max(orbPos.Y + half + 20, WD_LAVA_FLOOR_Y + 40), orbPos.Z, hrp)
-			local floor = (gy or WD_LAVA_FLOOR_Y) + body
+			local gy = groundYAtPos(orbPos.X, math.max(orbPos.Y + half + 20, DF.WD_LAVA_FLOOR_Y + 40), orbPos.Z, hrp)
+			local floor = (gy or DF.WD_LAVA_FLOOR_Y) + body
 			local y = orbPos.Y - half - 2 - body
 			-- The orb's light sphere is ~50 studs tall: "just under it" is inside the floor.
 			-- Stand on the floor inside the light instead (never on top of it, never below).
@@ -6438,23 +6615,23 @@ return function(env)
 			if not lavaNow then
 				getgenv().SB2LavaEscapeActive = false
 				getgenv().SB2LavaHoverY = nil
-				if lavaClearAt == 0 then
-					lavaClearAt = nowPre
-				elseif nowPre - lavaClearAt >= 0.35 then
-					lavaFightY = nil
+				if DF.lavaClearAt == 0 then
+					DF.lavaClearAt = nowPre
+				elseif nowPre - DF.lavaClearAt >= 0.35 then
+					DF.lavaFightY = nil
 					getgenv().SB2LavaFightY = nil
-					if lavaStandY ~= nil and not findRubricatusMob() then
-						lavaStandY = nil
-						hoverGroundY = nil
+					if DF.lavaStandY ~= nil and not findRubricatusMob() then
+						DF.lavaStandY = nil
+						DF.hoverGroundY = nil
 					end
 				end
 			else
-				lavaClearAt = 0
+				DF.lavaClearAt = 0
 			end
 			local bossNow = bossHoverActive(nowPre)
 			if not bossNow then
-				bossClearanceHeld = nil
-				bossSeenUntil = 0
+				DF.bossClearanceHeld = nil
+				DF.bossSeenUntil = 0
 			end
 			local orbEarly = darknerOrbCenter()
 			local wendigoNow = refreshWendigo(nowPre)
@@ -6466,17 +6643,17 @@ return function(env)
 				local lastBob = tonumber(getgenv().SB2BobLastSeenAt) or -1e9
 				local bobAfter = tonumber(getgenv().SB2DodgeBobAfter) or 12
 				if not bobNow and nowPre - lastBob < bobAfter then
-					if bobSeenUntil < lastBob + bobAfter and not getgenv().SB2BobAfterLogged then
+					if DF.bobSeenUntil < lastBob + bobAfter and not getgenv().SB2BobAfterLogged then
 						getgenv().SB2BobAfterLogged = true
 						pcall(getgenv().SB2DodgeLog, 'bob-afterhold', ('staying up %.0fs after Bob'):format(bobAfter))
 					end
-					bobSeenUntil = math.max(bobSeenUntil, lastBob + bobAfter)
+					DF.bobSeenUntil = math.max(DF.bobSeenUntil, lastBob + bobAfter)
 				elseif bobNow then
 					getgenv().SB2BobAfterLogged = nil
 				end
 			end
 			if bobNow then
-				bobSeenUntil = nowPre + 1.5
+				DF.bobSeenUntil = nowPre + 1.5
 				getgenv().SB2BobLastSeenAt = nowPre
 			elseif nowPre - (tonumber(getgenv().SB2BobLastSeenAt) or -1e9) < 30
 				and nowPre - (tonumber(getgenv().SB2BobLeftoverScanAt) or 0) >= 0.25
@@ -6488,7 +6665,7 @@ return function(env)
 				for _, ch in ipairs(workspace:GetChildren()) do
 					local n = ch.Name
 					if n == 'Circle' or n == 'EffectHitbox' or n == 'ImpactProjectile' or n == 'Gas' then
-						bobSeenUntil = math.max(bobSeenUntil, nowPre + 1.5)
+						DF.bobSeenUntil = math.max(DF.bobSeenUntil, nowPre + 1.5)
 						break
 					end
 				end
@@ -6514,10 +6691,10 @@ return function(env)
 						getgenv().SB2DodgeLog('fling-stop', ('speed %.0f'):format(v.Magnitude), hrp.Position)
 					end
 				end
-				if workspace:FindFirstChild('WaveDefenseStuff') and hrp.Position.Y < WD_LAVA_FLOOR_Y - 60 then
+				if workspace:FindFirstChild('WaveDefenseStuff') and hrp.Position.Y < DF.WD_LAVA_FLOOR_Y - 60 then
 					local mid = waveDefenseRiftsCenterFlat()
 					if mid then
-						local safe = Vector3.new(mid.X, WD_LAVA_FLOOR_Y + 4, mid.Z)
+						local safe = Vector3.new(mid.X, DF.WD_LAVA_FLOOR_Y + 4, mid.Z)
 						local fellY = hrp.Position.Y
 						hrp.AssemblyLinearVelocity = Vector3.zero
 						writeHeldCF(hrp, safe, nil, 0, true, true)
@@ -6625,7 +6802,7 @@ return function(env)
 					rubNukePending = true
 				end
 			end
-			if rubNukePending and not findRubricatusMob() and typeof(lastRubricatusFlat) == 'Vector3' then
+			if rubNukePending and not findRubricatusMob() and typeof(DF.lastRubricatusFlat) == 'Vector3' then
 				local fy = rubricatusFightY(hrp)
 				rubricatusInCoverWindow(nowPre, hrp.Position)
 				local cover = rubricatusPillarCoverGoal(hrp.Position, fy, nil)
@@ -6698,22 +6875,22 @@ return function(env)
 			-- Floor dodge only. Lava is the one fight that stays in the air.
 			-- Rubricatus stays on the floor (dodge + pillar cover). His red parts are
 			-- not the lava wave. Elite flies only for the 90s after he dies.
-			local bobAir = nowPre < bobSeenUntil
+			local bobAir = nowPre < DF.bobSeenUntil
 			if not bobAir then
 				getgenv().SB2BobEscapeActive = false
 				getgenv().SB2BobHoldY = nil
-				bobHoldY = nil
-				bobEscapeFlat = nil
+				DF.bobHoldY = nil
+				DF.bobEscapeFlat = nil
 			end
 			local rubMob = findRubricatusMob()
 			if rubMob then
-				rubricatusSeenUntil = nowPre + RUBRICATUS_LEFTOVER_GRACE
+				DF.rubricatusSeenUntil = nowPre + DF.RUBRICATUS_LEFTOVER_GRACE
 				local bossFlat = rubricatusBossFlat(rubMob)
 				if bossFlat then
-					lastRubricatusFlat = bossFlat
+					DF.lastRubricatusFlat = bossFlat
 				end
 			end
-			local rubGrace = nowPre < rubricatusSeenUntil
+			local rubGrace = nowPre < DF.rubricatusSeenUntil
 			local modeName = workspace:GetAttribute('WaveDefenseMode')
 			local rubEliteDead = rubGrace and not rubMob
 				and type(modeName) == 'string' and string.lower(modeName) == 'elite'
@@ -6724,7 +6901,7 @@ return function(env)
 			end
 			if rubEliteDead then
 				local center = waveDefenseRiftsCenterFlat()
-				local holdY = WD_LAVA_FLOOR_Y + (tonumber(getgenv().SB2DodgeRubFinalAbove) or 340)
+				local holdY = DF.WD_LAVA_FLOOR_Y + (tonumber(getgenv().SB2DodgeRubFinalAbove) or 340)
 				local x = center and center.X or hrp.Position.X
 				local z = center and center.Z or hrp.Position.Z
 				getgenv().SB2RubricatusSurviveActive = true
@@ -6746,7 +6923,7 @@ return function(env)
 					local dir = Vector3.new(c.X - from.X, 0, c.Z - from.Z)
 					dir = dir.Magnitude > 0.5 and dir.Unit or Vector3.new(1, 0, 0)
 					local ex, ez = from.X + dir.X * 14, from.Z + dir.Z * 14
-					local stand = getgenv().SB2DodgeModes.floorStandY(hrp, ex, ez) or (WD_LAVA_FLOOR_Y + 3)
+					local stand = getgenv().SB2DodgeModes.floorStandY(hrp, ex, ez) or (DF.WD_LAVA_FLOOR_Y + 3)
 					writeHeldCF(hrp, Vector3.new(ex, stand, ez), nil, 0, true, true)
 					getgenv().SB2DodgeLog('rub-cover-exit', nil, Vector3.new(ex, stand, ez))
 					lastStep = nowPre
@@ -6864,7 +7041,7 @@ return function(env)
 			if lavaNow then
 				getgenv().SB2DodgeAirAt = nowPre
 				local hold = resolveLavaFightY(hrp, groundYAt(hrp))
-				lavaFightY = hold
+				DF.lavaFightY = hold
 				getgenv().SB2LavaEscapeActive = true
 				getgenv().SB2LavaFightY = hold
 				getgenv().SB2LavaHoverY = hold
@@ -6936,10 +7113,10 @@ return function(env)
 	-- Auto-on: the dodge turns itself on whenever only whitelisted players are in the server
 	-- (the whitelist rule still switches it off when someone else joins). Turning it off
 	-- yourself is remembered in PlayerTools/autododge and stops the auto-on.
-	local AUTO_DODGE_PATH = getgenv().SB2AcctPath('PlayerTools/autododge')
+	DF.AUTO_DODGE_PATH = getgenv().SB2AcctPath('PlayerTools/autododge')
 	local function autoDodgeWanted()
 		local ok, body = pcall(function()
-			return isfile(AUTO_DODGE_PATH) and readfile(AUTO_DODGE_PATH) or nil
+			return isfile(DF.AUTO_DODGE_PATH) and readfile(DF.AUTO_DODGE_PATH) or nil
 		end)
 		if ok and type(body) == 'string' then
 			return (body:lower():gsub('%s+', '')) ~= 'false'
@@ -6954,10 +7131,10 @@ return function(env)
 		if getgenv().SB2ConfigLoading == true or getgenv().SB2DodgeAutoSetting == true then
 			return
 		end
-		pcall(writefile, AUTO_DODGE_PATH, value and 'true' or 'false')
+		pcall(writefile, DF.AUTO_DODGE_PATH, value and 'true' or 'false')
 	end
-	local existing = type(Toggles) == 'table' and Toggles.AutoFloorDodge
-	if not existing then
+	DF.existing = type(Toggles) == 'table' and Toggles.AutoFloorDodge
+	if not DF.existing then
 		CombatBox:AddToggle('AutoFloorDodge', {
 			Text = 'Auto dodge floor circles',
 			Default = false,
@@ -6979,7 +7156,7 @@ return function(env)
 			startAutoFloorDodgeLoop()
 		end)
 	end
-	if getgenv()._SB2ReloadStartDodge == true or (existing and existing.Value == true) or isToggleOn('AutoFloorDodge') then
+	if getgenv()._SB2ReloadStartDodge == true or (DF.existing and DF.existing.Value == true) or isToggleOn('AutoFloorDodge') then
 		startAutoFloorDodgeLoop()
 	end
 	-- Auto-on watcher (one per load; a reload replaces it).
@@ -7105,7 +7282,7 @@ return function(env)
 						tag = (' DMG-%d'):format(math.floor(lastHp - hp))
 					end
 					lastHp = hp
-					local cover = rubricatusCoverPart
+					local cover = DF.rubricatusCoverPart
 					local entry = cover and cover.Parent and rubricatusCoverShape(cover)
 					local coverFlat = entry and entry.flat
 					local myFlat = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
