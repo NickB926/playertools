@@ -1698,6 +1698,9 @@ return function(env)
 	end
 
 	local function inWdDodgeContext()
+		if tonumber(game.PlaceId) == 90146846345660 then
+			return false -- never in Spooky Dungeon (user request)
+		end
 		if workspace:FindFirstChild('WaveDefenseStuff') then
 			return true
 		end

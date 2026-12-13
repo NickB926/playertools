@@ -725,6 +725,25 @@ do
 	if type(isfile) == 'function' then
 		local ok, is = pcall(isfile, 'PlayerTools/_no_whitelist')
 		on = ok and is == true
+		-- Per account on a shared install: PlayerTools/_no_whitelist_accounts.txt (one UserId or
+		-- username per line; local only, never published). Lets one alt run "lite" beside the others.
+		if not on and type(readfile) == 'function' then
+			local okA, isA = pcall(isfile, 'PlayerTools/_no_whitelist_accounts.txt')
+			if okA and isA then
+				local okR, body = pcall(readfile, 'PlayerTools/_no_whitelist_accounts.txt')
+				local lp = PlayersService.LocalPlayer
+				if okR and type(body) == 'string' and lp then
+					local myId, myName = tostring(lp.UserId), string.lower(lp.Name)
+					for line in body:gmatch('[^\r\n]+') do
+						local v = string.lower((line:gsub('%-%-.*$', ''):gsub('^%s+', ''):gsub('%s+$', '')))
+						if v ~= '' and (v == myId or v == myName) then
+							on = true
+							break
+						end
+					end
+				end
+			end
+		end
 	end
 	getgenv().SB2NoWhitelist = on
 end
@@ -15426,7 +15445,8 @@ local ok, err = pcall(function()
 					or workspace:GetAttribute('WaveDefenseEnvironment') ~= nil
 			end
 			while getgenv()[CONFIG.GenvKey] and getgenv().SB2PlayerToolsGen == CONFIG.InstanceGen do
-				local want = isToggleOn('AutoFloorDodge') and inWaveDefense()
+				-- Never in Spooky Dungeon (user request), whatever the toggle says.
+				local want = isToggleOn('AutoFloorDodge') and inWaveDefense() and game.PlaceId ~= 90146846345660
 				getgenv().SB2FloorDodgeWdOnly = true
 				if not want and getgenv().SB2AutoFloorDodgeOn == true then
 					getgenv().SB2AutoFloorDodgeOn = false
