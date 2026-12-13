@@ -166,8 +166,12 @@ do
 		end
 	end
 	-- Lite build (PlayerTools/_no_whitelist): no whitelist, no pausing, no kicking.
+	-- Only ever turn it ON here: PlayerTools_Obsidian also sets it from the per-account list
+	-- (_no_whitelist_accounts.txt), and overwriting it with false re-enabled every stranger check.
 	local okNoWl, isNoWl = pcall(isfile, 'PlayerTools/_no_whitelist')
-	G.SB2NoWhitelist = okNoWl and isNoWl == true
+	if okNoWl and isNoWl == true then
+		G.SB2NoWhitelist = true
+	end
 	task.spawn(function()
 		if G.SB2NoWhitelist then
 			return
@@ -1239,6 +1243,9 @@ local function tick()
 			or 'Whitelist: only whitelisted players here')
 	end
 	local dodge = Library.Toggles.AutoFloorDodge
+	if not strangersHere and G.SB2StrangerCombatLock == true and not was then
+		G.SB2StrangerCombatLock = false -- stale lock from an earlier load (e.g. before lite was on)
+	end
 	if strangersHere and not was then
 		G.SB2StrangerCombatLock = true
 		if type(dodge) == 'table' and dodge.Value == true then

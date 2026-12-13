@@ -34359,6 +34359,18 @@ local ok, err = pcall(function()
 		end
 	end)
 
+	-- Spooky Dungeon log (PlayerTools/SpookyLog.lua): runs, mobs, drops, bags per run, every reward.
+	pcall(function()
+		if game.PlaceId == 90146846345660 and type(isfile) == 'function' and isfile('PlayerTools/SpookyLog.lua') then
+			local fn, err = (loadstring or load)(readfile('PlayerTools/SpookyLog.lua'), '=SpookyLog')
+			if fn then
+				fn()
+			else
+				warn('[SpookyLog] compile failed: ' .. tostring(err))
+			end
+		end
+	end)
+
 	-- Angel's Grace wings (PlayerTools/HideAngelWings.lua): always hidden on your character.
 	pcall(function()
 		if type(isfile) == 'function' and isfile('PlayerTools/HideAngelWings.lua') then

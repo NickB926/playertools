@@ -119,11 +119,28 @@ local function healthOf(m)
 	local e = m:FindFirstChild('Entity')
 	return e and e:FindFirstChild('Health')
 end
+-- Hit-based mobs (Spooky Dungeon etc.): Health stays full, Entity.HitLives counts hits left.
+local function hitLivesOf(m)
+	local e = m:FindFirstChild('Entity')
+	local hl = e and e:FindFirstChild('HitLives')
+	if hl and hl:IsA('IntConstrainedValue') and (tonumber(hl.MaxValue) or 0) > 0 then
+		return hl
+	end
+	return nil
+end
 local current
 local myLast = setmetatable({}, { __mode = 'k' }) -- mob -> { value, at }
+local hitLast = setmetatable({}, { __mode = 'k' }) -- hit mob -> { value, at }
 local function liveMob(m)
 	local h = healthOf(m)
-	return h and h.Value > 0 and m:GetAttribute('Died') ~= true and h
+	if not h or h.Value <= 0 or m:GetAttribute('Died') == true then
+		return nil
+	end
+	local hl = hitLivesOf(m)
+	if hl and hl.Value <= 0 then
+		return nil
+	end
+	return h
 end
 local function pickMob(root)
 	local mobs = workspace:FindFirstChild('Mobs')
@@ -141,6 +158,21 @@ local function pickMob(root)
 				boss, dBoss = m, d
 			end
 			local mine = h:FindFirstChild(LP.Name)
+			local hl = not mine and hitLivesOf(m)
+			if hl then
+				-- no per-player damage record on hit mobs: a drop in hits left counts as "being fought"
+				local rec = hitLast[m]
+				local v = tonumber(hl.Value) or 0
+				if not rec then
+					rec = { value = v, at = -math.huge }
+					hitLast[m] = rec
+				elseif v < rec.value then
+					rec.value, rec.at = v, now
+				end
+				if d < 400 and now - rec.at < 4 and (not hpHit or hl.MaxValue > hpHit) then
+					bestHit, hpHit = m, hl.MaxValue
+				end
+			end
 			if mine then
 				local rec = myLast[m]
 				local v = tonumber(mine.Value) or 0
@@ -275,7 +307,12 @@ track(RunService.Heartbeat:Connect(function()
 	local now = os.clock()
 	nameRow.Text = mob.Name
 	nameRow.TextColor3 = GREY
-	hpRow.Text = ('HP %s / %s  (%.1f%%)'):format(short(h.Value), short(h.MaxValue), h.MaxValue > 0 and h.Value / h.MaxValue * 100 or 0)
+	local hl = hitLivesOf(mob)
+	if hl then
+		hpRow.Text = ('HITS %d / %d  (%.0f%%)'):format(hl.Value, hl.MaxValue, hl.Value / hl.MaxValue * 100)
+	else
+		hpRow.Text = ('HP %s / %s  (%.1f%%)'):format(short(h.Value), short(h.MaxValue), h.MaxValue > 0 and h.Value / h.MaxValue * 100 or 0)
+	end
 
 	local i = infoOf(mob)
 	local frozenBy, frozenLeft = nil, -1
