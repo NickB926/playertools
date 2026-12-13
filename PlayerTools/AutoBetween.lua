@@ -165,7 +165,13 @@ do
 			pending[string.lower(token)] = true
 		end
 	end
+	-- Lite build (PlayerTools/_no_whitelist): no whitelist, no pausing, no kicking.
+	local okNoWl, isNoWl = pcall(isfile, 'PlayerTools/_no_whitelist')
+	G.SB2NoWhitelist = okNoWl and isNoWl == true
 	task.spawn(function()
+		if G.SB2NoWhitelist then
+			return
+		end
 		local ok, body = pcall(readfile, 'PlayerTools/whitelist.txt')
 		if not ok or type(body) ~= 'string' then
 			return
@@ -190,6 +196,9 @@ do
 	end))
 	function listStrangers()
 		local out = {}
+		if G.SB2NoWhitelist then
+			return out
+		end
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if not isOwnAlt(plr) then
 				out[#out + 1] = plr
@@ -1263,7 +1272,7 @@ local function tick()
 	local running = inRun()
 
 	-- Host: kick anyone in the party who is not on the whitelist.
-	if state and state.leader then
+	if state and state.leader and not G.SB2NoWhitelist then -- lite build: never kicks
 		pcall(function()
 			local party = ReplicatedStorage.LobbyParties:FindFirstChild(tostring(LocalPlayer:GetAttribute('PartyID')))
 			if not party then

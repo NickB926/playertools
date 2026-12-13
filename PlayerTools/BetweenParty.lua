@@ -2322,7 +2322,7 @@ return function(env)
 					-- Host: kick anyone in the party who is not on the whitelist (same as AutoBetween).
 					local isWl = getgenv().SB2IsOwnAlt
 					local stK = readBetweenPartyState()
-					if stK and stK.leader and type(isWl) == 'function' then
+					if stK and stK.leader and type(isWl) == 'function' and getgenv().SB2NoWhitelist ~= true then -- lite build: never kicks
 						pcall(function()
 							local party = ReplicatedStorage.LobbyParties:FindFirstChild(tostring(LocalPlayer:GetAttribute('PartyID')))
 							if not party then

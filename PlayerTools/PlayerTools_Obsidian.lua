@@ -717,6 +717,18 @@ getgenv().SB2AddOwnAltUserId = addOwnAltUserId
 
 local PlayersService = game:GetService('Players')
 
+-- Lite build (playertools-lite ships PlayerTools/_no_whitelist): no whitelist at all.
+-- Features never pause for other players and nobody is kicked from parties; only
+-- you count as "yours" (so AutoBlock still blocks everyone else).
+do
+	local on = false
+	if type(isfile) == 'function' then
+		local ok, is = pcall(isfile, 'PlayerTools/_no_whitelist')
+		on = ok and is == true
+	end
+	getgenv().SB2NoWhitelist = on
+end
+
 -- Local extras: PlayerTools/whitelist.txt (one username or UserId per line).
 -- Not shipped in updates, so friends can keep their own list.
 local pendingWhitelistNames = getgenv().SB2WhitelistPendingNames
@@ -834,7 +846,9 @@ local function loadLocalWhitelistFile()
 	end
 	warn(('[PlayerTools] whitelist %s added=%d pending=%d'):format(tostring(usedPath), added, pending))
 end
-pcall(loadLocalWhitelistFile)
+if getgenv().SB2NoWhitelist ~= true then
+	pcall(loadLocalWhitelistFile)
+end
 getgenv().SB2ReloadWhitelistFile = loadLocalWhitelistFile
 
 pcall(function()
@@ -862,6 +876,9 @@ pcall(function()
 end)
 
 local function listStrangerPlayers()
+	if getgenv().SB2NoWhitelist == true then
+		return {} -- lite build: nobody makes features pause
+	end
 	local lp = PlayersService.LocalPlayer
 	local out = {}
 	for _, plr in ipairs(PlayersService:GetPlayers()) do
@@ -34417,6 +34434,9 @@ local ok, err = pcall(function()
 	-- Whitelist adder: type usernames (or UserIds), press Add. Saves to PlayerTools/whitelist.txt
 	-- (same "# name" + UserId format) and whitelists them live, no reload needed.
 	;(function()
+		if getgenv().SB2NoWhitelist == true then
+			return -- lite build: no whitelist box
+		end
 		local WlBox = PT.HomeTab:AddRightGroupbox('Whitelist')
 		WlBox:AddInput('WhitelistAddName', {
 			Text = 'Add to whitelist',
