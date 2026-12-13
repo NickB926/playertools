@@ -10235,6 +10235,23 @@ local ok, err = pcall(function()
 					end
 				end)
 			end
+			-- PlayerTools/FreezeTimers.lua: the panel above the mob you're fighting (HP, frozen,
+			-- WB/EF cooldowns). FreezeTimers reads SB2FreezeTimersOn every frame.
+			DisplayBox:AddToggle('FreezeTimersPanel', {
+				Text = 'Mob panel overhead (HP / freeze)',
+				Default = true,
+				Tooltip = 'The panel above the mob you are fighting: HP, FROZEN countdown and Water Blast / Everfrost Strike cooldowns.',
+			}):OnChanged(function(on)
+				getgenv().SB2FreezeTimersOn = on == true
+				if not on then
+					pcall(function()
+						local gui = game:GetService('Players').LocalPlayer.PlayerGui:FindFirstChild('SB2FreezeTimers')
+						if gui then
+							gui.Enabled = false
+						end
+					end)
+				end
+			end)
 			-- PlayerTools/ChatStickBottom.lua
 			moduleToggle('ChatStickBottom', 'ChatStickBottom.lua', 'SB2ChatStickBottom', {
 				Text = 'Chat stays at bottom',
