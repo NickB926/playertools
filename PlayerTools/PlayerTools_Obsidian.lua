@@ -22521,7 +22521,7 @@ local ok, err = pcall(function()
 			SpookyBox:AddSlider('SpookyFloatHeight', {
 				Text = 'Height above mobs',
 				Default = 150,
-				Min = 20,
+				Min = 1,
 				Max = 300,
 				Rounding = 0,
 				Tooltip = 'Studs above the mob group.',
