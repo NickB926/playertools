@@ -1,5 +1,5 @@
 --[[
-	PlayerTools/StaminaWatch.lua  (stamina-watch-v3)
+	PlayerTools/StaminaWatch.lua  (stamina-watch-v4)
 
 	Shows a stamina bar + number over every player's head, and flags other players who roll
 	or sprint without spending stamina.
@@ -18,7 +18,7 @@
 	  getgenv().SB2StaminaWatch.report()        -- print every tracked player's counts
 	  getgenv().SB2StaminaWatch.flagged         -- { [name] = reason }
 ]]
-local VERSION = 'stamina-watch-v3'
+local VERSION = 'stamina-watch-v4'
 local G = getgenv()
 local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
@@ -65,6 +65,24 @@ local function staminaOf(char)
 	end
 	return nil
 end
+
+-- SB2 keeps real health in Entity.Health; the Humanoid's health stays up when a player dies,
+-- and the dead body gets flung around (which looked like rolls that cost no stamina).
+local function aliveOf(char, hum)
+	local e = char and char:FindFirstChild('Entity')
+	local h = e and e:FindFirstChild('Health')
+	if h then
+		local ok, v = pcall(function()
+			return h.Value
+		end)
+		if ok and type(v) == 'number' then
+			return v > 0
+		end
+	end
+	return hum ~= nil and hum.Health > 0
+end
+
+local SETTLE = 3 -- seconds to ignore a player after they spawn, respawn or get revived
 
 local function sprintOn(char)
 	for _, footName in ipairs({ 'RightFoot', 'LeftFoot' }) do
@@ -214,8 +232,18 @@ local function step()
 		if p ~= LP then
 			local hrp = char and char:FindFirstChild('HumanoidRootPart')
 			local hum = char and char:FindFirstChildOfClass('Humanoid')
-			if hrp and hum and stam and hum.Health > 0 then
-				local st = statsFor(p)
+			local st = statsFor(p)
+			local alive = hrp and hum and stam and aliveOf(char, hum)
+			-- New body or back from dead: start over, and wait SETTLE seconds before judging.
+			if not alive or st.char ~= char then
+				st.char = char
+				st.hist, st.pending = {}, {}
+				st.inBurst, st.sprintStart = true, nil -- a roll must start from slow after this
+				st.settleUntil = now + SETTLE
+			end
+			if alive and now < st.settleUntil then
+				table.insert(st.hist, { now, stam.Value })
+			elseif alive then
 				local val = stam.Value
 				table.insert(st.hist, { now, val })
 				while st.hist[1] and now - st.hist[1][1] > 4 do

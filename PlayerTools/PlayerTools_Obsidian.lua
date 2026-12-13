@@ -913,6 +913,27 @@ local function otherPlayersPresent()
 end
 getgenv().SB2OtherPlayersPresent = otherPlayersPresent
 getgenv().SB2ListStrangerPlayers = listStrangerPlayers
+
+-- Join user leaves a note (per account: every account shares this folder) so the next
+-- server knows you came to visit someone, not to farm. Read once, then removed.
+local function joinedUserNotePath()
+	return 'PlayerTools/_joined_user_' .. tostring(PlayersService.LocalPlayer.UserId) .. '.txt'
+end
+getgenv().SB2MarkJoinedUser = function()
+	if type(writefile) == 'function' then
+		pcall(writefile, joinedUserNotePath(), tostring(os.time()))
+	end
+end
+getgenv().SB2JoinedUserRecently = function()
+	local p = joinedUserNotePath()
+	if not (type(isfile) == 'function' and isfile(p)) then
+		return false
+	end
+	local ok, t = pcall(readfile, p)
+	pcall(delfile, p)
+	t = ok and tonumber(t)
+	return t ~= nil and os.time() - t <= 180
+end
 -- Legacy name map kept empty for older plugins that still read SB2OwnAltNames.
 getgenv().SB2OwnAltNames = getgenv().SB2OwnAltNames or {}
 
@@ -8188,10 +8209,44 @@ local ok, err = pcall(function()
 				Library:Notify('Your character is not loaded', 3)
 				return
 			end
-			-- Land just behind them, facing the same way.
-			local cf = root.CFrame * CFrame.new(0, 0, 4)
+			-- Land just behind them, facing the same way, standing on whatever ground is there.
+			-- (Using their height as-is sank you into slopes and stairs behind them, and the
+			-- game pushed you out underneath the floor.)
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			params.IgnoreWater = true
+			local ignore = { me, char }
+			if workspace:FindFirstChild('Characters') then
+				table.insert(ignore, workspace.Characters)
+			end
+			if workspace:FindFirstChild('CharacterItems') then
+				table.insert(ignore, workspace.CharacterItems)
+			end
+			if workspace:FindFirstChild('Mobs') then
+				table.insert(ignore, workspace.Mobs)
+			end
+			params.FilterDescendantsInstances = ignore
+			local function groundBelow(pos)
+				local hit = workspace:Raycast(pos + Vector3.new(0, 8, 0), Vector3.new(0, -40, 0), params)
+				return hit and hit.Position or nil
+			end
+			-- How high their root sits above their own floor (fallback: a normal standing height).
+			local theirFloor = groundBelow(root.Position)
+			local standHeight = theirFloor and math.clamp(root.Position.Y - theirFloor.Y, 2.5, 6) or 3
+			local cf = root.CFrame
+			local behind = root.CFrame * CFrame.new(0, 0, 4)
+			local floor = groundBelow(behind.Position)
+			if floor and math.abs(floor.Y - (theirFloor or floor).Y) <= 6 then
+				cf = CFrame.new(floor + Vector3.new(0, standHeight + 0.5, 0)) * root.CFrame.Rotation
+			elseif theirFloor then
+				cf = CFrame.new(Vector3.new(root.Position.X, theirFloor.Y + standHeight + 0.5, root.Position.Z)) * root.CFrame.Rotation
+			end
 			getgenv().SB2AnchorHoldUntil = 0
-			if type(getgenv().SB2MoveCharacter) == 'function' then
+			-- Pin straight there. (SB2MoveCharacter only slides you sideways at your own
+			-- height while you're jumping or falling, so a mid-fall teleport missed.)
+			if type(getgenv().SB2PinTeleportCFrame) == 'function' then
+				pcall(getgenv().SB2PinTeleportCFrame, cf, 0.7)
+			elseif type(getgenv().SB2MoveCharacter) == 'function' then
 				pcall(getgenv().SB2MoveCharacter, cf, 0.7)
 			else
 				me:PivotTo(cf)
@@ -9303,6 +9358,7 @@ local ok, err = pcall(function()
 			end
 
 			Library:Notify('Looking up ' .. tostring(displayName) .. '…')
+			pcall(getgenv().SB2MarkJoinedUser)
 			local placeId, jobId, tpErr = lookupViaTeleportService(userId)
 			local lookErr = tpErr
 			local presenceType = nil
@@ -9454,6 +9510,7 @@ local ok, err = pcall(function()
 				Library:Notify('Admin join: game Event remote not found', 8, true)
 				return
 			end
+			pcall(getgenv().SB2MarkJoinedUser)
 			local ok, err = pcall(function()
 				ev:FireServer('NewAdministrator', { 'RunCommand', 'JoinUser;' .. name })
 			end)
@@ -15643,10 +15700,20 @@ local ok, err = pcall(function()
 		task.spawn(function()
 			local BETWEEN = 78945654064532
 			if game.PlaceId ~= BETWEEN then
+				-- clear a Join user note meant for this server, so it can't carry into a later Between run
+				pcall(getgenv().SB2JoinedUserRecently)
 				return
 			end
 			local bootAt = os.clock()
 			local userOff, lastVal, ourSetAt = {}, {}, {}
+			-- Got here with Join user (note written in the last 3 minutes): you're visiting someone,
+			-- not farming, so leave Auto floor dodge as it is for this server.
+			if type(getgenv().SB2JoinedUserRecently) == 'function' and getgenv().SB2JoinedUserRecently() then
+				userOff.AutoFloorDodge = true
+				pcall(function()
+					Library:Notify('Joined a player: Auto floor dodge not switched on automatically here', 5)
+				end)
+			end
 			local resumeTries, lastResumeAt = 0, -1e9
 			while getgenv()[CONFIG.GenvKey] and getgenv().SB2PlayerToolsGen == CONFIG.InstanceGen do
 				task.wait(2)
