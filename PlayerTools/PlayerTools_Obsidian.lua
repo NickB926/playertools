@@ -10500,6 +10500,53 @@ local ok, err = pcall(function()
 				Default = true,
 				Tooltip = 'Shows a stamina bar and number over every player\'s head. If someone keeps rolling or sprinting without their stamina dropping (or at 0 stamina), you get a notification and a red NO STAMINA USE line under their bar.',
 			})
+			-- PlayerTools/Tracers.iy: lines, distance and chams on other players. Same switch as
+			-- the TR button on the dock; this toggle follows it when TR or ;tracers is used.
+			do
+				local function tracersOn()
+					local s = getgenv().SB2Tracers
+					return type(s) == 'table' and s.enabled == true
+				end
+				local function tracersSet()
+					local fn = getgenv().SB2TracersSetEnabled
+					if type(fn) ~= 'function' and type(isfile) == 'function' and isfile('PlayerTools/Tracers.iy') then
+						pcall(function()
+							local f = (loadstring or load)(readfile('PlayerTools/Tracers.iy'), '=Tracers.iy')
+							if f then
+								f()
+							end
+						end)
+						fn = getgenv().SB2TracersSetEnabled
+					end
+					return type(fn) == 'function' and fn or nil
+				end
+				DisplayBox:AddToggle('TracersToggle', {
+					Text = 'Tracers (lines + chams on players)',
+					Default = tracersOn(),
+					Tooltip = 'Draws a line and stud distance from every other player to you and highlights them through walls. Colors: red normal, green PvP on, purple staff, gold kill requirement met, white whitelisted. Same as the TR button on the dock.',
+				}):OnChanged(function(on)
+					on = on == true
+					if tracersOn() == on then
+						return
+					end
+					local fn = tracersSet()
+					if fn then
+						pcall(fn, on)
+					elseif on then
+						Library:Notify('Tracers.iy not found in PlayerTools.', 4)
+					end
+				end)
+				-- keep the toggle in step with the TR button and ;tracers commands
+				task.spawn(function()
+					while Toggles.TracersToggle and not Library.Unloaded do
+						local want = tracersOn()
+						if Toggles.TracersToggle.Value ~= want and type(getgenv().SB2TracersSetEnabled) == 'function' then
+							Toggles.TracersToggle:SetValue(want)
+						end
+						task.wait(0.5)
+					end
+				end)
+			end
 			-- PlayerTools/EmpressWings.lua + EmpressWings.rbxmx (NickB926 only: the wings file is local)
 			if game:GetService('Players').LocalPlayer.Name == 'NickB926' then
 				moduleToggle('EmpressWings', 'EmpressWings.lua', 'SB2EmpressWings', {
