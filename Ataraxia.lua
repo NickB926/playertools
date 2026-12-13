@@ -25,6 +25,32 @@ local okBoot, bootErr = xpcall(function()
 	g.SB2ForceFullReload = true
 	g.SB2PlayerToolsManualUnload = nil
 
+	local LOADER_FEED = 'https://raw.githubusercontent.com/NickB926/playertools/main'
+	-- Full load string on a shared install: undo an earlier Lite load on this account
+	-- (PlayerTools/_no_whitelist_accounts.txt), so the whitelist works again. Last load string wins.
+	if not tostring(LOADER_FEED):find('playertools%-lite') and type(isfile) == 'function' and isfile('PlayerTools/_no_whitelist_accounts.txt') then
+		pcall(function()
+			local Players = game:GetService('Players')
+			local lp = Players.LocalPlayer or Players:GetPropertyChangedSignal('LocalPlayer'):Wait()
+			local listPath = 'PlayerTools/_no_whitelist_accounts.txt'
+			local kept, removed = {}, false
+			for line in tostring(readfile(listPath)):gmatch('[^\r\n]+') do
+				local v = line:gsub('%-%-.*$', ''):gsub('%s', ''):lower()
+				if v == tostring(lp.UserId) or v == lp.Name:lower() then
+					removed = true
+				else
+					table.insert(kept, line)
+				end
+			end
+			if removed then
+				writefile(listPath, #kept > 0 and (table.concat(kept, '\n') .. '\n') or '')
+				getgenv().SB2NoWhitelist = false
+				warn('[PlayerTools] full load: whitelist back on for ' .. lp.Name .. ' (removed from the Lite list)')
+			end
+		end)
+	end
+
+
 	-- Preview chrome
 	if g._AtaraxiaUnload then
 		pcall(g._AtaraxiaUnload)

@@ -8137,6 +8137,70 @@ local ok, err = pcall(function()
 		end
 	end)
 
+	-- Teleport to the selected player. Double-click to confirm: the first click arms it
+	-- for 3s (button text changes), a second click within that time teleports.
+	do
+		local TP_TEXT = 'Teleport to player'
+		local armedFor, armedAt = nil, 0
+		local tpBtn
+		local function setTpText(t)
+			pcall(function()
+				if type(tpBtn) == 'table' and type(tpBtn.SetText) == 'function' then
+					tpBtn:SetText(t)
+				elseif typeof(tpBtn) == 'Instance' and tpBtn:IsA('TextButton') then
+					tpBtn.Text = t
+				end
+			end)
+		end
+		tpBtn = PT.PlayersBox:AddButton(TP_TEXT, function()
+			local name = PT.getSelectedProfileName()
+				or PT.resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
+			if not name then
+				Library:Notify('Select a player first')
+				return
+			end
+			local now = os.clock()
+			if armedFor ~= name or now - armedAt > 3 then
+				armedFor, armedAt = name, now
+				setTpText('Click again: teleport to ' .. name)
+				Library:Notify('Click again within 3s to teleport to ' .. name, 3)
+				task.delay(3.1, function()
+					if armedAt == now then
+						armedFor = nil
+						setTpText(TP_TEXT)
+					end
+				end)
+				return
+			end
+			armedFor, armedAt = nil, 0
+			setTpText(TP_TEXT)
+			local target = PlayersService:FindFirstChild(name)
+			local char = (target and target.Character)
+				or (workspace:FindFirstChild('Characters') and workspace.Characters:FindFirstChild(name))
+			local root = char and (char:FindFirstChild('HumanoidRootPart') or char.PrimaryPart)
+			if not root then
+				Library:Notify(name .. ' is not in this server (or not loaded nearby)', 4)
+				return
+			end
+			local me = PlayersService.LocalPlayer.Character
+			local myRoot = me and me:FindFirstChild('HumanoidRootPart')
+			if not myRoot then
+				Library:Notify('Your character is not loaded', 3)
+				return
+			end
+			-- Land just behind them, facing the same way.
+			local cf = root.CFrame * CFrame.new(0, 0, 4)
+			getgenv().SB2AnchorHoldUntil = 0
+			if type(getgenv().SB2MoveCharacter) == 'function' then
+				pcall(getgenv().SB2MoveCharacter, cf, 0.7)
+			else
+				me:PivotTo(cf)
+				myRoot.AssemblyLinearVelocity = Vector3.zero
+			end
+			Library:Notify('Teleported to ' .. name, 3)
+		end)
+	end
+
 	PT.PlayersBox:AddButton('View stats', function()
 		PT.showPlayerStatsNotify()
 	end)
@@ -8499,6 +8563,56 @@ local ok, err = pcall(function()
 		end)
 	end
 
+	-- Spectate target dead / respawning / streamed out. Don't snap the camera back to you:
+	-- keep it on their body while it exists, and keep pulling their area in so the camera
+	-- re-attaches to the new character when they respawn. Returns true if they left the server
+	-- (the toggle is turned off then).
+	PT.spectateWaitNotified = nil
+	PT.spectateLastPull = 0
+	PT.spectateTargetGone = function(name, char, plr, cam)
+		if not plr then
+			Library:Notify(tostring(name) .. ' left the server; spectate off', 5)
+			task.defer(function()
+				if Toggles.ViewPlayer and isToggleOn('ViewPlayer') then
+					Toggles.ViewPlayer:SetValue(false)
+				end
+				if Toggles.ViewPlayerStream and isToggleOn('ViewPlayerStream') then
+					Toggles.ViewPlayerStream:SetValue(false)
+				end
+			end)
+			return true
+		end
+		if PT.spectateWaitNotified ~= name then
+			PT.spectateWaitNotified = name
+			Library:Notify(name .. ' died or is out of range; waiting for them...', 4)
+		end
+		if char and cam then
+			local subject = cameraSubjectFrom(char)
+			if subject and cam.CameraSubject ~= subject then
+				pcall(function()
+					cam.CameraSubject = subject
+				end)
+			end
+		end
+		local now = os.clock()
+		if now - PT.spectateLastPull >= 1.5 then
+			PT.spectateLastPull = now
+			local pos
+			pcall(function()
+				local root = char and (char:FindFirstChild('HumanoidRootPart') or char.PrimaryPart)
+				pos = root and root.Position or (char and char:GetPivot().Position)
+			end)
+			if pos then
+				task.spawn(function()
+					pcall(function()
+						LocalPlayer:RequestStreamAroundAsync(pos, 40)
+					end)
+				end)
+			end
+		end
+		return false
+	end
+
 	PT.PlayersBox:AddToggle('ViewPlayer', { Text = 'Spectate' }):OnChanged(function(value)
 		if not value then
 			PT.spectateTargetName = nil
@@ -8538,6 +8652,10 @@ local ok, err = pcall(function()
 				PT.selectedPlayer = plr
 				local cam = getLiveCamera()
 				if char and not PT.isDead(char) then
+					if PT.spectateWaitNotified == name then
+						PT.spectateWaitNotified = nil
+						Library:Notify('Spectating ' .. name .. ' again', 3)
+					end
 					local subject = cameraSubjectFrom(char)
 					if cam and subject and cam.CameraSubject ~= subject then
 						cam.CameraSubject = subject
@@ -8545,7 +8663,7 @@ local ok, err = pcall(function()
 						cam.CameraSubject = subject
 					end
 				else
-					fixCamera(LocalPlayer.Character or PT.Character)
+					if PT.spectateTargetGone(name, char, plr, cam) then break end
 				end
 				task.wait(0.1)
 			end
@@ -8643,6 +8761,10 @@ local ok, err = pcall(function()
 				PT.selectedPlayer = plr
 				local cam = getLiveCamera()
 				if char and not PT.isDead(char) then
+					if PT.spectateWaitNotified == name then
+						PT.spectateWaitNotified = nil
+						Library:Notify('Spectating ' .. name .. ' again', 3)
+					end
 					local subject = cameraSubjectFrom(char)
 					local thrp = char:FindFirstChild('HumanoidRootPart')
 					if cam and subject then
@@ -8667,7 +8789,7 @@ local ok, err = pcall(function()
 						end
 					end
 				else
-					fixCamera(LocalPlayer.Character or PT.Character)
+					if PT.spectateTargetGone(name, char, plr, cam) then break end
 				end
 				task.wait(0.1)
 			end
@@ -9646,6 +9768,84 @@ local ok, err = pcall(function()
 				end)
 			end)
 		end)
+
+		-- Jump power. The game sets its own JumpPower after spawn (not Roblox's 50), so the
+		-- "default" is whatever the game gave this character, remembered while not boosted.
+		-- Only learn the game's value while no boost is held, and never mistake a boost we
+		-- wrote ourselves (still on the Humanoid right after unboosting) for the game's value.
+		local function rememberGameJump(hum)
+			if hum and not getgenv().SB2JumpPowerWant and type(hum.JumpPower) == 'number' and hum.JumpPower > 0
+				and hum.JumpPower ~= getgenv().SB2JumpPowerLastBoost then
+				getgenv().SB2JumpPowerBase = hum.JumpPower
+			end
+		end
+		local function getDefaultJumpPower()
+			if not getgenv().SB2JumpPowerBase then
+				rememberGameJump(myHumanoid())
+			end
+			return math.clamp(tonumber(getgenv().SB2JumpPowerBase) or 50, 1, 500)
+		end
+		local function applyJumpPower(jp, pin)
+			jp = math.clamp(tonumber(jp) or getDefaultJumpPower(), 1, 500)
+			local hum = myHumanoid()
+			if hum then
+				pcall(function()
+					hum.UseJumpPower = true
+					hum.JumpPower = jp
+				end)
+			end
+			if pin then
+				getgenv().SB2JumpPowerLastBoost = jp
+			end
+			getgenv().SB2JumpPowerWant = pin and jp or nil
+		end
+
+		getgenv().SB2JumpPowerWant = nil
+		WalkBox:AddSlider('JumpPowerBoost', {
+			Text = 'Jump power',
+			Default = getDefaultJumpPower(),
+			Min = 1,
+			Max = 500,
+			Rounding = 0,
+			Tooltip = 'Your character jump power (1–500). Starts at whatever the game gave you; stays applied through respawns.',
+		}):OnChanged(function(value)
+			local base = getDefaultJumpPower()
+			local jp = math.clamp(tonumber(value) or base, 1, 500)
+			applyJumpPower(jp, math.abs(jp - base) > 0.05)
+		end)
+
+		WalkBox:AddButton('Default jump power', function()
+			local base = getDefaultJumpPower()
+			applyJumpPower(base, false)
+			if Options.JumpPowerBoost and type(Options.JumpPowerBoost.SetValue) == 'function' then
+				pcall(function()
+					Options.JumpPowerBoost:SetValue(base)
+				end)
+			end
+			applyJumpPower(base, false)
+			Library:Notify('Jump power → ' .. tostring(base) .. ' (default)')
+		end)
+
+		task.spawn(function()
+			while getgenv().SB2WalkSpeedGen == walkGen do
+				if getgenv().SB2PlayerToolsManualUnload == true then
+					break
+				end
+				local want = tonumber(getgenv().SB2JumpPowerWant)
+				local hum = myHumanoid()
+				if want then
+					if hum and (math.abs((hum.JumpPower or 0) - want) > 0.05 or not hum.UseJumpPower) then
+						pcall(function()
+							hum.UseJumpPower = true
+							hum.JumpPower = want
+						end)
+					end
+				else
+					rememberGameJump(hum)
+				end
+				task.wait(0.12)
+			end
+		end)
 	end
 
 	-- Local character scale (Model:ScaleTo + Humanoid body scales when available).
@@ -10293,6 +10493,12 @@ local ok, err = pcall(function()
 				Text = 'Chat stays at bottom',
 				Default = true,
 				Tooltip = 'Keeps the chat box scrolled to the newest message at all times.',
+			})
+			-- PlayerTools/StaminaWatch.lua
+			moduleToggle('StaminaWatch', 'StaminaWatch.lua', 'SB2StaminaWatch', {
+				Text = 'Stamina over heads + flag no-stamina',
+				Default = true,
+				Tooltip = 'Shows a stamina bar and number over every player\'s head. If someone keeps rolling or sprinting without their stamina dropping (or at 0 stamina), you get a notification and a red NO STAMINA USE line under their bar.',
 			})
 			-- PlayerTools/EmpressWings.lua + EmpressWings.rbxmx (NickB926 only: the wings file is local)
 			if game:GetService('Players').LocalPlayer.Name == 'NickB926' then
