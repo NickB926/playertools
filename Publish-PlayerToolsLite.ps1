@@ -36,8 +36,12 @@ $isNewRepo = $false
 if ($DryRun) {
   New-Item -ItemType Directory -Force -Path $LiteRoot | Out-Null
 } elseif (-not (Test-Path (Join-Path $LiteRoot '.git'))) {
+  # "Not found" is an expected answer here; don't let PowerShell treat its stderr as fatal.
+  $ErrorActionPreference = 'Continue'
   & gh repo view $liteRepo --json name 2>$null | Out-Null
-  if ($LASTEXITCODE -eq 0) {
+  $exists = $LASTEXITCODE -eq 0
+  $ErrorActionPreference = 'Stop'
+  if ($exists) {
     & gh repo clone $liteRepo $LiteRoot
     if ($LASTEXITCODE -ne 0) { throw "gh repo clone $liteRepo failed" }
   } else {
@@ -48,7 +52,8 @@ if ($DryRun) {
   }
 } else {
   Push-Location $LiteRoot
-  try { git pull -q --ff-only 2>$null } finally { Pop-Location }
+  $ErrorActionPreference = 'Continue'
+  try { git pull -q --ff-only 2>$null | Out-Null } finally { Pop-Location; $ErrorActionPreference = 'Stop' }
 }
 
 # 2. Whitelist UserIds to strip: the built-in tables of the main build.
