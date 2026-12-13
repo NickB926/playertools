@@ -205,3 +205,11 @@ Write-Host "==> Published $($ver.version)  (was $oldVersion) --- pushed to GitHu
 Write-Host "Friend / reinstall (Ataraxia chrome by default):"
 Write-Host 'loadstring(game:HttpGet("https://raw.githubusercontent.com/NickB926/playertools/main/bootstrap.lua"))()'
 Write-Host "Or in-game: Settings -> GitHub updates -> Check / Apply"
+
+# Second repo: the same build without whitelisting (NickB926/playertools-lite).
+$liteScript = Join-Path $repoRoot 'Publish-PlayerToolsLite.ps1'
+if (Test-Path $liteScript) {
+  Write-Host ""
+  Write-Host "==> Publishing PlayerTools Lite..."
+  & $liteScript -MainRoot $repoRoot
+}
