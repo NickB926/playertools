@@ -88,6 +88,35 @@ getgenv().SB2PlayerToolsBackendError = nil
 getgenv().SB2AllowObsidianFallback = nil
 getgenv().SB2StarlightAdapterSource = nil
 
+-- Start bundled plugins that don't need Infinite Yield, so nobody has to add
+-- them in IY first. Skipped when IY already runs that plugin (its owner flag is
+-- set); if IY loads it later, the plugin's own stop hook replaces this copy.
+-- CCI.iy is not here: it calls IY commands, so it must stay an IY plugin.
+local STANDALONE_PLUGINS = {
+	{ path = 'PlayerTools/AutoBlock.iy', owner = 'SB2AutoBlockIyOwner' },
+	{ path = 'PlayerTools/StuckLoadRejoin.iy', owner = 'SB2StuckLoadIyOwner' },
+}
+for _, p in ipairs(STANDALONE_PLUGINS) do
+	if getgenv()[p.owner] ~= true and exists(p.path) then
+		-- Own thread: runs right away (owner flag is set before PlayerTools checks
+		-- it) but a slow plugin can't hold up the window.
+		task.spawn(function()
+			local ok, err = pcall(function()
+				local fn, cerr = compile(readfile(p.path), p.path)
+				if not fn then
+					error(cerr)
+				end
+				fn()
+			end)
+			if ok then
+				warn('[PlayerTools] started ' .. p.path)
+			else
+				warn('[PlayerTools] could not start ' .. p.path .. ': ' .. tostring(err))
+			end
+		end)
+	end
+end
+
 hideRobloxChat()
 ensureGameChatVisible()
 warn('[PlayerTools] launching Ataraxia')

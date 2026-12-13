@@ -22364,7 +22364,7 @@ local ok, err = pcall(function()
 						armPresent = on == true,
 					})
 				elseif on and not silent then
-					Library:Notify('Install IY plugin AutoBlock.iy — PlayerTools no longer runs auto-block', 6)
+					Library:Notify('AutoBlock did not start — check PlayerTools/AutoBlock.iy exists, then reload PlayerTools', 6)
 				end
 				if getgenv().SB2AutoBlockIyOwner == true then
 					setAutoStatus(on and ((getgenv().SB2AutoBlockStatus or 'watching') .. ' · IY') or 'off · IY')
@@ -23293,7 +23293,7 @@ local ok, err = pcall(function()
 
 		local function startFreshServerFinder()
 			if getgenv().SB2AutoBlockIyOwner ~= true then
-				Library:Notify('Install IY plugin AutoBlock.iy first', 6)
+				Library:Notify('AutoBlock did not start — check PlayerTools/AutoBlock.iy exists, then reload PlayerTools', 6)
 				return false
 			end
 			-- Always hop THIS floor.
