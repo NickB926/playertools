@@ -100,6 +100,16 @@ foreach ($n in $names) {
 }
 Write-Host "==> Copied $copied files from Potassium workspace (settings excluded)"
 
+# Guard: running the lite load string on this PC once saved lite's Updater.lua (feed = playertools-lite)
+# into the shared workspace, and main shipped it. Never publish a main build that points at lite.
+$liteLeak = @(Get-ChildItem -LiteralPath $ptDst -File | Where-Object { $_.Extension -in '.lua', '.iy' } |
+  Where-Object { [System.IO.File]::ReadAllText($_.FullName).Contains('NickB926/playertools-lite') })
+$bootCheck = Join-Path $srcRoot 'bootstrap.lua'
+if ((Test-Path $bootCheck) -and [System.IO.File]::ReadAllText($bootCheck).Contains('NickB926/playertools-lite')) { $liteLeak += Get-Item $bootCheck }
+if ($liteLeak.Count -gt 0) {
+  throw "Lite feed URL found in: $(($liteLeak | ForEach-Object Name) -join ', ') - restore the main copy before publishing"
+}
+
 $bootSrc = Join-Path $srcRoot 'bootstrap.lua'
 if (Test-Path $bootSrc) { Copy-Item -Force $bootSrc (Join-Path $repoRoot 'bootstrap.lua') } else { Write-Host '==> bootstrap.lua kept from repo' }
 $ataraxiaEntry = Join-Path $srcRoot 'Ataraxia.lua'

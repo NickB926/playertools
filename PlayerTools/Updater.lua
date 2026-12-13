@@ -5,15 +5,15 @@
 
 	Config (optional): PlayerTools/update_url.txt
 	  one line = base raw URL, e.g.
-	  https://raw.githubusercontent.com/NickB926/playertools-lite/main
+	  https://raw.githubusercontent.com/NickB926/playertools/main
 
 	Default base:
-	  https://raw.githubusercontent.com/NickB926/playertools-lite/main
+	  https://raw.githubusercontent.com/NickB926/playertools/main
 ]]
 
 local HttpService = game:GetService('HttpService')
 
-local DEFAULT_BASE = 'https://raw.githubusercontent.com/NickB926/playertools-lite/main'
+local DEFAULT_BASE = 'https://raw.githubusercontent.com/NickB926/playertools/main'
 local VERSION_PATH = 'PlayerTools/version.json'
 local UPDATE_URL_PATH = 'PlayerTools/update_url.txt'
 

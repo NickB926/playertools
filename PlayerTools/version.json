@@ -1,6 +1,6 @@
 {
-    "version":  "1.0.61",
-    "message":  "Floor dodge off in Spooky Dungeon; per-account no-whitelist list; mob panel toggle; admin join box; AutoBetween Pyrixl only",
+    "version":  "1.0.62",
+    "message":  "Fix: main updater pointed at Lite; Lite load string on a shared install only turns the whitelist off for that account",
     "files":  [
                   "PlayerTools/Ataraxia.iy",
                   "PlayerTools/AtaraxiaLibrary.lua",
@@ -112,5 +112,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261213025939"
+    "build":  "20261213030425"
 }

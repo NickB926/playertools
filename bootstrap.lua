@@ -71,6 +71,50 @@ local function main()
 		pcall(makefolder, 'PlayerTools')
 	end
 
+	-- Lite load string on a PC whose PlayerTools folder already runs the main build (all
+	-- accounts share one folder): don't swap the shared updater/feed to lite. Turn the
+	-- whitelist off for this account only (PlayerTools/_no_whitelist_accounts.txt) and launch.
+	-- (MAIN_FEED is split so the lite publish's URL rewrite leaves it alone.)
+	local MAIN_FEED = 'https://raw.githubusercontent.com/NickB926/' .. 'playertools/main'
+	if BASE:find('playertools%-lite') and isfile('PlayerTools/launch.lua') and isfile('PlayerTools/update_url.txt') then
+		local okU, cur = pcall(readfile, 'PlayerTools/update_url.txt')
+		cur = okU and tostring(cur):gsub('%s', ''):gsub('/+$', '') or ''
+		if cur == MAIN_FEED then
+			local Players = game:GetService('Players')
+			local lp = Players.LocalPlayer or Players:GetPropertyChangedSignal('LocalPlayer'):Wait()
+			local listPath = 'PlayerTools/_no_whitelist_accounts.txt'
+			local body = ''
+			if isfile(listPath) then
+				local okB, b = pcall(readfile, listPath)
+				body = okB and tostring(b) or ''
+			end
+			local listed = false
+			for line in body:gmatch('[^\r\n]+') do
+				local v = line:gsub('%-%-.*$', ''):gsub('%s', ''):lower()
+				if v == tostring(lp.UserId) or v == lp.Name:lower() then
+					listed = true
+					break
+				end
+			end
+			if not listed then
+				if body ~= '' and not body:match('\n$') then
+					body = body .. '\n'
+				end
+				pcall(writefile, listPath, body .. tostring(lp.UserId) .. ' -- ' .. lp.Name .. '\n')
+			end
+			say('shared main install: lite = whitelist off for ' .. lp.Name .. ' only, launching local build')
+			notify('PlayerTools Lite', 'Whitelist off for ' .. lp.Name .. ' (shared install)', 5)
+			if G.SB2PlayerTools and not G.SB2PlayerToolsLibrary then
+				G.SB2PlayerTools = false
+			end
+			local run, runErr = (loadstring or load)(readfile('PlayerTools/launch.lua'), 'PlayerTools/launch.lua')
+			if not run then
+				error('launch.lua compile failed: ' .. tostring(runErr), 0)
+			end
+			return run()
+		end
+	end
+
 	notify('PlayerTools', 'Checking for updates...', 4)
 
 	local updaterSrc = httpGet(BASE .. '/PlayerTools/Updater.lua')
