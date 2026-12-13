@@ -9275,6 +9275,64 @@ local ok, err = pcall(function()
 			startJoin(target)
 		end)
 
+		-- Admin join: the game's own ranked-only command bar sends "JoinUser;<name>" on the
+		-- NewAdministrator remote. Type a name here and press Enter instead of typing the command.
+		local function adminJoin(raw)
+			local name = trimName(raw)
+			if name == '' then
+				return
+			end
+			if isLocalIdentity(name) then
+				Library:Notify("That's you — type someone else's username", 6, true)
+				return
+			end
+			local pg = LocalPlayer:FindFirstChildOfClass('PlayerGui')
+			if not (pg and pg:FindFirstChild('CommandBar')) then
+				Library:Notify('Admin join needs a ranked account (no admin command bar on this one)', 8, true)
+				return
+			end
+			local ev = game:GetService('ReplicatedStorage'):FindFirstChild('Event')
+			if not ev then
+				Library:Notify('Admin join: game Event remote not found', 8, true)
+				return
+			end
+			local ok, err = pcall(function()
+				ev:FireServer('NewAdministrator', { 'RunCommand', 'JoinUser;' .. name })
+			end)
+			if ok then
+				Library:Notify('Admin join → ' .. name, 5)
+			else
+				Library:Notify('Admin join failed: ' .. tostring(err), 8, true)
+			end
+		end
+		getgenv().SB2AdminJoin = adminJoin
+		getgenv().SB2AdminJoinLoadedAt = os.clock()
+
+		JoinBox:AddInput('AdminJoinName', {
+			Text = 'Admin join (Enter)',
+			Default = '',
+			Placeholder = 'Username, then Enter',
+			Finished = true,
+			ClearTextOnFocus = false,
+			AllowEmpty = true,
+			Tooltip = 'Runs the admin JoinUser command for this name (ranked accounts only). Works across the game.',
+			Callback = function(v)
+				-- a saved config restores this box on load: never join from that, and clear after use
+				if os.clock() - (getgenv().SB2AdminJoinLoadedAt or 0) < 8 then
+					return
+				end
+				if trimName(v) == '' then
+					return
+				end
+				adminJoin(v)
+				task.defer(function()
+					pcall(function()
+						Options.AdminJoinName:SetValue('')
+					end)
+				end)
+			end,
+		})
+
 		-- Must match SERVER_HOP_UI_VER in ServerHop.iy (server list on floor click).
 		local SERVER_HOP_PT_VER = 11
 		local SERVER_HOP_PATHS = {

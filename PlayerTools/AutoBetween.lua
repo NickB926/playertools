@@ -10,7 +10,7 @@
 	    v26: also on every new group of mobs that spawns in a run, and only while everyone in the
 	    server is whitelisted.
 	Needs in workspace/PlayerTools: AtaraxiaLibrary.lua, BetweenParty.lua, AutoFloorDodge.lua.
-	Autoload: autoexec/02_autobetween.lua (every account except NickB926, which runs PlayerTools).
+	Autoload: autoexec/02_autobetween.lua (Pyrixl only; any other account refuses to load it).
 ]]
 
 local BUILD = 'auto-between-v33-everyonehit'
@@ -28,6 +28,12 @@ local LocalPlayer = Players.LocalPlayer
 while not LocalPlayer do
 	task.wait()
 	LocalPlayer = Players.LocalPlayer
+end
+
+-- Pyrixl only (user request): any other account refuses to load it, however it is started.
+if LocalPlayer.UserId ~= 475975042 then
+	warn('[AutoBetween] Pyrixl only — not loading on ' .. LocalPlayer.Name)
+	return
 end
 
 -- Never beside PlayerTools (it has its own copies of all of this).
