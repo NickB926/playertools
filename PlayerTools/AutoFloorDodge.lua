@@ -1,7 +1,7 @@
 --[[
 	Split from PlayerTools_Obsidian.lua (Luau 200-local register cap).
 ]]
-	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v86-lava-hover'
+	getgenv().SB2AutoFloorDodgeBuild = 'ground-dodge-v87-floor-tempest'
 
 -- Thunder wave recorder: the 8 big lightning bars (VFX parts 116.8 long) that appear on
 -- Tempest waves and tick 2% HP every 0.05s. Logs where they are / how they move and your HP
@@ -3422,7 +3422,8 @@ return function(env)
 		if n < 4 then
 			return nil
 		end
-		return Vector3.new(sx / n, 0, sz / n)
+		DF.lastRiftsMid = Vector3.new(sx / n, 0, sz / n)
+		return DF.lastRiftsMid
 	end
 
 	local function waveDefenseSpecialUiState()
@@ -4296,9 +4297,14 @@ return function(env)
 		end
 		-- Ordinary WD discs are not Tempest bolts. Stealing hop here froze the
 		-- 4-spot cycle on every other miniboss / AOE wave.
+		-- v87: the Tempest boss also shows up in other arenas (Elite w62). His bolts are the same,
+		-- so dodge them whenever he is alive, not only in the Tempest arena.
 		local env = workspace:GetAttribute('WaveDefenseEnvironment')
 		if env ~= 'Tempest' then
-			return nil
+			local mobsT = workspace:FindFirstChild('Mobs')
+			if not (mobsT and mobsT:FindFirstChild('Tempest')) then
+				return nil
+			end
 		end
 		local now = os.clock()
 		local held = getgenv().SB2LightningHoldGoal
@@ -5411,7 +5417,9 @@ return function(env)
 				end
 				-- Void, every frame: below -500 Roblox deletes your HumanoidRootPart (that is a death).
 				if hrp.Position.Y < DF.WD_LAVA_FLOOR_Y - 60 then
-					local mid = waveDefenseRiftsCenterFlat()
+					-- Between waves the arena is swapped and its rifts vanish for a moment; use the
+					-- last middle we saw (Elite w25->26: dropped off the map with no rescue).
+					local mid = waveDefenseRiftsCenterFlat() or DF.lastRiftsMid
 					if mid then
 						local safe = Vector3.new(mid.X, DF.WD_LAVA_FLOOR_Y + 4, mid.Z)
 						local fellY = hrp.Position.Y
@@ -7053,7 +7061,18 @@ return function(env)
 				if typeof(goal) == 'Vector3' then
 					x, z = goal.X, goal.Z
 				end
-				writeHeldCF(hrp, Vector3.new(x, hold, z), nil, 0, true, true)
+				local lavaDest = Vector3.new(x, hold, z)
+				-- Starting from the floor (hover off): jump straight up. The fling guard pins you
+				-- to SB2DivePinPos while the lava hold is on, so point it at the hover spot too;
+				-- left at the old floor spot it kept dragging you back into the lava (Elite w74 death).
+				if hold - hrp.Position.Y > 48 then
+					local blinkFn = getgenv().SB2DiveBlinkTeleport
+					if type(blinkFn) == 'function' then
+						pcall(blinkFn, hrp, lavaDest, nil)
+					end
+				end
+				getgenv().SB2DivePinPos = lavaDest
+				writeHeldCF(hrp, lavaDest, nil, 0, true, true)
 				return
 			end
 			local modes = getgenv().SB2DodgeModes
@@ -7159,6 +7178,25 @@ return function(env)
 			startAutoFloorDodgeLoop()
 		end)
 	end
+	-- Hover above the arena (the 160-stud default hover, Wendigo / big-attack / lag hovers).
+	-- Off = the dodge keeps you on the floor. Lava waves still lift you off the lava floor.
+	if not (type(Toggles) == 'table' and Toggles.DodgeHoverAbove) then
+		CombatBox:AddToggle('DodgeHoverAbove', {
+			Text = 'Dodge: hover above the arena',
+			Default = false,
+			Tooltip = 'On: in Wave Defense the dodge hovers 160 studs above the middle of the arena (and goes up for Wendigo, big attacks and lag spikes). Off: it keeps you on the floor and sidesteps there. Lava waves still lift you off the lava either way.',
+		}):OnChanged(function(value)
+			getgenv().SB2DodgeHover160 = value == true
+			if value ~= true then
+				-- Let go of the hover spot, or the fling guard keeps pulling you back up to it.
+				getgenv().SB2Hover160Pos = nil
+				getgenv().SB2DivePinPos = nil
+				getgenv().SB2AnchorLockCF = nil
+				getgenv().SB2AnchorHoldUntil = 0
+			end
+		end)
+	end
+	getgenv().SB2DodgeHover160 = type(Toggles) == 'table' and Toggles.DodgeHoverAbove and Toggles.DodgeHoverAbove.Value == true
 	if getgenv()._SB2ReloadStartDodge == true or (DF.existing and DF.existing.Value == true) or isToggleOn('AutoFloorDodge') then
 		startAutoFloorDodgeLoop()
 	end

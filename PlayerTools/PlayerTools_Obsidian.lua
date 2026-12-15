@@ -35641,10 +35641,89 @@ local ok, err = pcall(function()
 			end
 		end)
 	end)()
-	-- One toggle for all of them: hit effects + damage numbers, map particles, "Vel Obtained" chat,
-	-- boss effects, other players' swing trails.
+	-- Fog remover (PlayerTools/FogKill.lua): blocks the Spooky "The Fog moves on..." banner (it hides
+	-- all UI for ~4s) and keeps the ash / smoke screens hidden. Driven by the "Less lag" toggle.
 	;(function()
-		local flags = { 'hitfxlite', 'mapfxlite', 'clearvel', 'bossfxlite', 'othertrails' }
+		local g = getgenv()
+		local FLAG = joinPath(CONFIG.ConfigFolder, 'fogkill')
+		local function api()
+			local f = g.SB2FogKill
+			if type(f) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/FogKill.lua') then
+				pcall(function()
+					local fn = (loadstring or load)(readfile('PlayerTools/FogKill.lua'), '=FogKill')
+					if fn then
+						fn()
+					end
+				end)
+				f = g.SB2FogKill
+			end
+			return type(f) == 'table' and type(f.set) == 'function' and f or nil
+		end
+		g.SB2LessLagFx = g.SB2LessLagFx or {}
+		g.SB2LessLagFx.FogKill = function(value)
+			pcall(writefile, FLAG, value == true and 'true' or 'false')
+			local f = api()
+			if f then
+				f.set(value == true)
+			elseif value and Library then
+				Library:Notify('Missing PlayerTools/FogKill.lua', 5)
+			end
+		end
+		task.delay(2, function()
+			local ok, body = pcall(function()
+				return isfile(FLAG) and readfile(FLAG) or nil
+			end)
+			if ok and type(body) == 'string' and body:lower():gsub('%s+', '') == 'true' then
+				local f = api()
+				if f then
+					f.set(true)
+				end
+			end
+		end)
+	end)()
+	-- Spooky Dungeon: while the ResetMobs clear spam runs, remove new mob models locally (SpookyMobHide.lua).
+	;(function()
+		local g = getgenv()
+		local FLAG = joinPath(CONFIG.ConfigFolder, 'spookymobhide')
+		local function api()
+			local f = g.SB2SpookyMobHide
+			if type(f) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/SpookyMobHide.lua') then
+				pcall(function()
+					local fn = (loadstring or load)(readfile('PlayerTools/SpookyMobHide.lua'), '=SpookyMobHide')
+					if fn then
+						fn()
+					end
+				end)
+				f = g.SB2SpookyMobHide
+			end
+			return type(f) == 'table' and type(f.set) == 'function' and f or nil
+		end
+		g.SB2LessLagFx = g.SB2LessLagFx or {}
+		g.SB2LessLagFx.SpookyMobHide = function(value)
+			pcall(writefile, FLAG, value == true and 'true' or 'false')
+			local f = api()
+			if f then
+				f.set(value == true)
+			elseif value and Library then
+				Library:Notify('Missing PlayerTools/SpookyMobHide.lua', 5)
+			end
+		end
+		task.delay(2, function()
+			local ok, body = pcall(function()
+				return isfile(FLAG) and readfile(FLAG) or nil
+			end)
+			if ok and type(body) == 'string' and body:lower():gsub('%s+', '') == 'true' then
+				local f = api()
+				if f then
+					f.set(true)
+				end
+			end
+		end)
+	end)()
+	-- One toggle for all of them: hit effects + damage numbers, map particles, "Vel Obtained" chat,
+	-- boss effects, other players' swing trails, fog banner + ash/smoke.
+	;(function()
+		local flags = { 'hitfxlite', 'mapfxlite', 'clearvel', 'bossfxlite', 'othertrails', 'fogkill', 'spookymobhide' }
 		local function anyOn()
 			for _, f in ipairs(flags) do
 				local p = joinPath(CONFIG.ConfigFolder, f)
@@ -35660,9 +35739,9 @@ local ok, err = pcall(function()
 		PT.HomeBox:AddToggle('LessLagFx', {
 			Text = 'Less lag (hide effects + Vel chat)',
 			Default = anyOn(),
-			Tooltip = 'One switch for: hit sparks, the mob death effect (bodies vanish instead of fading and shattering), map particles / grass, glossy map textures (like graphics level 1), the "Vel Obtained" chat spam, Rubricatus lightning / particles (attacks and warnings stay visible), and the weapon swing trails of other players. Only on your screen.',
+			Tooltip = 'One switch for: hit sparks, the mob death effect (bodies vanish instead of fading and shattering), map particles / grass, glossy map textures (like graphics level 1), the "Vel Obtained" chat spam, Rubricatus lightning / particles (attacks and warnings stay visible), the weapon swing trails of other players, and the Spooky "The Fog moves on..." banner + ash/smoke screens (also blocks other center banners), and in the Spooky Dungeon the mob models while the clear spam runs. Only on your screen.',
 		}):OnChanged(function(value)
-			for _, name in ipairs({ 'HitFxLite', 'MapFxLite', 'ClearVelChat', 'BossFxLite', 'OtherTrails' }) do
+			for _, name in ipairs({ 'HitFxLite', 'MapFxLite', 'ClearVelChat', 'BossFxLite', 'OtherTrails', 'FogKill', 'SpookyMobHide' }) do
 				local h = getgenv().SB2LessLagFx and getgenv().SB2LessLagFx[name]
 				if type(h) == 'function' then
 					local ok, err = pcall(h, value == true)

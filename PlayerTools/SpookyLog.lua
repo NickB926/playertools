@@ -1,5 +1,5 @@
 --[[
-	PlayerTools/SpookyLog.lua  (spooky-log-v2-lean)
+	PlayerTools/SpookyLog.lua  (spooky-log-v3-tricks)
 
 	Spooky Dungeon, per account. Only three things:
 	  1. runs     start, end, how long
@@ -12,7 +12,7 @@
 
 	getgenv().SB2SpookyLog.writeSummary() / .unload()
 ]]
-local VERSION = 'spooky-log-v2-lean'
+local VERSION = 'spooky-log-v3-tricks'
 
 local G = getgenv()
 if type(G.SB2SpookyLog) == 'table' and type(G.SB2SpookyLog.unload) == 'function' then
@@ -153,6 +153,10 @@ local function writeSummary()
 			for _, item in ipairs(items) do
 				add(('    %s: %d | %.2f per bag'):format(item, rec.items[item], rec.items[item] / rec.opened))
 			end
+			if rec.tricks ~= nil then
+				add(('    Tricks (Tricked sound): %d | 1 in %s bags (counted on %d bags)'):format(rec.tricks,
+					rec.tricks > 0 and ('%.0f'):format((rec.trickBags or 0) / rec.tricks) or '-', rec.trickBags or 0))
+			end
 		end
 	end
 	if not any then
@@ -279,18 +283,71 @@ local function closeOpening()
 	local rec = stats.bagLoot[o.bag] or { opened = 0, items = {} }
 	stats.bagLoot[o.bag] = rec
 	rec.opened += o.opened
+	-- Tricks: the game plays its "Tricked" UI sound when a bag tricks you.
+	local tricks = 0
+	for _, t in ipairs(S.trickTimes) do
+		if t >= o.first - 1 and t <= (o.last or o.first) + 3 then
+			tricks += 1
+		end
+	end
+	rec.tricks = (rec.tricks or 0) + tricks
+	rec.trickBags = (rec.trickBags or 0) + o.opened
 	local parts = {}
 	for item, n in pairs(got) do
 		rec.items[item] = (rec.items[item] or 0) + n
 		parts[#parts + 1] = item .. ' x' .. n
 	end
 	table.sort(parts)
-	log('BAGOPEN', ('%s x%d -> %s'):format(o.bag, o.opened, #parts > 0 and table.concat(parts, ', ') or 'nothing seen'))
+	log('BAGOPEN', ('%s x%d -> %s | tricks %d'):format(o.bag, o.opened, #parts > 0 and table.concat(parts, ', ') or 'nothing seen', tricks))
 	saveStats()
 	writeSummary()
 end
 S.closeOpening = closeOpening
 local bagLast = {} -- bag entry -> its last Count
+-- Count tricks by the game's "Tricked" sound (ReplicatedStorage...Graphics.Sounds.UI.Tricked),
+-- played directly or as a copy. Each play is logged with your health so we can see what a trick does.
+S.trickTimes = {}
+do
+	local lastAt = {}
+	local function onTrick(snd)
+		local now = os.clock()
+		if now - (lastAt[snd] or -1) < 0.05 then
+			return
+		end
+		lastAt[snd] = now
+		table.insert(S.trickTimes, now)
+		while S.trickTimes[1] and now - S.trickTimes[1] > 60 do
+			table.remove(S.trickTimes, 1)
+		end
+		local hp = '?'
+		pcall(function()
+			local e = LP.Character and LP.Character:FindFirstChild('Entity')
+			local h = e and e:FindFirstChild('Health')
+			hp = h and (tostring(h.Value) .. '/' .. tostring(h.MaxValue)) or hp
+		end)
+		log('TRICK', ('Tricked sound played%s | hp %s'):format(opening and (' while opening ' .. opening.bag) or '', hp))
+	end
+	local function hook(snd)
+		if snd:IsA('Sound') and snd.Name == 'Tricked' then
+			table.insert(S.conns, snd.Played:Connect(function()
+				onTrick(snd)
+			end))
+			if snd.IsPlaying then
+				onTrick(snd)
+			end
+		end
+	end
+	for _, d in ipairs(game:GetDescendants()) do
+		if d.Name == 'Tricked' then
+			pcall(hook, d)
+		end
+	end
+	table.insert(S.conns, game.DescendantAdded:Connect(function(d)
+		if d.Name == 'Tricked' then
+			pcall(hook, d)
+		end
+	end))
+end
 local function opened(bag, d)
 	if d <= 0 then
 		return

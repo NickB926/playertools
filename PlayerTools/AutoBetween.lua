@@ -13,7 +13,7 @@
 	Autoload: autoexec/02_autobetween.lua (Pyrixl only; any other account refuses to load it).
 ]]
 
-local BUILD = 'auto-between-v33-everyonehit'
+local BUILD = 'auto-between-v35n-nocollide'
 local G = getgenv()
 local compile = loadstring or load
 
@@ -119,13 +119,38 @@ do
 		[9551801] = true, -- GreyGhosta
 	}
 
-	local extra = {}
-	local pending = {}
+	-- Shared with PlayerTools (same getgenv tables), so whitelists carry over both ways:
+	-- anyone PlayerTools whitelisted this session (Add to whitelist box, names that resolved
+	-- when they joined) stays whitelisted here, also across AutoBetween reloads.
+	local extra = type(G.SB2OwnAltUserIds) == 'table' and G.SB2OwnAltUserIds or {}
+	G.SB2OwnAltUserIds = extra
+	for id in pairs(BUILTIN_WHITELIST) do
+		extra[id] = true
+	end
+	local pending = type(G.SB2WhitelistPendingNames) == 'table' and G.SB2WhitelistPendingNames or {}
+	G.SB2WhitelistPendingNames = pending
 	local function isOwnAltId(uid)
 		uid = tonumber(uid)
-		return uid ~= nil and (BUILTIN_WHITELIST[uid] == true or extra[uid] == true)
+		if uid == nil then
+			return false
+		end
+		if BUILTIN_WHITELIST[uid] == true or extra[uid] == true then
+			return true
+		end
+		local shared = rawget(G, 'SB2OwnAltUserIds') -- in case PlayerTools swapped the table
+		return type(shared) == 'table' and shared[uid] == true
 	end
 	G.SB2IsOwnAltId = isOwnAltId
+	if type(G.SB2AddOwnAltUserId) ~= 'function' then
+		G.SB2AddOwnAltUserId = function(uid)
+			uid = tonumber(uid)
+			if not uid then
+				return false
+			end
+			extra[uid] = true
+			return true
+		end
+	end
 	function isOwnAlt(plr)
 		if not plr then
 			return false
@@ -172,27 +197,40 @@ do
 	if okNoWl and isNoWl == true then
 		G.SB2NoWhitelist = true
 	end
-	task.spawn(function()
-		if G.SB2NoWhitelist then
-			return
-		end
+	if not G.SB2NoWhitelist then
 		local ok, body = pcall(readfile, 'PlayerTools/whitelist.txt')
-		if not ok or type(body) ~= 'string' then
-			return
-		end
-		body = body:gsub('\0', '')
-		if body:byte(1) == 239 then
-			body = body:sub(4)
-		end
-		for raw in body:gmatch('[^\r\n]+') do
-			local line = raw:gsub('#.*', ''):gsub('^%s+', ''):gsub('%s+$', '')
-			if line ~= '' then
-				for token in line:gmatch('[^,;%s]+') do
-					addToken(token)
+		if ok and type(body) == 'string' then
+			body = body:gsub('\0', '')
+			if body:byte(1) == 239 then
+				body = body:sub(4)
+			end
+			local names = {}
+			for raw in body:gmatch('[^\r\n]+') do
+				local line = raw:gsub('#.*', ''):gsub('^%s+', ''):gsub('%s+$', '')
+				if line ~= '' then
+					for token in line:gmatch('[^,;%s]+') do
+						if tonumber((token:gsub('^@', ''))) then
+							addToken(token) -- UserIds: whitelisted right away
+						else
+							names[#names + 1] = token
+						end
+					end
 				end
 			end
+			-- Usernames need a web lookup: do those in the background.
+			task.spawn(function()
+				for _, token in ipairs(names) do
+					addToken(token)
+				end
+			end)
 		end
-	end)
+	end
+	-- Pending names (from PlayerTools or the file) for players already in this server.
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if pending[string.lower(plr.Name)] or pending[string.lower(plr.DisplayName)] then
+			extra[plr.UserId] = true
+		end
+	end
 	track(Players.PlayerAdded:Connect(function(plr)
 		if pending[string.lower(plr.Name)] or pending[string.lower(plr.DisplayName)] then
 			extra[plr.UserId] = true
@@ -2015,6 +2053,7 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 				resetLog(('dungeon: stopped after %d sends, %.1fs (%s)'):format(dgSends, os.clock() - (dgStartAt or os.clock()), why))
 			end
 			dgArmed, dgSends, dgStartAt = false, 0, nil
+			G.SB2SpookyResetArmed = false
 			dgHitBy = {}
 		end
 		local function dungeonStep(now)
@@ -2071,13 +2110,18 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 			do
 				do
 					dgArmed, dgSends, dgStartAt = true, 0, now
+					G.SB2SpookyResetArmed = true
 					resetLog(('dungeon: everyone here (%s) hit a mob — spamming %s until the run ends'):format(firstHitter, RESET_COMMAND))
 					local myToken = G.SB2AutoResetToken
 					task.spawn(function()
+						local lastSend = 0
 						while dgArmed and alive and G.SB2AutoResetToken == myToken do
-							if dungeonRunActive() and dgAllowed() then
-								-- several per frame: getgenv().SB2ResetPerFrame (default 10)
-								for _ = 1, math.clamp(tonumber(G.SB2ResetPerFrame) or 10, 1, 20) do
+							-- getgenv().SB2ResetInterval: min seconds between sends (0 = every frame)
+							local gap = tonumber(G.SB2ResetInterval) or 0
+							if dungeonRunActive() and dgAllowed() and os.clock() - lastSend >= gap then
+								lastSend = os.clock()
+								-- per frame: getgenv().SB2ResetPerFrame (default 1: measured as fast as 10, a tenth of the traffic)
+								for _ = 1, math.clamp(tonumber(G.SB2ResetPerFrame) or 1, 1, 20) do
 									dgSends += 1
 									runCommand(RESET_COMMAND)
 								end
@@ -2387,6 +2431,475 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 end
 
 ---------------------------------------------------------------------------
+-- v35 Teleport others onto mobs (Pyrixl only — needs the mod command rank)
+--   As soon as a new mob spawns (Mobs.ChildAdded), sends
+--     TeleportPlayer;@others;Pyrixl;X;Y;Z
+--   The game reads X;Y;Z as an offset from the target player (Pyrixl) in Pyrixl's own facing
+--   (tested: Pyrixl;0;40;0 = 40 straight up; NickB926;30;0;0 = 30 to NickB926's right), so the
+--   mob's world position is turned into that offset with PointToObjectSpace.
+--   One send per batch of mobs (the first mob of the batch); the rest of the batch within
+--   TP_GAP seconds is skipped. Between runs only (in the Spooky Dungeon ResetMobs kills mobs before they settle).
+--   Never sent while a player who is not on the whitelist is in the server (@others would move them).
+---------------------------------------------------------------------------
+if LocalPlayer.UserId == 475975042 then
+	local okTp, errTp = pcall(function()
+		local TP_GAP = 1.0
+		local SPOOKY = 90146846345660
+		if settings.tpOthersToMobs == nil then
+			settings.tpOthersToMobs = false
+		end
+		if type(settings.tpOthersHeight) ~= 'number' then
+			settings.tpOthersHeight = 3
+		end
+		saveSettings()
+
+		-- FPS boost: 3D rendering off, graphics quality 1, fps cap 240. Measured on Pyrixl:
+		-- 54 -> 85 fps between runs. Saved in settings.fpsBoost (on by default).
+		if settings.fpsBoost == nil then
+			settings.fpsBoost = true
+			saveSettings()
+		end
+		local function applyFpsBoost(on)
+			pcall(function()
+				RunService:Set3dRenderingEnabled(not on)
+			end)
+			pcall(function()
+				local rs = (getrenv and getrenv().settings or settings)()
+				rs.Rendering.QualityLevel = on and Enum.QualityLevel.Level01 or Enum.QualityLevel.Automatic
+			end)
+			pcall(setfpscap, on and 240 or 60)
+		end
+		applyFpsBoost(settings.fpsBoost == true)
+		local LagBox = MainTab:AddLeftGroupbox('FPS / lag')
+		LagBox:AddToggle('ABFpsBoost', {
+			Text = 'FPS boost (3D off + low graphics)',
+			Default = settings.fpsBoost == true,
+			Tooltip = 'Turns off 3D rendering (the game world stops drawing; UI still shows), sets graphics to the lowest level and lifts the fps cap to 240. Pyrixl went from ~54 to ~85 fps. Saved, so it comes back after a rejoin. Windows High priority is separate (not settable from here).',
+		}):OnChanged(function(v)
+			settings.fpsBoost = v == true
+			saveSettings()
+			applyFpsBoost(settings.fpsBoost)
+		end)
+
+		local TpBox = MainTab:AddLeftGroupbox('Teleport others onto mobs')
+		TpBox:AddToggle('ABTpOthersToMobs', {
+			Text = 'Teleport others onto new mobs',
+			Default = settings.tpOthersToMobs == true,
+			Tooltip = 'As soon as a mob spawns, teleports every other player (@others) onto it. Between runs: onto each new mob. Spooky Dungeon: between runs, onto the spot where the first bats spawn. Waits for the mob to stop moving and never sends anyone where there is no ground below. Only while everyone here is whitelisted.',
+		}):OnChanged(function(v)
+			settings.tpOthersToMobs = v == true
+			saveSettings()
+		end)
+		TpBox:AddSlider('ABTpOthersHeight', {
+			Text = 'Studs above the mob',
+			Default = settings.tpOthersHeight,
+			Min = 0,
+			Max = 20,
+			Rounding = 0,
+		}):OnChanged(function(v)
+			if type(v) == 'number' then
+				settings.tpOthersHeight = v
+				saveSettings()
+			end
+		end)
+		local tpLabel = TpBox:AddLabel('Teleports sent: 0')
+		local sent, lastAt = 0, -math.huge
+
+		local function inPlace()
+			if tonumber(game.PlaceId) == SPOOKY then
+				return false -- Spooky uses the pre-wave spawn spot instead (below)
+			end
+			return inRun()
+		end
+		local function othersAllWhitelisted()
+			if strangersHere then
+				return false
+			end
+			local ok, list = pcall(listStrangers)
+			if not ok or type(list) ~= 'table' or #list > 0 then
+				return false
+			end
+			return #Players:GetPlayers() > 1
+		end
+		-- A mob is created at a temporary spot and moved to its real one a moment later (v35 first
+		-- test sent NickB926 to a Vampiric Bat's temporary spot over the void). So: wait until the
+		-- position holds still, then only send if there is ground under it.
+		local function rawPos(mob)
+			local root = mob:FindFirstChild('HumanoidRootPart') or mob.PrimaryPart
+			if root and root:IsA('BasePart') then
+				return root.Position
+			end
+			if mob:IsA('Model') and mob:FindFirstChildWhichIsA('BasePart', true) then
+				return mob:GetPivot().Position
+			end
+			return nil
+		end
+		local function mobPos(mob)
+			local t0 = os.clock()
+			local prev
+			while mob.Parent and os.clock() - t0 < 2 do
+				local p = rawPos(mob)
+				if p and prev and (p - prev).Magnitude < 4 and os.clock() - t0 >= 0.15 then
+					return p
+				end
+				prev = p
+				task.wait(0.05)
+			end
+			return nil
+		end
+		local function groundUnder(p)
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			local skip = {}
+			for _, pl in ipairs(Players:GetPlayers()) do
+				if pl.Character then
+					skip[#skip + 1] = pl.Character
+				end
+			end
+			local mobsF = workspace:FindFirstChild('Mobs')
+			if mobsF then
+				skip[#skip + 1] = mobsF
+			end
+			params.FilterDescendantsInstances = skip
+			local hit = workspace:Raycast(p + Vector3.new(0, 5, 0), Vector3.new(0, -150, 0), params)
+			return hit and hit.Position or nil
+		end
+		local function tpLog(line)
+			pcall(function()
+				local f = 'PlayerTools/_tpothers_log_' .. ACCT .. '.txt'
+				local text = os.date('%H:%M:%S') .. ' ' .. line .. '\n'
+				if isfile(f) then appendfile(f, text) else writefile(f, text) end
+			end)
+		end
+
+		-- who gets teleported: everyone except Pyrixl and the names in TP_SKIP
+		local TP_SKIP = {} -- empty: everyone (sent as one @others command)
+		local function tpTarget(pl)
+			return pl ~= LocalPlayer and not TP_SKIP[pl.Name]
+		end
+		local sendTo
+		local tpBusy = false
+		local function onMob(mob)
+			if not alive or settings.tpOthersToMobs ~= true or not inPlace() then
+				return
+			end
+			if mob.Name == 'Reward Chest' or mob.Name == 'DamageText' then
+				return
+			end
+			if os.clock() - lastAt < TP_GAP then
+				return -- same batch
+			end
+			lastAt = os.clock()
+			if not othersAllWhitelisted() then
+				return
+			end
+			local p = mobPos(mob)
+			local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild('HumanoidRootPart')
+			if not p or not hrp then
+				tpLog(('skip %s: position never settled'):format(mob.Name))
+				lastAt = -math.huge -- let the next mob of the batch try
+				return
+			end
+			local ground = groundUnder(p)
+			if not ground then
+				tpLog(('skip %s at %d,%d,%d: no ground below'):format(mob.Name, p.X, p.Y, p.Z))
+				lastAt = -math.huge
+				return
+			end
+			-- flying mobs: land on the ground under them, not in the air next to them
+			local base = (p.Y - ground.Y > 12) and ground or p
+			local dest = base + Vector3.new(0, settings.tpOthersHeight or 3, 0)
+			sendTo(dest, mob.Name)
+		end
+
+		sendTo = function(dest, label)
+			local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild('HumanoidRootPart')
+			if not hrp or tpBusy then
+				return false
+			end
+			tpBusy = true
+			-- v35d held a facing and sent a turned offset: the server still read a different facing
+			-- and NickB926 fell into the void (3 deaths total). v35f uses no facing at all:
+			-- Pyrixl steps onto the spot itself, waits for the server to see it there, then sends
+			-- 0;H;0 (straight up from Pyrixl). If the server still has Pyrixl's old position, the
+			-- others just land where Pyrixl was standing, which is ground too.
+			local STAND = 0.6
+			local back = hrp.CFrame
+			local standing = true
+			local standConn = RunService.Heartbeat:Connect(function()
+				if standing and hrp.Parent then
+					hrp.CFrame = CFrame.new(dest) * (back - back.Position)
+					hrp.AssemblyLinearVelocity = Vector3.zero
+				end
+			end)
+			local function release()
+				standing = false
+				tpBusy = false
+				standConn:Disconnect()
+				-- Spooky: stay on the spawn spot with everyone (no bounce back to the lobby)
+				if hrp.Parent and tonumber(game.PlaceId) ~= SPOOKY then
+					hrp.CFrame = back
+					hrp.AssemblyLinearVelocity = Vector3.zero
+				end
+			end
+			task.wait(STAND)
+			if (hrp.Position - dest).Magnitude > 4 then
+				release()
+				tpLog(('skip %s: Pyrixl could not stand on the spot (%.1f studs off)'):format(label, (hrp.Position - dest).Magnitude))
+				return false
+			end
+			local h = 1 -- Pyrixl already stands at the landing height; 1 up so nobody overlaps
+			local names = {}
+			for _, pl in ipairs(Players:GetPlayers()) do
+				if tpTarget(pl) then
+					table.insert(names, pl.Name)
+				end
+			end
+			if #names == 0 then
+				release()
+				return false
+			end
+			local cmd = ('TeleportPlayer;@others;%s;0;%d;0 (%s)'):format(LocalPlayer.Name, h, table.concat(names, ','))
+			tpLog(('%s %s -> %d,%d,%d | %s'):format(G.SB2TpOthersDryRun and 'DRY' or 'send', label, dest.X, dest.Y, dest.Z, cmd))
+			if G.SB2TpOthersDryRun == true then
+				release()
+				return false
+			end
+			local ok = pcall(function()
+				for _, nm in ipairs(names) do
+					ReplicatedStorage.Event:FireServer('NewAdministrator', { 'RunCommand', ('TeleportPlayer;@others;%s;0;%d;0'):format(LocalPlayer.Name, h) })
+					break -- @others covers everyone in one command
+				end
+			end)
+			task.wait(0.5) -- stay until the server has run it
+			release()
+			if ok then
+				sent += 1
+				pcall(tpLabel.SetText, tpLabel, ('Teleports sent: %d (last: %s)'):format(sent, label))
+				-- Safety: check where the others landed; any miss over 40 studs switches this off.
+				task.delay(1, function()
+					for _, pl in ipairs(Players:GetPlayers()) do
+						local r = tpTarget(pl) and pl.Character and pl.Character:FindFirstChild('HumanoidRootPart')
+						if r then
+							local miss = (Vector3.new(r.Position.X, 0, r.Position.Z) - Vector3.new(dest.X, 0, dest.Z)).Magnitude
+							tpLog(('  %s landed %.0f studs from the spot'):format(pl.Name, miss))
+							if miss > 40 and miss < 1000 then
+								settings.tpOthersToMobs = false
+								saveSettings()
+								tpLog('  MISS over 40 studs -> teleport-others switched OFF')
+								pcall(function()
+									Library:Notify('Teleport others: missed by ' .. math.floor(miss) .. ' studs, switched off', 6)
+								end)
+							end
+						end
+					end
+				end)
+			end
+			return ok
+		end
+
+		-- Spooky Dungeon: the first bats always spawn at the same 4 spots the moment the run timer
+		-- starts (~6s after Start is pressed). So between runs (timer attribute gone), once the
+		-- rewards-screen drop is over (PRE_AFTER), anyone more than PRE_NEAR studs from the first
+		-- spawn spot gets teleported there, so they are standing on the bats when the wave starts.
+		local SPOOKY_SPOT = Vector3.new(606, 69, 18) -- first Vampiric Bat spawn (ground y 65.8)
+		local PRE_AFTER, PRE_NEAR, PRE_GAP = 1.0, 25, 2.5
+		task.spawn(function()
+			local nilSince, lastPre = nil, -math.huge
+			while alive do
+				local now = os.clock()
+				local between = workspace:GetAttribute('DungeonTimeLimitFormatted') == nil
+				if between then
+					nilSince = nilSince or now
+				else
+					nilSince = nil
+				end
+				if settings.tpOthersToMobs == true and tonumber(game.PlaceId) == SPOOKY and between and nilSince
+					and now - nilSince >= PRE_AFTER and now - lastPre >= PRE_GAP and othersAllWhitelisted() then
+					local far = false
+					for _, pl in ipairs(Players:GetPlayers()) do
+						local r = tpTarget(pl) and pl.Character and pl.Character:FindFirstChild('HumanoidRootPart')
+						if r and (Vector3.new(r.Position.X, 0, r.Position.Z) - Vector3.new(SPOOKY_SPOT.X, 0, SPOOKY_SPOT.Z)).Magnitude > PRE_NEAR then
+							far = true
+						end
+					end
+					if far then
+						lastPre = now
+						task.spawn(sendTo, SPOOKY_SPOT, 'pre-wave spawn spot')
+					end
+				end
+				task.wait(0.2)
+			end
+		end)
+
+		local mobConn
+		task.spawn(function()
+			local watched
+			while alive do
+				local f = workspace:FindFirstChild('Mobs')
+				if f ~= watched then
+					if mobConn then
+						mobConn:Disconnect()
+						mobConn = nil
+					end
+					watched = f
+					if f then
+						mobConn = f.ChildAdded:Connect(function(m)
+							task.spawn(onMob, m)
+						end)
+					end
+				end
+				task.wait(1)
+			end
+			if mobConn then
+				mobConn:Disconnect()
+			end
+		end)
+	end)
+	if not okTp then
+		warn('[AutoBetween] teleport-others failed to load: ' .. tostring(errTp))
+	end
+end
+
+---------------------------------------------------------------------------
+---------------------------------------------------------------------------
+-- Clear-spam lag on this account:
+--  * mute the "Reset mobs of group!" / "Successfully ran command!" chat replies (one per
+--    reset that lands, ~6-30 a second while clearing). Other chat still shows.
+--  * Spooky Dungeon: load SpookyMobHide, which (here) drops new mob models the moment
+--    SB2SpookyResetArmed is true, so this client never builds the mobs it is clearing.
+---------------------------------------------------------------------------
+pcall(function()
+	if G.SB2ResetChatMute then
+		return -- already running (survives AutoBetween reloads)
+	end
+	-- v2: after a server change this used to install before the game hooked up its chat
+	-- handler and wrapped nothing. Now it re-checks every 2s and wraps any new handler.
+	local ev = ReplicatedStorage:WaitForChild('Event', 30)
+	if not ev or not getconnections then
+		return
+	end
+	local MUTE = { ['Reset mobs of group!'] = true, ['Successfully ran command!'] = true }
+	local ours, wrapped = {}, {}
+	local state = { count = 0, alive = true }
+	G.SB2ResetChatMute = state
+	local function wrapNew()
+		for _, c in ipairs(getconnections(ev.OnClientEvent)) do
+			local f = c.Function
+			if f and not ours[f] and c.Enabled then
+				local filter = function(a, b, ...)
+					if a == 'UI' and type(b) == 'table' and b[1] == 'Chat' and MUTE[b[3]] then
+						return
+					end
+					return f(a, b, ...)
+				end
+				ours[filter] = true
+				c:Disable()
+				table.insert(wrapped, { c, ev.OnClientEvent:Connect(filter) })
+				state.count += 1
+			end
+		end
+	end
+	state.undo = function()
+		state.alive = false
+		for _, p in ipairs(wrapped) do
+			pcall(function()
+				p[2]:Disconnect()
+				p[1]:Enable()
+			end)
+		end
+		G.SB2ResetChatMute = nil
+	end
+	task.spawn(function()
+		while state.alive do
+			pcall(wrapNew)
+			task.wait(2)
+		end
+	end)
+end)
+-- hit sparks + damage numbers, mob death fade, map particles (HitFxLite.lua, same as PlayerTools Less lag)
+if isfile('PlayerTools/HitFxLite.lua') then
+	pcall(function()
+		if type(G.SB2SetHitFxLite) ~= 'function' then
+			(loadstring or load)(readfile('PlayerTools/HitFxLite.lua'), '=HitFxLite')()
+		end
+		pcall(G.SB2SetHitFxLite, true)
+		pcall(G.SB2SetNoKillFade, true)
+		pcall(G.SB2SetMapFxLite, true)
+	end)
+end
+-- fog remover (FogKill.lua: "The Fog moves on..." banner + ash/smoke screens), on this account too
+if isfile('PlayerTools/FogKill.lua') then
+	pcall(function()
+		local f = G.SB2FogKill
+		if type(f) ~= 'table' then
+			(loadstring or load)(readfile('PlayerTools/FogKill.lua'), '=FogKill')()
+			f = G.SB2FogKill
+		end
+		if type(f) == 'table' and f.set then
+			f.set(true)
+		end
+	end)
+end
+-- Server-side no-collide: keeps these accounts in the game's "NoCollision" group (set with the
+-- SetCollision admin command, so EVERYONE walks through them and nobody gets pushed; map and
+-- mobs still collide). Re-sent whenever a respawn / server change puts them back in "Players".
+-- List: getgenv().SB2NoCollideNames (default Pyrixl + NickB926).
+do
+	local myToken = {}
+	G.SB2NoCollideToken = myToken
+	task.spawn(function()
+		local lastSent = {}
+		while G.SB2NoCollideToken == myToken do
+			local names = type(G.SB2NoCollideNames) == 'table' and G.SB2NoCollideNames or { 'Pyrixl', 'NickB926' }
+			for _, n in ipairs(names) do
+				local p = Players:FindFirstChild(n)
+				local c = p and p.Character
+				local r = c and c:FindFirstChild('HumanoidRootPart')
+				if r and r.CollisionGroup ~= 'NoCollision' and os.clock() - (lastSent[n] or 0) > 5 then
+					lastSent[n] = os.clock()
+					pcall(function()
+						ReplicatedStorage.Event:FireServer('NewAdministrator', { 'RunCommand', 'SetCollision;' .. n .. ';false' })
+					end)
+				end
+			end
+			task.wait(2)
+		end
+	end)
+end
+-- Spooky: auto-hide the "Dungeon Completed" rewards screen on this account (never presses
+-- Return). Hidden 0.6s after it appears so the run-end check above still sees it.
+if tonumber(game.PlaceId) == 90146846345660 then
+	task.spawn(function()
+		local ok, rewards = pcall(function()
+			return LocalPlayer:WaitForChild('PlayerGui'):WaitForChild('CardinalUI', 30).PlayerUI.Popups:WaitForChild('Dungeon', 30):WaitForChild('Rewards', 30)
+		end)
+		if not ok or not rewards then
+			return
+		end
+		if G.SB2RewardsAutoHideConn then
+			pcall(function()
+				G.SB2RewardsAutoHideConn:Disconnect()
+			end)
+		end
+		G.SB2RewardsAutoHideConn = rewards:GetPropertyChangedSignal('Visible'):Connect(function()
+			if rewards.Visible then
+				task.delay(0.6, function()
+					if rewards.Visible then
+						rewards.Visible = false
+					end
+				end)
+			end
+		end)
+	end)
+end
+if tonumber(game.PlaceId) == 90146846345660 and isfile('PlayerTools/SpookyMobHide.lua') then
+	pcall(function()
+		local m = (loadstring or load)(readfile('PlayerTools/SpookyMobHide.lua'), '=SpookyMobHide')()
+		m.set(true)
+	end)
+end
+
 -- Keep across teleports + unload
 ---------------------------------------------------------------------------
 pcall(function()

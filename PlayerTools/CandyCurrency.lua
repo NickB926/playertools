@@ -5,7 +5,7 @@
 	2026 Enchanted Candy Bag candies first, then the older bags' candies. Shows 0 when you
 	have none. Amounts update live.
 ]]
-local BUILD = 'candy-currency-v1'
+local BUILD = 'candy-currency-v2-cached'
 local G = getgenv()
 if type(G.SB2CandyCurrencyUnload) == 'function' then
 	pcall(G.SB2CandyCurrencyUnload)
@@ -56,10 +56,13 @@ local function listed()
 	return ok and l or nil
 end
 
+-- v2: only the candy entries are tracked (scanned once at load, then kept up to date by
+-- ChildAdded/ChildRemoved), so a count never walks the whole inventory (16k items = ~96ms).
+local tracked = {} -- [entry] = candy name
 local function countOf(name)
 	local n = 0
-	for _, it in ipairs(INV:GetChildren()) do
-		if it.Name == name then
+	for it, nm in pairs(tracked) do
+		if nm == name then
 			local c = it:FindFirstChild('Count')
 			n += (c and tonumber(c.Value)) or 1
 		end
@@ -82,7 +85,7 @@ local function fmt(n)
 	return (out:gsub('^,', ''))
 end
 
-local function refresh()
+local function refreshNow()
 	for name, row in pairs(rows) do
 		if row.Parent then
 			local amt = row:FindFirstChild('Display') and row.Display:FindFirstChild('Amount')
@@ -93,15 +96,32 @@ local function refresh()
 	end
 end
 
+-- Many changes at once (opening hundreds of bags) are drawn once, 0.25s later.
+local pending = false
+local function refresh()
+	if pending then
+		return
+	end
+	pending = true
+	task.delay(0.25, function()
+		pending = false
+		if alive then
+			refreshNow()
+		end
+	end)
+end
+
 local function build()
 	local L = listed()
 	local template = L and L:FindFirstChild('Candy')
 	if not template then
 		return false
 	end
+	local made = false
 	for i, name in ipairs(CANDIES) do
 		local row = rows[name]
 		if not (row and row.Parent == L) then
+			made = true
 			row = template:Clone()
 			row.Name = PREFIX .. name
 			row.LayoutOrder = ORDER_BASE + i
@@ -118,11 +138,19 @@ local function build()
 			rows[name] = row
 		end
 	end
-	refresh()
+	if made then
+		refreshNow()
+	end
 	return true
 end
 
+local isCandy = {}
+for _, n in ipairs(CANDIES) do
+	isCandy[n] = true
+end
+
 local function hookItem(it)
+	tracked[it] = it.Name
 	local c = it:FindFirstChild('Count')
 	if c then
 		conns[#conns + 1] = c.Changed:Connect(refresh)
@@ -130,19 +158,20 @@ local function hookItem(it)
 end
 
 for _, it in ipairs(INV:GetChildren()) do
-	if table.find(CANDIES, it.Name) then
+	if isCandy[it.Name] then
 		hookItem(it)
 	end
 end
 conns[#conns + 1] = INV.ChildAdded:Connect(function(it)
-	if table.find(CANDIES, it.Name) then
+	if isCandy[it.Name] then
 		task.wait()
 		hookItem(it)
 		refresh()
 	end
 end)
 conns[#conns + 1] = INV.ChildRemoved:Connect(function(it)
-	if table.find(CANDIES, it.Name) then
+	if tracked[it] then
+		tracked[it] = nil
 		refresh()
 	end
 end)
