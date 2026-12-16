@@ -7178,25 +7178,8 @@ return function(env)
 			startAutoFloorDodgeLoop()
 		end)
 	end
-	-- Hover above the arena (the 160-stud default hover, Wendigo / big-attack / lag hovers).
-	-- Off = the dodge keeps you on the floor. Lava waves still lift you off the lava floor.
-	if not (type(Toggles) == 'table' and Toggles.DodgeHoverAbove) then
-		CombatBox:AddToggle('DodgeHoverAbove', {
-			Text = 'Dodge: hover above the arena',
-			Default = false,
-			Tooltip = 'On: in Wave Defense the dodge hovers 160 studs above the middle of the arena (and goes up for Wendigo, big attacks and lag spikes). Off: it keeps you on the floor and sidesteps there. Lava waves still lift you off the lava either way.',
-		}):OnChanged(function(value)
-			getgenv().SB2DodgeHover160 = value == true
-			if value ~= true then
-				-- Let go of the hover spot, or the fling guard keeps pulling you back up to it.
-				getgenv().SB2Hover160Pos = nil
-				getgenv().SB2DivePinPos = nil
-				getgenv().SB2AnchorLockCF = nil
-				getgenv().SB2AnchorHoldUntil = 0
-			end
-		end)
-	end
-	getgenv().SB2DodgeHover160 = type(Toggles) == 'table' and Toggles.DodgeHoverAbove and Toggles.DodgeHoverAbove.Value == true
+	-- "Dodge: hover above the arena" toggle removed (Dec 15): the dodge stays on the floor
+	getgenv().SB2DodgeHover160 = false
 	if getgenv()._SB2ReloadStartDodge == true or (DF.existing and DF.existing.Value == true) or isToggleOn('AutoFloorDodge') then
 		startAutoFloorDodgeLoop()
 	end

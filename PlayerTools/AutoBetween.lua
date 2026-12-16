@@ -13,7 +13,7 @@
 	Autoload: autoexec/02_autobetween.lua (Pyrixl only; any other account refuses to load it).
 ]]
 
-local BUILD = 'auto-between-v35n-nocollide'
+local BUILD = 'auto-between-v35p-missstreak'
 local G = getgenv()
 local compile = loadstring or load
 
@@ -2579,6 +2579,7 @@ if LocalPlayer.UserId == 475975042 then
 		end
 		local sendTo
 		local tpBusy = false
+		local missStreak = 0
 		local function onMob(mob)
 			if not alive or settings.tpOthersToMobs ~= true or not inPlace() then
 				return
@@ -2676,22 +2677,43 @@ if LocalPlayer.UserId == 475975042 then
 			if ok then
 				sent += 1
 				pcall(tpLabel.SetText, tpLabel, ('Teleports sent: %d (last: %s)'):format(sent, label))
-				-- Safety: check where the others landed; any miss over 40 studs switches this off.
+				-- Safety: check where the others landed. Switches off only when EVERYONE missed
+				-- (= the teleport itself is broken). One player off the spot (lagging, loading,
+				-- walked away) is just logged; 12:57 Paul6791 at 276 studs turned it off for all.
 				task.delay(1, function()
+					local checked, missed, worst = 0, 0, 0
 					for _, pl in ipairs(Players:GetPlayers()) do
 						local r = tpTarget(pl) and pl.Character and pl.Character:FindFirstChild('HumanoidRootPart')
 						if r then
 							local miss = (Vector3.new(r.Position.X, 0, r.Position.Z) - Vector3.new(dest.X, 0, dest.Z)).Magnitude
 							tpLog(('  %s landed %.0f studs from the spot'):format(pl.Name, miss))
+							checked += 1
 							if miss > 40 and miss < 1000 then
-								settings.tpOthersToMobs = false
-								saveSettings()
-								tpLog('  MISS over 40 studs -> teleport-others switched OFF')
-								pcall(function()
-									Library:Notify('Teleport others: missed by ' .. math.floor(miss) .. ' studs, switched off', 6)
-								end)
+								missed += 1
+								worst = math.max(worst, miss)
 							end
 						end
+					end
+					-- v35p: one all-miss send is usually the game moving players for the next run
+					-- (15:30 / 15:33: a send 3s after a good one, 62qx 120-150 studs away). Only switch
+					-- off when 3 sends in a row all missed.
+					if checked > 0 and missed == checked then
+						missStreak += 1
+					elseif checked > 0 then
+						missStreak = 0
+					end
+					if checked > 0 and missed == checked and missStreak < 3 then
+						tpLog(('  everyone missed (up to %.0f studs), %d in a row - kept on'):format(worst, missStreak))
+					elseif checked > 0 and missed == checked then
+						missStreak = 0
+						settings.tpOthersToMobs = false
+						saveSettings()
+						tpLog('  EVERYONE missed 3 sends in a row -> teleport-others switched OFF')
+						pcall(function()
+							Library:Notify('Teleport others: everyone missed (up to ' .. math.floor(worst) .. ' studs), switched off', 6)
+						end)
+					elseif missed > 0 then
+						tpLog(('  %d of %d off the spot (kept on)'):format(missed, checked))
 					end
 				end)
 			end

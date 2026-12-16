@@ -2671,6 +2671,23 @@ local function makeGroupbox(sideParent, title)
 	function box:AddLabel(text, opts)
 		return addLabel(self, text, opts)
 	end
+	function box:AddDivider()
+		-- thin line between sections of one box
+		local row = Instance.new('Frame')
+		row.Name = 'Divider'
+		row.BackgroundTransparency = 1
+		row.Size = UDim2.new(1, -16, 0, 9)
+		row.Parent = self.Container
+		local line = Instance.new('Frame')
+		line.Name = 'Line'
+		line.BorderSizePixel = 0
+		line.BackgroundColor3 = C.line
+		line.AnchorPoint = Vector2.new(0, 0.5)
+		line.Position = UDim2.new(0, 0, 0.5, 0)
+		line.Size = UDim2.new(1, 0, 0, 1)
+		line.Parent = row
+		return { Type = 'Divider', Holder = row }
+	end
 
 	track(lay:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
 		box:_relayout()

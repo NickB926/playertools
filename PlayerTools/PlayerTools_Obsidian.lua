@@ -4,7 +4,7 @@
     Remote upgrade / remote dismantle (no NPC / no dismantle GUI).
     Items / Wiki tab: snapshot Database.Items, wiki dumps (stats/buffs/icon/flags), aura chests, titling.
     Combat tab: auto skill + auto attack (same stack as AutoFarm).
-    Self tab: walkspeed, character size, and fly (noclip stays on with fly).
+    Self tab: walkspeed and fly (noclip stays on with fly).
     Also launches Infinite Yield on start.
 
     Farm / vacuum / skills live in AutoFarm/AutoFarm.lua now
@@ -8044,7 +8044,7 @@ local ok, err = pcall(function()
 		PT.refreshEggKillsButton()
 	end)
 
-	PT.PlayersBox:AddButton('Refresh profiles', refreshPlayerListDropdown)
+	-- 'Refresh profiles' button removed (Dec 15); the list still refreshes by itself
 
 	-- Rebuild dropdown option rows after load / floor-hop UI recovery.
 	-- Obsidian can leave Values in memory while the visible list stays empty/"---".
@@ -8256,7 +8256,9 @@ local ok, err = pcall(function()
 		end)
 	end
 
-	PT.PlayersBox:AddButton('View stats', function()
+	-- the View stats / kills rows are placed right under 'Keep copying their weapon' (see the reorder below)
+	PT.statsRowButtons = {}
+	PT.statsRowButtons[#PT.statsRowButtons + 1] = PT.PlayersBox:AddButton('View stats', function()
 		PT.showPlayerStatsNotify()
 	end)
 
@@ -8273,7 +8275,8 @@ local ok, err = pcall(function()
 			task.wait(2)
 		end
 	end)
-	PT.PlayersBox:AddButton('All kills', function()
+	PT.statsRowButtons[#PT.statsRowButtons + 1] = PT.mobKillsBtn
+	PT.statsRowButtons[#PT.statsRowButtons + 1] = PT.PlayersBox:AddButton('All kills', function()
 		PT.showAllProfilesMobKills()
 	end)
 
@@ -8290,7 +8293,8 @@ local ok, err = pcall(function()
 			task.wait(2)
 		end
 	end)
-	PT.PlayersBox:AddButton('All boss kills', function()
+	PT.statsRowButtons[#PT.statsRowButtons + 1] = PT.bossKillsBtn
+	PT.statsRowButtons[#PT.statsRowButtons + 1] = PT.PlayersBox:AddButton('All boss kills', function()
 		PT.showAllProfilesBossKills()
 	end)
 
@@ -8340,39 +8344,7 @@ local ok, err = pcall(function()
 		end
 	end)
 
-	PT.PlayersBox:AddLabel('Wiki hitbox')
-	PT.PlayersBox:AddButton('Copy hitbox', function()
-		local ok, line, err = pcall(PT.readSelectedHitboxLine)
-		if not ok then
-			Library:Notify('Copy hitbox error: ' .. tostring(line))
-			return
-		end
-		if not line then
-			Library:Notify(err or 'Could not read hitbox')
-			return
-		end
-		if PT.copyTextToClipboard(line) then
-			Library:Notify('Copied: ' .. line)
-		else
-			Library:Notify('Clipboard unavailable')
-		end
-	end)
-	PT.PlayersBox:AddButton('Copy weapon length', function()
-		local ok, line, err = pcall(PT.readSelectedWeaponLength)
-		if not ok then
-			Library:Notify('Weapon length error: ' .. tostring(line))
-			return
-		end
-		if not line then
-			Library:Notify(err or 'Could not measure weapon')
-			return
-		end
-		if PT.copyTextToClipboard(line) then
-			Library:Notify('Copied: ' .. line)
-		else
-			Library:Notify(line)
-		end
-	end)
+	-- 'Wiki hitbox' label, 'Copy hitbox' and 'Copy weapon length' buttons removed (Dec 15)
 	PT.PlayersBox:AddToggle('ShowWeaponLength', { Text = 'Show weapon length' }):OnChanged(function(value)
 		if not value then
 			-- Profile load can paint this off before CharacterItems exists.
@@ -8468,40 +8440,7 @@ local ok, err = pcall(function()
 		getgenv().SB2RecordWeaponLengthsWanted = true
 		PT.startRecordLoop()
 	end)
-	PT.PlayersBox:AddButton('Copy recorded lengths', function()
-		local ok, lines = pcall(PT.recordedWeaponLines)
-		if not ok then
-			Library:Notify('Copy failed: ' .. tostring(lines))
-			return
-		end
-		if type(lines) ~= 'table' or #lines == 0 then
-			Library:Notify('No weapon lengths recorded yet')
-			return
-		end
-		local text = table.concat(lines, '\n')
-		if PT.copyTextToClipboard(text) then
-			Library:Notify(('Copied %d weapons'):format(#lines))
-		else
-			Library:Notify(text)
-		end
-	end)
-	PT.PlayersBox:AddButton('Re-measure my scythes', function()
-		task.spawn(function()
-			local caught, missed = PT.remeasureMyScythes(function(i, n, name)
-				if PT.blitzStatus then
-					PT.blitzStatus.Text = ('Scythes %d/%d · %s'):format(i, n, name)
-				end
-			end)
-			if PT.blitzStatus then
-				PT.blitzStatus.Text = 'Blitz: idle'
-			end
-			if caught == nil then
-				Library:Notify(tostring(missed))
-			else
-				Library:Notify(('Scythes re-measured: %d, missed %d. Your old weapon is back.'):format(caught, missed))
-			end
-		end)
-	end)
+	-- 'Copy recorded lengths' and 'Re-measure my scythes' buttons removed (Dec 15)
 	PT.blitzStatus = PT.PlayersBox:AddLabel('Blitz: idle')
 	PT.PlayersBox:AddToggle('BlitzWeapons', { Text = 'Blitz my weapons' }):OnChanged(function(value)
 		if not value then
@@ -8875,16 +8814,7 @@ local ok, err = pcall(function()
 		pcall(Library.Notify, Library, text, 5)
 		Library.IsNotifyEnabled = gate
 	end
-	PT.PlayersBox:AddButton('Equip their weapon', function()
-		local api = copyWeaponApi()
-		if not api then
-			copyWeaponNotify('CopyWeapon.lua is missing')
-			return
-		end
-		local name = PT.getSelectedProfileName() or PT.resolveProfileName(Options.PlayerList and Options.PlayerList.Value)
-		local _, msg = api.equipFrom(name)
-		copyWeaponNotify(msg)
-	end)
+	-- 'Equip their weapon' button removed (Dec 15); 'Keep copying their weapon' below still works
 	PT.PlayersBox:AddToggle('CopyWeaponFollow', {
 		Text = 'Keep copying their weapon',
 		Tooltip = 'Whenever the selected player switches weapons, equip the same one from your inventory',
@@ -8938,11 +8868,117 @@ local ok, err = pcall(function()
 				rest[#rest + 1] = r
 			end
 		end
-		local i = 0
+		-- View stats / kills rows go right after the 'Keep copying their weapon' toggle
+		local statsSet = {}
+		for _, b in ipairs(PT.statsRowButtons or {}) do
+			local row = typeof(b) == 'Instance' and b or (type(b) == 'table' and (rawget(b, 'Button') or rawget(b, 'Base') or rawget(b, 'Holder')))
+			while typeof(row) == 'Instance' and row.Parent and row.Parent ~= c do
+				row = row.Parent
+			end
+			if typeof(row) == 'Instance' and row.Parent == c then
+				statsSet[row] = true
+			end
+		end
+		-- then Egg realm kills / Copy selected username / Teleport to player, still above Record weapon lengths
+		local lateRows, lateSet = {}, {}
+		for _, pat in ipairs({ '^Egg realm kills' }) do
+			for _, d in ipairs(c:GetDescendants()) do
+				if (d:IsA('TextLabel') or d:IsA('TextButton')) and string.find(tostring(d.Text), pat) then
+					local row = d
+					while row.Parent and row.Parent ~= c do
+						row = row.Parent
+					end
+					if row.Parent == c and not statsSet[row] and not lateSet[row] then
+						lateSet[row] = true
+						lateRows[#lateRows + 1] = row
+					end
+					break
+				end
+			end
+		end
+		local ordered, statsRows, afterRow = {}, {}, nil
 		for _, list in ipairs({ top, moved, rest }) do
 			for _, r in ipairs(list) do
+				if statsSet[r] then
+					statsRows[#statsRows + 1] = r
+				elseif lateSet[r] then
+					-- placed after the stats rows below
+				else
+					ordered[#ordered + 1] = r
+					if not afterRow then
+						for _, d in ipairs(r:GetDescendants()) do
+							if (d:IsA('TextLabel') or d:IsA('TextButton')) and d.Text == 'Keep copying their weapon' then
+								afterRow = r
+								break
+							end
+						end
+					end
+				end
+			end
+		end
+		for _, r in ipairs(lateRows) do
+			statsRows[#statsRows + 1] = r
+		end
+		-- 'All kills' and 'All boss kills' go last, below Egg realm kills
+		for _, label in ipairs({ 'All kills', 'All boss kills' }) do
+			for idx, r in ipairs(statsRows) do
+				local hit = r:IsA('TextButton') and r.Text == label
+				if not hit then
+					for _, d in ipairs(r:GetDescendants()) do
+						if (d:IsA('TextLabel') or d:IsA('TextButton')) and d.Text == label then
+							hit = true
+							break
+						end
+					end
+				end
+				if hit then
+					table.remove(statsRows, idx)
+					statsRows[#statsRows + 1] = r
+					break
+				end
+			end
+		end
+		-- 'Teleport to player' goes right under the Inventory button
+		local function rowWithText(list, text)
+			for _, r in ipairs(list) do
+				if r:IsA('TextButton') and r.Text == text then
+					return r
+				end
+				for _, d in ipairs(r:GetDescendants()) do
+					if (d:IsA('TextLabel') or d:IsA('TextButton')) and d.Text == text then
+						return r
+					end
+				end
+			end
+		end
+		local tpRow = rowWithText(ordered, 'Teleport to player')
+		local invRow = rowWithText(ordered, 'Inventory')
+		if tpRow and invRow and tpRow ~= invRow then
+			table.remove(ordered, table.find(ordered, tpRow))
+			table.insert(ordered, table.find(ordered, invRow) + 1, tpRow)
+		end
+		-- 'Copy selected username' goes right under the Profiles dropdown
+		local copyRow = rowWithText(ordered, 'Copy selected username')
+		local profRow = rowWithText(ordered, 'Profiles')
+		if copyRow and profRow and copyRow ~= profRow then
+			table.remove(ordered, table.find(ordered, copyRow))
+			table.insert(ordered, table.find(ordered, profRow) + 1, copyRow)
+		end
+		local i = 0
+		for _, r in ipairs(ordered) do
+			i += 1
+			r.LayoutOrder = i
+			if r == afterRow then
+				for _, s in ipairs(statsRows) do
+					i += 1
+					s.LayoutOrder = i
+				end
+			end
+		end
+		if not afterRow then
+			for _, s in ipairs(statsRows) do
 				i += 1
-				r.LayoutOrder = i
+				s.LayoutOrder = i
 			end
 		end
 	end)
@@ -9710,6 +9746,7 @@ local ok, err = pcall(function()
 	-- Self tab: your character. Own function so these locals stay off the outer 200-register budget.
 	;(function()
 		local SelfTab = PT.Window:AddTab('Self', 'user')
+		PT.SelfTab = SelfTab -- other sections add boxes here too (Inventory menu)
 		assert(SelfTab, 'Self tab nil')
 
 	-- Walkspeed (local character). Default comes from the same place View stats reads
@@ -9718,6 +9755,7 @@ local ok, err = pcall(function()
 		local FALLBACK_WALKSPEED = 16
 		local WalkBox = SelfTab:AddLeftGroupbox('Walkspeed')
 		assert(WalkBox, 'Walkspeed groupbox nil')
+		PT.SelfWalkBox = WalkBox -- Fly lives in this box too (see the fly section below)
 
 		local function myCharacter()
 			local char = LocalPlayer.Character
@@ -9905,210 +9943,7 @@ local ok, err = pcall(function()
 		end)
 	end
 
-	-- Local character scale (Model:ScaleTo + Humanoid body scales when available).
-	do
-		local MIN_CHAR_SCALE = 0.35
-		local MAX_CHAR_SCALE = 1.5
-		local ScaleBox = SelfTab:AddRightGroupbox('Character size')
-		assert(ScaleBox, 'Character size groupbox nil')
-
-		local function resolveCharForScale()
-			return getMyCharacterModel() or LocalPlayer.Character
-		end
-
-		local function clearScaleBaselines()
-			getgenv().SB2HumanoidScaleBase = nil
-			getgenv().SB2CharacterScaleModelId = nil
-		end
-
-		local function captureHumanoidBaselines(hum)
-			if not hum then
-				return
-			end
-			local model = hum.Parent
-			local modelId = model and model:GetFullName() or ''
-			if getgenv().SB2CharacterScaleModelId ~= modelId then
-				clearScaleBaselines()
-				getgenv().SB2CharacterScaleModelId = modelId
-			end
-			if type(getgenv().SB2HumanoidScaleBase) == 'table' then
-				return
-			end
-			local base = {}
-			for _, prop in ipairs({ 'BodyHeightScale', 'BodyWidthScale', 'BodyDepthScale', 'HeadScale' }) do
-				local v = hum[prop]
-				if type(v) == 'number' then
-					base[prop] = v
-				end
-			end
-			if type(hum.HipHeight) == 'number' then
-				base.HipHeight = hum.HipHeight
-			end
-			getgenv().SB2HumanoidScaleBase = base
-		end
-
-		local function applyHumanoidScale(hum, scale)
-			if not hum then
-				return
-			end
-			captureHumanoidBaselines(hum)
-			local base = getgenv().SB2HumanoidScaleBase
-			if type(base) ~= 'table' then
-				return
-			end
-			for _, prop in ipairs({ 'BodyHeightScale', 'BodyWidthScale', 'BodyDepthScale', 'HeadScale' }) do
-				local b = base[prop]
-				if type(b) == 'number' and type(hum[prop]) == 'number' then
-					pcall(function()
-						hum[prop] = b * scale
-					end)
-				end
-			end
-			if type(base.HipHeight) == 'number' then
-				pcall(function()
-					hum.HipHeight = base.HipHeight * scale
-				end)
-			end
-		end
-
-		local function resetCharacterScaleVisual()
-			local model = resolveCharForScale()
-			local hum = model and model:FindFirstChildOfClass('Humanoid')
-			local base = getgenv().SB2HumanoidScaleBase
-			pcall(function()
-				if model and typeof(model.ScaleTo) == 'function' then
-					model:ScaleTo(1)
-				end
-			end)
-			if hum and type(base) == 'table' then
-				for key, val in pairs(base) do
-					if type(val) == 'number' and type(hum[key]) == 'number' then
-						pcall(function()
-							hum[key] = val
-						end)
-					end
-				end
-			end
-			clearScaleBaselines()
-		end
-
-		local function applyCharacterScale(scale, pin)
-			scale = math.clamp(tonumber(scale) or 1, MIN_CHAR_SCALE, MAX_CHAR_SCALE)
-			if math.abs(scale - 1) <= 0.02 then
-				resetCharacterScaleVisual()
-				getgenv().SB2CharacterScaleWant = nil
-				return true
-			end
-
-			local model = resolveCharForScale()
-			if not model then
-				return false
-			end
-			local hum = model:FindFirstChildOfClass('Humanoid')
-
-			pcall(function()
-				if typeof(model.ScaleTo) == 'function' then
-					model:ScaleTo(scale)
-				end
-			end)
-			applyHumanoidScale(hum, scale)
-
-			if pin ~= false then
-				getgenv().SB2CharacterScaleWant = scale
-			else
-				getgenv().SB2CharacterScaleWant = nil
-			end
-			return true
-		end
-
-		ScaleBox:AddSlider('CharacterScale', {
-			Text = 'Scale',
-			Default = 1,
-			Min = MIN_CHAR_SCALE,
-			Max = MAX_CHAR_SCALE,
-			Rounding = 2,
-			Compact = true,
-			Tooltip = 'Shrink or grow your character (local). SB2 may snap back — this re-applies while pinned.',
-		}):OnChanged(function(value)
-			applyCharacterScale(value, true)
-		end)
-
-		ScaleBox:AddButton('Normal size (1.0)', function()
-			if Options.CharacterScale and type(Options.CharacterScale.SetValue) == 'function' then
-				pcall(function()
-					Options.CharacterScale:SetValue(1)
-				end)
-			end
-			resetCharacterScaleVisual()
-			getgenv().SB2CharacterScaleWant = nil
-			Library:Notify('Character scale reset')
-		end)
-
-		getgenv().SB2CharacterScaleWant = nil
-		local scaleGen = (tonumber(getgenv().SB2CharacterScaleGen) or 0) + 1
-		getgenv().SB2CharacterScaleGen = scaleGen
-		task.spawn(function()
-			while getgenv().SB2CharacterScaleGen == scaleGen do
-				if getgenv().SB2PlayerToolsManualUnload == true then
-					break
-				end
-				local want = tonumber(getgenv().SB2CharacterScaleWant)
-				if want then
-					local model = resolveCharForScale()
-					if model then
-						pcall(function()
-							if typeof(model.GetScale) == 'function' and typeof(model.ScaleTo) == 'function' then
-								local cur = model:GetScale()
-								if math.abs(cur - want) > 0.04 then
-									model:ScaleTo(want)
-								end
-							end
-						end)
-						local hum = model:FindFirstChildOfClass('Humanoid')
-						if hum then
-							applyHumanoidScale(hum, want)
-						end
-					end
-				end
-				task.wait(0.2)
-			end
-		end)
-
-		pcall(function()
-			safeConnect(LocalPlayer.CharacterAdded, function()
-				clearScaleBaselines()
-				task.defer(function()
-					local want = tonumber(getgenv().SB2CharacterScaleWant)
-					if want then
-						applyCharacterScale(want, true)
-					end
-				end)
-			end)
-		end)
-
-		-- SB2 body lives under workspace.Characters — re-apply when that model respawns.
-		task.spawn(function()
-			local lastName = nil
-			while getgenv().SB2CharacterScaleGen == scaleGen do
-				if getgenv().SB2PlayerToolsManualUnload == true then
-					break
-				end
-				local model = resolveCharForScale()
-				local name = model and model.Name
-				if name and name ~= lastName then
-					lastName = name
-					clearScaleBaselines()
-					local want = tonumber(getgenv().SB2CharacterScaleWant)
-					if want then
-						task.defer(function()
-							applyCharacterScale(want, true)
-						end)
-					end
-				end
-				task.wait(0.35)
-			end
-		end)
-	end
+	-- Character size section removed (Dec 15)
 
 	-- Infinite Yield style fly. One toggle: fly on also keeps noclip on.
 	-- WASD relative to the camera, E/Space up, Q/Ctrl down. Speed 1 = 50 studs/s.
@@ -10443,55 +10278,7 @@ local ok, err = pcall(function()
 			flyStep()
 		end
 
-		local TitleBox = SelfTab:AddLeftGroupbox('Titles')
-		assert(TitleBox, 'Titles groupbox nil')
-		TitleBox:AddToggle('TitlingSwitcher', {
-			Text = 'Title switcher',
-			Default = false,
-			Tooltip = 'Cycle every title you own on a timer.',
-		}):OnChanged(function(on)
-			if on then
-				local start = getgenv().SB2TitleSwitcherStart
-				if type(start) == 'function' then
-					start()
-					return
-				end
-				task.spawn(function()
-					for _ = 1, 40 do
-						task.wait(0.25)
-						start = getgenv().SB2TitleSwitcherStart
-						if type(start) == 'function' then
-							if Options.TitlingSwitcher and Options.TitlingSwitcher.Value == true then
-								start()
-							end
-							return
-						end
-					end
-					Library:Notify('Titling not loaded yet — reload PlayerTools', 6, true)
-				end)
-			else
-				local stop = getgenv().SB2TitleSwitcherStop
-				if type(stop) == 'function' then
-					stop()
-				end
-			end
-		end)
-		TitleBox:AddSlider('TitlingSwitcherSeconds', {
-			Text = 'Switch interval (s)',
-			Default = 0.5,
-			Min = 0.2,
-			Max = 3,
-			Rounding = 1,
-			Tooltip = 'How long to keep each owned title before swapping to the next.',
-		})
-		TitleBox:AddButton('Next title now', function()
-			local nxt = getgenv().SB2TitleSwitcherNext
-			if type(nxt) == 'function' then
-				nxt()
-				return
-			end
-			Library:Notify('Titling not loaded yet — reload PlayerTools', 6, true)
-		end)
+		-- Titles moved to the bottom of the Display box (Dec 15)
 
 		-- Display: small client-side tweaks, each its own PlayerTools file with a .set(on) API.
 		;(function()
@@ -10612,10 +10399,67 @@ local ok, err = pcall(function()
 					Tooltip = 'Empress of the Crimson Veil wings on your back with any body aura equipped. Only you see them.',
 				})
 			end
+			-- Titles (moved here from its own Self box, Dec 15): always last in Display
+			pcall(function()
+				DisplayBox:AddDivider()
+			end)
+			DisplayBox:AddToggle('TitlingSwitcher', {
+				Text = 'Title switcher',
+				Default = false,
+				Tooltip = 'Cycle every title you own on a timer.',
+			}):OnChanged(function(on)
+				if on then
+					local start = getgenv().SB2TitleSwitcherStart
+					if type(start) == 'function' then
+						start()
+						return
+					end
+					task.spawn(function()
+						for _ = 1, 40 do
+							task.wait(0.25)
+							start = getgenv().SB2TitleSwitcherStart
+							if type(start) == 'function' then
+								if Options.TitlingSwitcher and Options.TitlingSwitcher.Value == true then
+									start()
+								end
+								return
+							end
+						end
+						Library:Notify('Titling not loaded yet — reload PlayerTools', 6, true)
+					end)
+				else
+					local stop = getgenv().SB2TitleSwitcherStop
+					if type(stop) == 'function' then
+						stop()
+					end
+				end
+			end)
+			DisplayBox:AddSlider('TitlingSwitcherSeconds', {
+				Text = 'Switch interval (s)',
+				Default = 0.5,
+				Min = 0.2,
+				Max = 3,
+				Rounding = 1,
+				Tooltip = 'How long to keep each owned title before swapping to the next.',
+			})
+			DisplayBox:AddButton('Next title now', function()
+				local nxt = getgenv().SB2TitleSwitcherNext
+				if type(nxt) == 'function' then
+					nxt()
+					return
+				end
+				Library:Notify('Titling not loaded yet — reload PlayerTools', 6, true)
+			end)
 		end)()
 
-		local FlyBox = SelfTab:AddLeftGroupbox('Fly')
+		-- Fly is part of the Walkspeed box (Dec 15), under the walkspeed / jump controls
+		local FlyBox = PT.SelfWalkBox or SelfTab:AddLeftGroupbox('Fly')
 		assert(FlyBox, 'Fly groupbox nil')
+		if FlyBox == PT.SelfWalkBox then
+			pcall(function()
+				FlyBox:AddDivider()
+			end)
+		end
 		FlyBox:AddToggle('SelfFly', {
 			Text = 'Fly',
 			Default = false,
@@ -14437,6 +14281,10 @@ local ok, err = pcall(function()
 			mobRealCF = {}
 			getgenv().SB2MobRealCF = mobRealCF
 		end
+		-- weak keys: mobs that despawn without a cleanup event no longer pile up here
+		if getmetatable(mobRealCF) == nil then
+			setmetatable(mobRealCF, { __mode = 'k' })
+		end
 
 		local countNearMobs = function(origin, radius)
 			local mobsRoot = workspace:FindFirstChild('Mobs')
@@ -14566,13 +14414,13 @@ local ok, err = pcall(function()
 		;(function()
 		local CombatTab = PT.Window:AddTab('Combat', 'swords')
 		local FarmTab = PT.Window:AddTab('Farm', 'swords')
-		local BossTab = PT.Window:AddTab('Boss', 'swords')
+		local BossTab = FarmTab -- Boss tab merged into Farm (Dec 15): Boss route + Boss combo live there now
 		local CombatBox = CombatTab:AddLeftGroupbox('Combat')
-		local FarmBox = FarmTab:AddLeftGroupbox('Event dive')
+		-- empty 'Event dive' box removed (Dec 15)
 		local WdBox = FarmTab:AddRightGroupbox('Wave Defense')
 		local BossBox = BossTab:AddLeftGroupbox('Boss route')
 		assert(CombatBox, 'Combat groupbox nil')
-		assert(FarmBox, 'Farm groupbox nil')
+
 		assert(WdBox, 'Wave Defense groupbox nil')
 		assert(BossBox, 'Boss groupbox nil')
 
@@ -15438,26 +15286,16 @@ local ok, err = pcall(function()
 				hfSaved = isfile('PlayerTools/hellfire_aura.txt')
 					and tostring(readfile('PlayerTools/hellfire_aura.txt')):gsub('%s+', '') == 'true'
 			end)
-			CombatBox:AddToggle('HellfireAura', {
-				Text = 'Auto Hellfire Chains',
-				Default = hfSaved,
-				Tooltip = 'Each time Hellfire Chains comes off cooldown, it hooks the best boss within 300 studs (bosses only, normal mobs are skipped) with the normal cast and animation: 6 swipes at 100% + an 800% kick. No click needed; hops you closer if it is past hook range. Needs the skill owned.',
-			}):OnChanged(function(on)
-				local h = hfApi()
-				if h then
-					h.set(on == true, getgenv().SB2ConfigLoading == true)
-				elseif on then
-					Library:Notify('HellfireAura.lua not found in PlayerTools.', 4)
-				end
-			end)
+			-- 'Auto Hellfire Chains' toggle removed (Dec 15): make sure it is off if it was running
+			local h = getgenv().SB2HellfireAura
+			if type(h) == 'table' and type(h.set) == 'function' then
+				pcall(h.set, false, true)
+			end
+			local _ = hfApi, hfSaved
 		end)()
 
 		getgenv().SB2WindBlastCfg = getgenv().SB2WindBlastCfg or { range = 45, window = 2.6, every = 5.3 }
-		CombatBox:AddToggle('WindBlastKillaura', {
-			Text = 'Wind Blast in Killaura',
-			Default = false,
-			Tooltip = 'Casts Wind Blast every ~5s while Killaura has a mob within 45 studs, then Killaura adds Wind Blast hits (the strongest tag) for the 2.6s window after each cast.',
-		})
+		-- 'Wind Blast in Killaura' toggle removed (Dec 15); with no toggle the loop below never casts
 		task.spawn(function()
 			local gen = (getgenv().SB2WindBlastGen or 0) + 1
 			getgenv().SB2WindBlastGen = gen
@@ -25149,7 +24987,7 @@ local ok, err = pcall(function()
 			end
 		end
 
-		local ComboBox = BossTab:AddRightGroupbox('Boss combo')
+		local ComboBox = BossTab:AddLeftGroupbox('Boss combo') -- left, under Boss route (Dec 15)
 		assert(ComboBox, 'Boss combo groupbox nil')
 		local bossValues = listFloorComboBosses()
 		local defaultBoss = pickDefaultComboBoss(bossValues)
@@ -29587,7 +29425,7 @@ local ok, err = pcall(function()
 		-- Inventory lag fix (PlayerTools/InventoryLagFix.lua). Saved in PlayerTools/invlagfix.json,
 		-- which the fix itself reads on join, so this choice sticks on every account.
 		do
-			local InvMenuBox = InvTab:AddLeftGroupbox('Inventory menu')
+			local InvMenuBox = (PT.SelfTab or InvTab):AddLeftGroupbox('Inventory menu') -- on the Self tab (Dec 15)
 			local SETTING = 'PlayerTools/invlagfix.json'
 			local function savedOn()
 				if isfile and isfile(SETTING) then
