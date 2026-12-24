@@ -714,8 +714,11 @@ local PlayersService = game:GetService('Players')
 -- Features never pause for other players and nobody is kicked from parties; only
 -- you count as "yours" (so AutoBlock still blocks everyone else).
 do
-	local on = false
-	if type(isfile) == 'function' then
+	-- The lite publish rewrites this feed address in every file, so the lite build knows what it is
+	-- even when the small marker file failed to download (it then ran with the whitelist on).
+	local BUILD_FEED = 'NickB926/playertools/main'
+	local on = BUILD_FEED:find('-lite/', 1, true) ~= nil
+	if not on and type(isfile) == 'function' then
 		local ok, is = pcall(isfile, 'PlayerTools/_no_whitelist')
 		on = ok and is == true
 		-- Per account on a shared install: PlayerTools/_no_whitelist_accounts.txt (one UserId or
@@ -4423,6 +4426,17 @@ local ok, err = pcall(function()
 	PT.paddingX = CONFIG.WindowPaddingX or 12
 	PT.paddingY = CONFIG.WindowPaddingY or 60
 	PT.windowSize = UDim2.fromOffset(windowWidth, windowHeight)
+	-- Title says which one is running (Lite = whitelist off) and its version: "Ataraxia Lite 1.0.94".
+	PT.buildTitle = function()
+		local title = CONFIG.Title .. (getgenv().SB2NoWhitelist == true and ' Lite' or ' Main')
+		local ok, ver = pcall(function()
+			return game:GetService('HttpService'):JSONDecode(readfile('PlayerTools/version.json')).version
+		end)
+		if ok and type(ver) == 'string' and ver ~= '' then
+			title ..= ' ' .. ver
+		end
+		return title
+	end
 	PT.defaultWindowPosition = UDim2.new(0.5, -math.floor(windowWidth / 2), 0.5, -math.floor(windowHeight / 2))
 	PT.windowPosition = PT.defaultWindowPosition
 
@@ -4505,7 +4519,7 @@ local ok, err = pcall(function()
 	end
 
 	PT.windowInfo = {
-		Title = CONFIG.Title,
+		Title = PT.buildTitle(),
 		Footer = CONFIG.Footer,
 		Folder = 'PlayerTools',
 		Icon = PT.windowIcon,
@@ -10548,6 +10562,7 @@ local ok, err = pcall(function()
 				part('MenuLookStyle', 'look', 'New tabs + colors', 'Icons on the tabs, black rows and one font on every page.')
 				part('MenuLookTravel', 'travel', 'New Travel page', 'Clearer floor cards, a mark on the floor you are on, and a cleaner friends list.')
 				part('MenuLookTags', 'tags', 'Floor numbers + friends on floors', 'Shows F1, F2... on each floor picture, and which friends are on it.')
+				part('MenuLookPlayers', 'players', 'New Players page', 'A card for everyone on the server: picture, level, who is a friend or in your party, and a menu with inventory and spectate.')
 				part('MenuLookSmooth', 'smooth', 'Open instantly, no blur', 'The menu appears right away. Sliding it in is what makes the game freeze when you open it.')
 				part('MenuLookChat', 'chat', 'Chat behind the menu', 'The menu covers the chat instead of the chat covering the menu.')
 			end
@@ -10566,6 +10581,25 @@ local ok, err = pcall(function()
 				}, box)
 			end
 			PT.addTradeWindow(SelfTab:AddRightGroupbox('Trade window'))
+			-- the window that opens when you click an item: PlayerTools/ItemCard.lua
+			PT.addItemCard = function(box)
+				moduleToggle('ItemCard', 'ItemCard.lua', 'SB2ItemCard', {
+					Text = 'New item card',
+					Default = true,
+					Tooltip = 'Clicking an item in your inventory opens a cleaner card: picture, rarity, how many you own, aura and stats, with Delete kept away from Equip. Only you see it.',
+				}, box)
+				moduleToggle('InventoryLive', 'InventoryLive.lua', 'SB2InventoryLive', {
+					Text = 'Inventory updates by itself',
+					Default = true,
+					Tooltip = 'Auras, locks, favorites, dyes, upgrades and traded items show in the open inventory right away, also when you are viewing someone else\'s. The game only redraws it when you reopen the tab.',
+				}, box)
+				moduleToggle('CraftLook', 'CraftLook.lua', 'SB2CraftLook', {
+					Text = 'New upgrade, dismantle and forge windows',
+					Default = true,
+					Tooltip = 'Cleaner Upgrade, Dismantle and Forge windows: your chance of success as a bar, everything you picked in one grid, and forge tabs with green or red ingredient counts. Only you see it.',
+				}, box)
+			end
+			PT.addItemCard(SelfTab:AddRightGroupbox('Item card'))
 			-- PlayerTools/StaminaWatch.lua
 			moduleToggle('StaminaWatch', 'StaminaWatch.lua', 'SB2StaminaWatch', {
 				Text = 'Stamina over heads + flag no-stamina',
@@ -14607,6 +14641,71 @@ local ok, err = pcall(function()
 			return skillName
 		end
 
+		-- Is the skill name on our hits doing anything? If a mob in easy reach loses no health from it, try
+		-- plain hits. When those do land (seen twice) the server refuses that skill for this player: stop
+		-- using it for this session. Without this, killaura could swing at a mob forever and do nothing.
+		combatState.refused = combatState.refused or {} -- [skill] = true
+		combatState.refusals = combatState.refusals or {} -- [skill] = times plain hits landed where it did not
+		combatState.proof = combatState.proof or setmetatable({}, { __mode = 'k' })
+		combatState.usable = function(skill)
+			if not combatState.refused[skill] then
+				return skill
+			end
+			local far = 'Cursed Three Fold Slash'
+			return skill ~= far and not combatState.refused[far] and far or nil
+		end
+		combatState.lifeOf = function(mob)
+			local e = mob:FindFirstChild('Entity')
+			local hp, lives = e and e:FindFirstChild('Health'), e and e:FindFirstChild('HitLives')
+			if not hp or e:FindFirstChild('Immortal') then
+				return nil
+			end
+			return tonumber(hp.Value) or 0, lives and tonumber(lives.Value) or 0
+		end
+		-- the skill to put on this hit; nil = a plain hit
+		combatState.proven = function(mob, skill, dist, now)
+			local use = combatState.usable(skill)
+			if not use then
+				return nil
+			end
+			local hp, lives = combatState.lifeOf(mob)
+			if not hp or dist > 25 then -- too far for a plain hit to prove anything
+				return use
+			end
+			local p = combatState.proof[mob]
+			if not p or p.skill ~= use or now - p.at > 2 then
+				p = { skill = use, plain = false, misses = 0, settle = now + 0.5, hp = hp, lives = lives }
+				combatState.proof[mob] = p
+			end
+			p.at = now
+			local hurt = hp < p.hp or lives < p.lives
+			p.hp, p.lives = hp, lives
+			if now < p.settle then -- hits still in flight belong to the way before
+				return not p.plain and use or nil
+			end
+			if hurt then
+				p.misses = 0
+				if p.plain then
+					local n = (combatState.refusals[use] or 0) + 1
+					combatState.refusals[use] = n
+					if n >= 2 then
+						combatState.refused[use] = true
+						getgenv().SB2KillauraRefused = combatState.refused
+					end
+					p.plain, p.settle = false, now + 0.5 -- and test the skill once more
+				else
+					combatState.refusals[use] = 0
+				end
+			else
+				p.misses += 1
+				if p.misses >= 10 then
+					p.misses, p.plain, p.settle = 0, not p.plain, now + 0.5
+				end
+			end
+			use = combatState.usable(skill)
+			return not p.plain and use or nil
+		end
+
 		local fireMobAttack = function(mob, attackName)
 			if not mob or not mob.Parent or shouldSkipMob(mob) then
 				return false
@@ -14646,6 +14745,16 @@ local ok, err = pcall(function()
 							and (combatState.serverPos(mob, mr) - part.Position).Magnitude <= reach)
 					then
 						return false
+					end
+					if part and mr then
+						local dist = (mr.Position - part.Position).Magnitude
+						local okProof, use = pcall(combatState.proven, mob, picked, dist, sentNow)
+						if okProof and use ~= picked then
+							if not use and dist > 60 then
+								return false -- a plain hit does not get that far
+							end
+							tag, picked = use, use
+						end
 					end
 				end
 			end
@@ -15647,6 +15756,27 @@ local ok, err = pcall(function()
 			return (t.winner or t.phase) == 1
 		end
 		combatState.trial = nil
+		-- Fast hits that take nothing off a close mob for 3s: leave it to the normal hits for a while, they
+		-- find out what does work (combatState.proven).
+		combatState.fastProof = setmetatable({}, { __mode = 'k' })
+		combatState.fastLands = function(mob, dist, now)
+			local hp, lives = combatState.lifeOf(mob)
+			local p = combatState.fastProof[mob]
+			if not hp then
+				return true
+			end
+			if not p then
+				p = { hp = hp, lives = lives, since = now, rest = 0 }
+				combatState.fastProof[mob] = p
+			end
+			if hp < p.hp or lives < p.lives or dist > 25 or not combatState.fastMobs[mob] then
+				p.since = now
+			elseif now - p.since > 3 then
+				p.rest, p.since = now + 8, now
+			end
+			p.hp, p.lives = hp, lives
+			return now >= p.rest
+		end
 		combatState.fastTick = function(now)
 			local mode, autoPick = combatState.fastMode()
 			if not mode or isWdHubKillauraCap() then
@@ -15676,7 +15806,8 @@ local ok, err = pcall(function()
 					-- workspace.Mobs also holds a Highlight, and getMobRoot errors on it.
 					local mr = mob:IsA('Model') and getMobRoot(mob)
 					local d = mr and (getMobAttackCFrame(mob, mr, part.Position).Position - part.Position).Magnitude
-					if d and d <= 48 and isKillauraTargetMob(mob) and not shouldSkipMob(mob)
+					if d and d <= 48 and not combatState.refused['Arch Lightning'] and combatState.fastLands(mob, d, now)
+						and isKillauraTargetMob(mob) and not shouldSkipMob(mob)
 						and (mode == 'All mobs' or mobUsesHitLives(mob) or (autoPick and combatState.capFast(mob, now)))
 					then
 						found[#found + 1] = { mob = mob, d = d }

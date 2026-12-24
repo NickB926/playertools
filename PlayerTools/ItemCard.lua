@@ -1,0 +1,761 @@
+-- ItemCard.lua: the window that opens when you click an item, as a tidy card (same style as MenuLook / TradeLook).
+-- Picture, name, rarity, how many you own, aura, stats. Delete sits alone at the bottom, away from Equip.
+-- Every button is still the game's own (and OriginInfo's): they are only moved and restyled, never replaced.
+-- With more than one copy there is a Copies tab: who each came from, and +upgrade, aura, lock. Pick one and the card
+-- shows that copy, so Equip, Lock and Delete use it (Delete starts with it, then the rest from the same person).
+-- The card is only as tall as what is in it, and it follows changes (an aura put on, a copy traded away) while open.
+-- On someone else's item only the info and Origin / Aura lines show: the rest cannot work there.
+-- If anything goes wrong it puts the game's own window back.
+local VERSION = 'item-card-v5-live'
+local G = getgenv()
+if type(G.SB2ItemCard) == 'table' and type(G.SB2ItemCard.set) == 'function' then
+	pcall(G.SB2ItemCard.set, false)
+end
+local RS = game:GetService('ReplicatedStorage')
+local TS = game:GetService('TweenService')
+local LP = game:GetService('Players').LocalPlayer
+local PG = LP:WaitForChild('PlayerGui')
+local S = { version = VERSION, on = false, token = 0, total = 0, rowsHeight = 0, tab = 'stats' }
+G.SB2ItemCard = S
+
+local rgb = Color3.fromRGB
+local BACK, LINE, BUTTON = rgb(20, 20, 24), rgb(58, 58, 68), rgb(44, 44, 52)
+local TEXT, MUTED, GOLD, GREEN, RED = rgb(255, 255, 255), rgb(185, 186, 196), rgb(180, 135, 45), rgb(93, 202, 165), rgb(226, 92, 92)
+local DELETE, TITLE = rgb(74, 30, 32), rgb(243, 207, 122)
+local FONT, BOLD = Font.fromEnum(Enum.Font.Gotham), Font.fromEnum(Enum.Font.GothamMedium)
+local W, H, PAD, TOP = 540, 390, 16, 128
+local RIGHT = 302 -- where the buttons start
+
+-- which button goes where; anything not listed is an info line (Origin, Aura, whose inventory)
+local MAIN = {
+	['Use'] = true, ['Equip Right'] = true, ['Equip Left'] = true, ['Equip'] = true, ['Wear'] = true, ['Mount'] = true,
+	['Unequip'] = true, ['Apply Aura'] = true, ['Apply Dye'] = true,
+}
+local SMALL = {
+	['Lock'] = true, ['Unlock'] = true, ['Favorite'] = true, ['Unfavorite'] = true, ['Wear as vanity'] = true,
+	['Remove Aura'] = true, ['Remove Vanity'] = true, ['Remove Dye'] = true,
+}
+
+local conns, made, changed = {}, {}, {}
+local fitHeight, tagsOf
+local Bless
+local env, original, Theme, Inv, UI, holder, card, head
+local function set(o, props)
+	if not o then
+		return
+	end
+	local c = changed[o] or {}
+	changed[o] = c
+	for k, v in pairs(props) do
+		if c[k] == nil then
+			c[k] = { o[k] }
+		end
+		o[k] = v
+	end
+end
+local function new(class, parent, props)
+	local o = Instance.new(class)
+	o.Name = 'SB2Card'
+	for k, v in pairs(props) do
+		o[k] = v
+	end
+	o.Parent = parent
+	return o
+end
+local function add(class, parent, props)
+	local o = new(class, parent, props)
+	made[#made + 1] = o
+	return o
+end
+local function commas(v)
+	local n = tonumber(v)
+	if not n or n % 1 ~= 0 then
+		return tostring(v)
+	end
+	local s = ('%d'):format(n):reverse():gsub('(%d%d%d)', '%1,'):reverse():gsub('^(%-?),', '%1')
+	return s
+end
+
+-- what makes two copies the same
+local function keyOf(it)
+	local up, skin = it:FindFirstChild('Upgrade'), it:FindFirstChild('Skin')
+	return table.concat({
+		tostring(up and up.Value), tostring(skin and skin:IsA('ValueBase') and skin.Value), tostring(it:GetAttribute('Dye')),
+		tostring(it:GetAttribute('BlessingID')), tostring(it:GetAttribute('BlessingPotential')), tostring(it:GetAttribute('Locked')),
+		tostring(it:GetAttribute('Favorited')), tostring(it:GetAttribute('Origin')),
+	}, '|')
+end
+-- every copy of this item in the inventory it is in, exactly alike ones together: you first, then whoever gave the most
+local function groupsOf(d)
+	local out, by, total, own = {}, {}, 0, 0
+	local home = d.item.Parent
+	for _, it in ipairs(home and home:GetChildren() or {}) do
+		if it.Name == d.item.Name then
+			local n = it:FindFirstChild('Count')
+			own += n and n.Value or 1
+			total += 1
+			local key = keyOf(it)
+			local g = by[key]
+			if not g then
+				g = { id = tonumber(it:GetAttribute('Origin')) or 0, items = {}, key = key }
+				by[key] = g
+				out[#out + 1] = g
+			end
+			g.items[#g.items + 1] = it
+		end
+	end
+	table.sort(out, function(a, b)
+		if (a.id == LP.UserId) ~= (b.id == LP.UserId) then
+			return a.id == LP.UserId
+		end
+		if #a.items ~= #b.items then
+			return #a.items > #b.items
+		end
+		return a.key < b.key
+	end)
+	return out, total, own
+end
+-- what makes this copy different from a plain one
+function tagsOf(it)
+	local t = {}
+	local up, skin = it:FindFirstChild('Upgrade'), it:FindFirstChild('Skin')
+	if up and up.Value > 0 then
+		t[#t + 1] = '+' .. up.Value
+	end
+	local bless = it:GetAttribute('BlessingID')
+	if bless then
+		local b = Bless and Bless.Listed and Bless.Listed[bless]
+		t[#t + 1] = b and b.Name and (b.Name:gsub('^Curse of ', ''):gsub('^Blessing of ', '')) or 'Blessed'
+	end
+	if skin and skin:IsA('ValueBase') then
+		t[#t + 1] = tostring(skin.Value)
+	end
+	if it:GetAttribute('Dye') then
+		t[#t + 1] = 'Dyed'
+	end
+	if it:GetAttribute('Locked') then
+		t[#t + 1] = 'Locked'
+	end
+	if it:GetAttribute('Favorited') then
+		t[#t + 1] = 'Favorite'
+	end
+	return table.concat(t, ', ')
+end
+local function safe(text)
+	return (text:gsub('&', '&amp;'):gsub('<', '&lt;'):gsub('>', '&gt;'))
+end
+local function whoIs(id)
+	if id == 0 then
+		return 'Unknown'
+	elseif id == LP.UserId then
+		return 'You'
+	end
+	local o = G.SB2OriginInfoState -- OriginInfo.lua already looks these names up
+	local name = type(o) == 'table' and type(o.names) == 'table' and o.names[id]
+	return name or (type(o) == 'table' and o.missing and o.missing[id] and 'Deleted account') or 'ID ' .. id
+end
+
+-- the game's own list this copy is in
+local function stackOf(it)
+	for id, list in pairs(type(UI.PureStack) == 'table' and UI.PureStack or {}) do
+		if type(list) == 'table' and list[1] and list[1].Name == it.Name and table.find(list, it) then
+			return id
+		end
+	end
+end
+
+-- The game deletes from the front of its own list. Put this copy first, then the rest from the same person.
+local function toFront(d)
+	local list = type(UI.PureStack) == 'table' and d.StackID and UI.PureStack[d.StackID]
+	if type(list) ~= 'table' or not table.find(list, d.item) then
+		-- the list is out of date, or your search hides this copy: hand the game exactly the ones like it
+		local key = keyOf(d.item)
+		list = {}
+		for _, g in ipairs((groupsOf(d))) do
+			if g.key == key then
+				list = table.clone(g.items)
+			end
+		end
+		d.StackID = 'SB2Card'
+		UI.PureStack[d.StackID] = list
+	end
+	if #list < 2 then
+		return
+	end
+	local from, same, rest = d.item:GetAttribute('Origin'), {}, {}
+	for _, it in ipairs(list) do
+		if it ~= d.item then
+			local to = it:GetAttribute('Origin') == from and same or rest
+			to[#to + 1] = it
+		end
+	end
+	list[1] = d.item
+	for i, it in ipairs(same) do
+		list[1 + i] = it
+	end
+	for i, it in ipairs(rest) do
+		list[1 + #same + i] = it
+	end
+end
+S.toFront = toFront
+
+-- the parts that stay between items
+local function style()
+	set(card, {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W, H),
+		BackgroundColor3 = BACK, BackgroundTransparency = 0.04,
+	})
+	for _, n in ipairs({ 'ItemType', 'ItemName', 'ItemRarity', 'Shadow' }) do
+		set(card:FindFirstChild(n), { Visible = false })
+	end
+	set(card:FindFirstChildOfClass('UIStroke'), { Color = LINE, Thickness = 1, Transparency = 0, Enabled = true })
+	set(card.Image, { SizeConstraint = Enum.SizeConstraint.RelativeXY, Position = UDim2.fromOffset(PAD, PAD), Size = UDim2.fromOffset(96, 96) })
+	set(card.Stats, {
+		Position = UDim2.fromOffset(PAD, TOP), Size = UDim2.fromOffset(RIGHT - PAD * 2, H - TOP - PAD), ScrollBarThickness = 4,
+	})
+	set(card.Buttons, { Position = UDim2.new(), Size = UDim2.fromScale(1, 1) })
+	local list = card.Buttons:FindFirstChildOfClass('UIListLayout')
+	if list then
+		S.list = list
+		list.Parent = nil -- the buttons get their own places
+	end
+	if head then
+		return
+	end
+	head = {}
+	head.name = add('TextLabel', card, {
+		Position = UDim2.fromOffset(126, PAD - 2), Size = UDim2.new(1, -126 - 52, 0, 42), BackgroundTransparency = 1, TextColor3 = TEXT,
+		FontFace = BOLD, TextSize = 19, TextWrapped = true, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 7,
+		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center, Text = '',
+	})
+	head.kind = add('TextLabel', card, {
+		Position = UDim2.fromOffset(126, 60), Size = UDim2.new(1, -126 - PAD, 0, 18), BackgroundTransparency = 1, TextColor3 = MUTED,
+		FontFace = FONT, TextSize = 14, RichText = true, ZIndex = 7, TextXAlignment = Enum.TextXAlignment.Left, Text = '',
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+	head.chips = add('Frame', card, {
+		Position = UDim2.fromOffset(126, 86), Size = UDim2.new(1, -126 - PAD, 0, 22), BackgroundTransparency = 1, ZIndex = 7, ClipsDescendants = true,
+	})
+	new('UIListLayout', head.chips, {
+		FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder,
+	})
+	head.none = add('TextLabel', card, {
+		Position = UDim2.fromOffset(PAD, TOP), Size = UDim2.fromOffset(RIGHT - PAD * 2, 24), BackgroundTransparency = 1, TextColor3 = MUTED,
+		FontFace = FONT, TextSize = 13, ZIndex = 7, TextXAlignment = Enum.TextXAlignment.Left, Text = 'No stats on this item', Visible = false,
+	})
+	add('Frame', card, {
+		Position = UDim2.fromOffset(PAD, TOP - 9), Size = UDim2.new(1, -PAD * 2, 0, 1), BackgroundColor3 = LINE, BorderSizePixel = 0, ZIndex = 7,
+	})
+	local half = (RIGHT - PAD * 2 - 6) / 2
+	for i, n in ipairs({ 'stats', 'copies' }) do
+		local t = add('TextButton', card, {
+			Position = UDim2.fromOffset(PAD + (i - 1) * (half + 6), TOP), Size = UDim2.fromOffset(half, 26), BackgroundColor3 = BUTTON,
+			BorderSizePixel = 0, AutoButtonColor = false, Text = 'Stats', TextColor3 = TEXT, FontFace = BOLD, TextSize = 13, ZIndex = 8,
+			Visible = false,
+		})
+		new('UICorner', t, { CornerRadius = UDim.new(0, 6) })
+		head[n .. 'Tab'] = t
+		conns[#conns + 1] = t.Activated:Connect(function()
+			S.tab = n
+			S.showTab()
+		end)
+	end
+	head.copies = add('ScrollingFrame', card, {
+		Position = UDim2.fromOffset(PAD, TOP + 34), Size = UDim2.fromOffset(RIGHT - PAD * 2, H - TOP - PAD - 34), BackgroundTransparency = 1,
+		BorderSizePixel = 0, ScrollBarThickness = 4, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 7,
+		Visible = false,
+	})
+	new('UIListLayout', head.copies, { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder })
+	new('UIPadding', head.copies, { PaddingTop = UDim.new(0, 1), PaddingLeft = UDim.new(0, 1), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 1) })
+	local list = card.Stats:FindFirstChildOfClass('UIListLayout')
+	if list then
+		conns[#conns + 1] = list:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
+			fitHeight()
+		end)
+	end
+	head.scale = add('UIScale', card, {})
+	local function fit()
+		local s = holder.AbsoluteSize
+		if s.X > 0 and s.Y > 0 then
+			head.scale.Scale = math.clamp(math.min((s.X - 16) / W, (s.Y - 16) / H), 0.4, 1.25)
+		end
+	end
+	conns[#conns + 1] = holder:GetPropertyChangedSignal('AbsoluteSize'):Connect(fit)
+	fit()
+end
+
+local function chip(text, color, order)
+	local c = new('TextLabel', head.chips, {
+		Name = 'Chip', Size = UDim2.fromOffset(0, 22), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = BUTTON, BorderSizePixel = 0,
+		Text = text, TextColor3 = color, FontFace = BOLD, TextSize = 12, ZIndex = 7, LayoutOrder = order,
+	})
+	new('UICorner', c, { CornerRadius = UDim.new(0, 5) })
+	new('UIPadding', c, { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) })
+end
+
+-- only as tall as it needs to be; the same for both tabs, so it does not jump around
+function fitHeight()
+	if not head or not S.rightEnd then
+		return
+	end
+	local list = card.Stats:FindFirstChildOfClass('UIListLayout')
+	local left = S.anyStats and list and list.AbsoluteContentSize.Y / head.scale.Scale + 6 or 24
+	if S.total > 1 then
+		left = 34 + math.max(left, math.min(S.rowsHeight, 165))
+	end
+	local h = math.clamp(math.ceil(math.max(TOP + left, S.rightEnd)) + PAD, 200, H)
+	local top = S.total > 1 and TOP + 34 or TOP
+	card.Size = UDim2.fromOffset(W, h)
+	card.Stats.Size = UDim2.fromOffset(RIGHT - PAD * 2, h - top - PAD)
+	head.copies.Size = UDim2.fromOffset(RIGHT - PAD * 2, h - top - PAD)
+	if S.delete and S.delete.Parent then
+		S.delete.Position = UDim2.fromOffset(RIGHT, h - PAD - 32)
+	end
+end
+
+-- Stats or Copies; without copies there are no tabs
+function S.showTab()
+	if not head then
+		return
+	end
+	local many = S.total > 1
+	local copies = many and S.tab == 'copies'
+	head.statsTab.Visible, head.copiesTab.Visible = many, many
+	head.statsTab.BackgroundColor3 = copies and BUTTON or GOLD
+	head.copiesTab.BackgroundColor3 = copies and GOLD or BUTTON
+	head.copiesTab.Text = 'Copies (' .. commas(S.total) .. ')'
+	local top = many and TOP + 34 or TOP
+	card.Stats.Position = UDim2.fromOffset(PAD, top)
+	card.Stats.Visible = not copies
+	head.none.Position = UDim2.fromOffset(PAD, top)
+	head.none.Visible = not copies and not S.anyStats
+	head.copies.Visible = copies
+end
+
+function S.show(item)
+	local nd = Inv.GetItemData(item)
+	if nd then
+		nd.StackID = stackOf(item)
+		S.picking = true
+		pcall(env.inspectInventoryItem, nd)
+		S.picking = false
+	end
+end
+
+-- names OriginInfo has not looked up (it only knows your own items)
+local asked = {}
+local function lookUp(groups)
+	local o, ids = G.SB2OriginInfoState, {}
+	if type(o) ~= 'table' or type(o.names) ~= 'table' then
+		return
+	end
+	for _, g in ipairs(groups) do
+		if g.id > 0 and not o.names[g.id] and not asked[g.id] and #ids < 100 then
+			asked[g.id] = true
+			ids[#ids + 1] = g.id
+		end
+	end
+	if #ids > 0 then
+		task.spawn(function()
+			local ok, got = pcall(function()
+				return game:GetService('UserService'):GetUserInfosByUserIdsAsync(ids)
+			end)
+			for _, u in ipairs(ok and got or {}) do
+				o.names[u.Id] = u.Username
+			end
+			S.mark = nil -- redraw with the names
+		end)
+	end
+end
+
+-- a short summary of everything the card shows; when it changes, the card is drawn again
+local function markOf()
+	local d = S.data
+	local t = { tostring(d.item.Parent) }
+	for i, it in ipairs(S.watch) do
+		t[i + 1] = it.Parent and keyOf(it) or 'gone'
+	end
+	return table.concat(t, ';') .. (S.added or 0)
+end
+local function follow(d, groups)
+	S.data, S.watch = d, { d.item }
+	for _, g in ipairs(groups) do
+		for _, it in ipairs(g.items) do
+			if it ~= d.item and #S.watch < 300 then
+				S.watch[#S.watch + 1] = it
+			end
+		end
+	end
+	if S.addConn then
+		S.addConn:Disconnect()
+	end
+	S.addConn = d.item.Parent and d.item.Parent.ChildAdded:Connect(function(it)
+		if it.Name == d.item.Name then
+			S.added = (S.added or 0) + 1
+		end
+	end)
+	S.home, S.mark = d.item.Parent, markOf()
+	if S.following then
+		return
+	end
+	S.following = true
+	local my = S.token
+	task.spawn(function()
+		if type(setthreadidentity) == 'function' then
+			pcall(setthreadidentity, 2)
+		end
+		while S.on and S.token == my and holder.Visible do
+			task.wait(0.4)
+			if S.on and S.token == my and holder.Visible and S.mark ~= markOf() then
+				local item = S.data.item
+				if not item.Parent then -- this copy left: go to another one, or close
+					item = nil
+					for _, it in ipairs(S.home and S.home:GetChildren() or {}) do
+						if it.Name == S.data.item.Name then
+							item = it
+							break
+						end
+					end
+				end
+				if item then
+					S.show(item)
+				else
+					pcall(env.cancelInspect)
+				end
+			end
+		end
+		S.following = false
+		if S.addConn then
+			S.addConn:Disconnect()
+			S.addConn = nil
+		end
+	end)
+end
+
+local function drawCopies(d)
+	if not S.picking then
+		S.tab = 'stats'
+		head.copies.CanvasPosition = Vector2.zero
+	end
+	for _, o in ipairs(head.copies:GetChildren()) do
+		if o:IsA('TextButton') then
+			o:Destroy()
+		end
+	end
+	local groups
+	groups, S.total = S.groups, S.count
+	S.rowsHeight = 2
+	if S.total < 2 then
+		return
+	end
+	local mine = keyOf(d.item)
+	for i, g in ipairs(groups) do
+		local on = g.key == mine
+		local tags = tagsOf(g.items[1])
+		local high = tags == '' and 28 or 42 -- a second line for what is special about it
+		S.rowsHeight += high + 5
+		local b = new('TextButton', head.copies, {
+			Name = 'Copy', Size = UDim2.new(1, 0, 0, high), BackgroundColor3 = on and rgb(58, 47, 24) or rgb(30, 30, 36), BorderSizePixel = 0,
+			AutoButtonColor = true, RichText = true,
+			Text = safe(whoIs(g.id)) .. (tags ~= '' and '<br/><font color="#' .. MUTED:ToHex() .. '" size="12">' .. safe(tags) .. '</font>' or ''), TextColor3 = on and TITLE or TEXT, FontFace = on and BOLD or FONT, TextSize = 13, ZIndex = 8,
+			TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = i,
+		})
+		new('UICorner', b, { CornerRadius = UDim.new(0, 6) })
+		new('UIPadding', b, { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 60) })
+		new('TextLabel', b, {
+			AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 50, 0, 0), Size = UDim2.new(0, 60, 1, 0), BackgroundTransparency = 1,
+			Text = 'x' .. commas(#g.items), TextColor3 = MUTED, FontFace = FONT, TextSize = 13, ZIndex = 8,
+			TextXAlignment = Enum.TextXAlignment.Right,
+		})
+		b.Activated:Connect(function()
+			if type(setthreadidentity) == 'function' then
+				pcall(setthreadidentity, 2)
+			end
+			local pick
+			for _, it in ipairs(g.items) do
+				if it.Parent then
+					pick = it
+					break
+				end
+			end
+			if pick then
+				S.show(pick)
+			end
+		end)
+	end
+end
+
+-- The game tints its buttons gold again on every hover, so the colour you see is a plate behind the (see-through) button.
+local function dress(b, x, y, w, h, color, text, left)
+	for _, o in ipairs(b:GetChildren()) do
+		if o:IsA('UITextSizeConstraint') or o:IsA('UIStroke') then
+			o:Destroy()
+		end
+	end
+	b:RemoveTag('ScaledText')
+	b.AnchorPoint = Vector2.zero
+	b.SizeConstraint = Enum.SizeConstraint.RelativeXY
+	b.Position, b.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h)
+	b.BackgroundTransparency, b.ZIndex, b.BorderSizePixel = 1, 8, 0
+	b.TextScaled, b.TextSize, b.FontFace, b.TextColor3 = false, left and 12 or 14, left and FONT or BOLD, text
+	b.TextTruncate = Enum.TextTruncate.AtEnd
+	b.TextXAlignment = left and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
+	if left then
+		new('UIPadding', b, { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 8) })
+	end
+	local plate = new('Frame', b, {
+		Name = 'Plate', Size = left and UDim2.new(1, 18, 1, 0) or UDim2.fromScale(1, 1), Position = UDim2.fromOffset(left and -10 or 0, 0),
+		BackgroundColor3 = color, BorderSizePixel = 0, ZIndex = 7,
+	})
+	new('UICorner', plate, { CornerRadius = UDim.new(0, 6) })
+	local function tint(c)
+		TS:Create(plate, TweenInfo.new(0.12), { BackgroundColor3 = c }):Play()
+	end
+	b.MouseEnter:Connect(function()
+		tint(color:Lerp(TEXT, 0.14))
+	end)
+	b.MouseLeave:Connect(function()
+		tint(color)
+	end)
+end
+
+local function draw(d)
+	style()
+	local prof = d.item.Parent and d.item.Parent.Parent
+	local viewing = prof ~= nil and prof.Name ~= LP.Name
+	local own
+	S.groups, S.count, own = groupsOf(d)
+	local color = Theme.rarityColors[d.rarity] or TEXT
+	if d.rarity == 'Burst' then
+		color = Theme.rarityBorderColors.Burst or color -- its own colour is almost black
+	end
+	head.name.Text = d.name
+	local kind = { ('<font color="#%s">%s</font>'):format(color:ToHex(), d.rarity or ''), d.classname }
+	if (tonumber(d.level) or 0) > 0 then
+		kind[#kind + 1] = 'Lv. ' .. d.level
+	end
+	head.kind.Text = table.concat(kind, '  ·  ')
+	for _, o in ipairs(head.chips:GetChildren()) do
+		if o:IsA('TextLabel') then
+			o:Destroy()
+		end
+	end
+	if d.equipped then
+		chip('Equipped', GREEN, 1)
+	end
+	chip(viewing and prof.Name .. ' has ' .. commas(own) or 'You own ' .. commas(own), TEXT, 2)
+	if d.item:GetAttribute('Locked') then
+		chip('Locked', RED, 3)
+	end
+	if d.item:GetAttribute('Favorited') then
+		chip('Favorite', TITLE, 4)
+	end
+	if d.skin then
+		chip('Aura: ' .. d.skin.Name, TITLE, 5)
+	end
+
+	-- stats: the game's own lines, one quiet size
+	local any = false
+	for _, o in ipairs(card.Stats:GetChildren()) do
+		if o.Name == 'StatEntry' then
+			any = true
+			local v = o:FindFirstChild('Value')
+			for _, t in ipairs({ o, v }) do
+				t:RemoveTag('ScaledText')
+				t:SetAttribute('ViewportScale', nil)
+				t.TextScaled, t.TextSize, t.FontFace = false, 14, t == v and BOLD or FONT
+			end
+			o.Size, o.TextColor3 = UDim2.new(1, 0, 0, 25), MUTED
+			if v then
+				v.Text = commas(v.Text)
+			end
+		elseif o:IsA('GuiObject') and o.Name ~= 'StatSpacing' then
+			any = true
+		end
+	end
+	S.anyStats = any
+	card.Stats.CanvasPosition = Vector2.zero
+	drawCopies(d)
+	S.showTab()
+
+	local main, small, info, delete, close = {}, {}, {}, nil, nil
+	for _, b in ipairs(card.Buttons:GetChildren()) do
+		if b:IsA('TextButton') and b.Name ~= 'SB2Card' then
+			if b.Text == 'Cancel' then
+				close = b
+			elseif viewing and (b.Text == 'Delete' or MAIN[b.Text] or SMALL[b.Text]) then
+				b.Visible = false
+			elseif b.Text == 'Delete' then
+				delete = b
+			elseif MAIN[b.Text] then
+				main[#main + 1] = b
+			elseif SMALL[b.Text] then
+				small[#small + 1] = b
+			else
+				info[#info + 1] = b
+			end
+		end
+	end
+	local w, y = W - RIGHT - PAD, TOP
+	local half = (w - 6) / 2
+	local function pairs2(list, h, back)
+		for i, b in ipairs(list) do
+			local last = i == #list and i % 2 == 1
+			dress(b, RIGHT + (i % 2 == 0 and half + 6 or 0), y, last and w or half, h, back, TEXT)
+			if #b.Text > 13 and not last then
+				b.TextSize = 12
+			end
+			if i % 2 == 0 or last then
+				y += h + 6
+			end
+		end
+	end
+	pairs2(main, 38, GOLD)
+	pairs2(small, 32, BUTTON)
+	for _, b in ipairs(info) do
+		dress(b, RIGHT, y, w, 24, rgb(30, 30, 36), MUTED, true)
+		y += 28
+	end
+	if delete then
+		dress(delete, RIGHT, y, w, 32, DELETE, rgb(255, 170, 170))
+	end
+	S.delete = delete
+	S.rightEnd = delete and math.min(y + 42, H - PAD) or y - 6
+	if S.close then
+		S.close:Destroy()
+		S.close = nil
+	end
+	if not close then -- someone else's inventory has no Cancel
+		close = new('TextButton', card.Buttons, { Text = 'X', AutoButtonColor = false })
+		S.close = close
+		close.Activated:Connect(function()
+			env.cancelInspect()
+		end)
+	end
+	dress(close, W - PAD - 28, PAD, 28, 28, BUTTON, TEXT)
+	close.Text = 'X'
+	fitHeight()
+	lookUp(S.groups)
+	follow(d, S.groups)
+end
+S.draw = draw
+
+local function undo()
+	if env and original and env.inspectInventoryItem ~= original then
+		env.inspectInventoryItem = original
+	end
+	if Inv and G.SB2ItemCardDelete and Inv.AwaitDeleteAmount ~= G.SB2ItemCardDelete then
+		Inv.AwaitDeleteAmount = G.SB2ItemCardDelete
+	end
+	if holder and holder.Visible then
+		pcall(env.cancelInspect)
+	end
+	for _, c in ipairs(conns) do
+		c:Disconnect()
+	end
+	if S.addConn then
+		S.addConn:Disconnect()
+		S.addConn = nil
+	end
+	S.following = false
+	if S.close then
+		S.close:Destroy()
+		S.close = nil
+	end
+	for _, o in ipairs(made) do
+		o:Destroy()
+	end
+	if S.list and card then
+		S.list.Parent = card.Buttons
+	end
+	for o, props in pairs(changed) do
+		for k, v in pairs(props) do
+			pcall(function()
+				o[k] = v[1]
+			end)
+		end
+	end
+	table.clear(conns)
+	table.clear(made)
+	table.clear(changed)
+	head, S.list, S.delete, S.rightEnd, S.ready = nil, nil, nil, nil, false
+end
+
+local function giveUp(why)
+	S.lastError = tostring(why)
+	warn('[ItemCard] ' .. S.lastError)
+	S.on = false
+	S.token += 1
+	undo()
+end
+
+function S.set(want)
+	want = want == true
+	if want == S.on then
+		return
+	end
+	S.on = want
+	S.token += 1
+	local my = S.token
+	if not want then
+		undo()
+		return
+	end
+	task.spawn(function()
+		local ui
+		repeat -- never load the game's own code before the game has
+			ui = PG:FindFirstChild('CardinalUI')
+			if not (ui and ui.Enabled) then
+				task.wait(1)
+			end
+			if not S.on or S.token ~= my then
+				return
+			end
+		until ui and ui.Enabled
+		local ok, err = pcall(function()
+			local home = RS.CardinalClient.MainModule.Services.UI
+			UI, Inv = require(home), require(home.Inventory)
+			Theme = require(home.Theme)
+			pcall(function()
+				Bless = require(RS.Shared.Library.Blessings)
+			end)
+			for _, f in pairs(UI) do
+				if type(f) == 'function' and type(rawget(getfenv(f), 'inspectInventoryItem')) == 'function' then
+					env = getfenv(f)
+					break
+				end
+			end
+			assert(env, 'the item window was not found')
+			G.SB2ItemCardOrig = G.SB2ItemCardOrig or env.inspectInventoryItem
+			original = G.SB2ItemCardOrig
+			holder = ui.PlayerUI.MainFrame.TabFrames.InventoryFrame.ItemOptionsFrame
+			card = holder.Options
+			if not S.on or S.token ~= my then
+				return
+			end
+			env.inspectInventoryItem = function(d)
+				if type(setthreadidentity) == 'function' then
+					pcall(setthreadidentity, 2) -- the game's own level, or its code will not load
+				end
+				original(d)
+				local fine, why = pcall(draw, d)
+				if not fine then
+					giveUp(why)
+					original(d)
+				end
+			end
+			G.SB2ItemCardDelete = G.SB2ItemCardDelete or Inv.AwaitDeleteAmount
+			local delete = G.SB2ItemCardDelete
+			Inv.AwaitDeleteAmount = function(d, ...)
+				pcall(toFront, d)
+				return delete(d, ...)
+			end
+			S.ready = true
+		end)
+		if not ok then
+			giveUp(err)
+		end
+	end)
+end
+
+print('[ItemCard] loaded ' .. VERSION)

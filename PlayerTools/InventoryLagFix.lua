@@ -24,7 +24,7 @@
 --     time in the background, new slots a few per frame.
 -- Any error falls back to the game's original function. getgenv().SB2InvFixRestore() undoes it.
 
-local BUILD = 'invlagfix-v19-trade'
+local BUILD = 'invlagfix-v21-many'
 local g = getgenv()
 
 -- On/off switch (PlayerTools > Inventory > "Inventory lag fix"), saved for every account.
@@ -84,16 +84,26 @@ local VIRT = {
 
 -- v19: the trade window's own item list, kept short the same way (filled in further down)
 local TV = { members = {}, order = {}, dirty = true, list = nil }
+-- v20: and the item picker that Upgrade, Dismantle, "Wear as vanity" and "Apply aura" share
+local PV = { members = {}, order = {}, dirty = true, list = nil }
+local function shortList(frame)
+	if frame ~= nil then
+		return frame == TV.list and TV or frame == PV.list and PV or nil
+	end
+end
 local function inList(btn, frame)
-	if frame ~= nil and frame == TV.list then
-		return TV.members[btn] == true
+	local sl = shortList(frame)
+	if sl then
+		return sl.members[btn] == true
 	end
 	return VIRT.inList(btn, frame)
 end
 local function forget(btn)
-	if TV.members[btn] then
-		TV.members[btn] = nil
-		TV.dirty = true
+	for _, sl in ipairs({ TV, PV }) do
+		if sl.members[btn] then
+			sl.members[btn] = nil
+			sl.dirty = true
+		end
 	end
 	VIRT.forget(btn)
 end
@@ -385,6 +395,7 @@ end
 -- attributes like Favorited/Locked/blessing) or to your equipment marks it stale.
 local listVersion = 0
 local cached = { ver = -1, rows = nil, at = 0 }
+local keptFor -- the list last handed to the trade window
 local watchConns = {}
 local touched, touchedN = {}, 0 -- items added, removed or changed since the kept list was made
 local equipTouched = false
@@ -480,7 +491,7 @@ local function stopWatch()
 		dropItem(item)
 	end
 	cached.rows = nil
-	tradeKept = nil
+	keptFor = nil
 	shownList = nil
 	table.clear(rowCache)
 end
@@ -576,7 +587,6 @@ pcall(function()
 	TradeMod = require(UI.Trade)
 end)
 local bypass = Restrict and type(Restrict.TradeBypassWhitelist) == 'table' and table.find(Restrict.TradeBypassWhitelist, LP.UserId) ~= nil
-local tradeKept -- the list last handed to the trade window
 local tradeAt = 0
 local function mayTrade(prof, item)
 	local r = prof == MY and rowCache[item]
@@ -606,11 +616,332 @@ if Restrict and O.CanOfferTrading then
 	Restrict.CanOfferTrading = mayTrade
 end
 
+-- v20: the same for Dismantle and Upgrade, which asked it for every item each time you picked one.
+O.CanOfferDismantle = O.CanOfferDismantle or (Restrict and Restrict.CanOfferDismantle)
+O.CanOfferUpgrade = O.CanOfferUpgrade or (Restrict and Restrict.CanOfferUpgrade)
+local function mayDismantle(prof, item)
+	local r = prof == MY and item.Parent == MY.Inventory and rowCache[item]
+	if not r then
+		return O.CanOfferDismantle(prof, item)
+	end
+	if r._dis == nil then
+		r._dis = O.CanOfferDismantle(prof, item) == true
+	end
+	return r._dis or nil
+end
+local function mayUpgrade(prof, item) -- depends only on what kind of item it is
+	local t = prof == MY and item.Parent == MY.Inventory and typeInfo(item)
+	if not t then
+		return O.CanOfferUpgrade(prof, item)
+	end
+	if t.upgradable == nil then
+		t.upgradable = O.CanOfferUpgrade(prof, item) == true
+	end
+	return t.upgradable or nil
+end
+if Restrict and O.CanOfferDismantle and O.CanOfferUpgrade then
+	Restrict.CanOfferDismantle = mayDismantle
+	Restrict.CanOfferUpgrade = mayUpgrade
+end
+local PickMod, ForgeMod
+pcall(function()
+	PickMod = require(UI.InventoryMenu)
+end)
+pcall(function()
+	ForgeMod = require(UI.CrystalForge)
+end)
+
+-- v20: Dismantle rebuilt the whole list for every item you picked, and compared each of your items with each
+-- picked one, so it got slower with every click. Now a click only changes the slot it was on.
+local PICK = { sel = {} } -- how the list on screen was made: rows, key, which items were already picked
+O.BuildInv = O.BuildInv or (PickMod and PickMod.BuildInv)
+local function dismantling(f)
+	return type(f) == 'function' and tostring(debug.info(f, 's')):sub(-21) == 'Services.UI.Dismantle'
+end
+local function picked() -- the game's own list of picked items, as a set
+	local set, n = {}, 0
+	for _, u in pairs(debug.getupvalues(PICK.fn)) do
+		local mt = type(u) == 'table' and getmetatable(u)
+		if type(mt) == 'table' and rawget(mt, '__call') and rawget(mt, '__newindex') then
+			for i = 1, rawlen(u) do
+				local d = rawget(u, i)
+				set[d.item] = true
+				n += 1
+			end
+			return set, n
+		end
+	end
+	error('picked items not found')
+end
+local function filterPicked(rows)
+	local set, out = picked(), {}
+	PICK.sel = set
+	for _, v in ipairs(rows) do
+		if not set[v.item] and mayDismantle(MY, v.item) then
+			out[#out + 1] = v
+		end
+	end
+	return out
+end
+-- called for every full build of the picker, just before the game filters it
+function PICK.building(key)
+	PICK.rows, PICK.key, PICK.placed = nil, nil, false
+	if dismantling(PickMod.filterItemData) then
+		PICK.fn = PickMod.filterItemData
+		if pcall(picked) then
+			PickMod.filterItemData = filterPicked
+			PICK.rows, PICK.key = cached.rows, key
+		end
+	end
+end
+local function oneSlot() -- true when the list on screen could be brought up to date without building it
+	if not (PICK.rows and PICK.placed and PICK.rows == cached.rows and cached.ver == listVersion and PV.list and not PICK.edited()) then
+		return false
+	end
+	if filterKey(PickMod.invFilter) ~= PICK.key then
+		return false
+	end
+	local set = picked()
+	local stacks, pure = PickMod.LastStack, PickMod.PureStack
+	for item in pairs(PICK.sel) do
+		if not set[item] then
+			return false -- something was put back: build it properly
+		end
+	end
+	local todo = {}
+	for item in pairs(set) do
+		if not PICK.sel[item] then
+			local row = rowCache[item]
+			local id = row and row._sid
+			local at = id and stacks[id] and PV.members[stacks[id].BTN] and pure[id] and table.find(pure[id], item)
+			if not at then
+				return false
+			end
+			todo[#todo + 1] = { item, id }
+		end
+	end
+	for _, t in ipairs(todo) do
+		local item, id = t[1], t[2]
+		local st, list = stacks[id], pure[id]
+		table.remove(list, table.find(list, item))
+		local nextRow = list[1] and rowCache[list[1]]
+		if not nextRow then
+			stacks[id], pure[id] = nil, nil
+			forget(st.BTN)
+			st.BTN.Parent = nil
+			PV.queue()
+		else
+			if st.Data.item == item then -- the slot now stands for the next copy
+				local d = st.Data
+				table.clear(d)
+				for k, v in pairs(nextRow) do
+					d[k] = v
+				end
+				d.stats = table.clone(nextRow.stats)
+				d.StackID = id
+			end
+			st.Count = #list
+			st.BTN.Frame.Count.Text = #list > 1 and tostring(#list) or ''
+		end
+		PICK.sel[item] = true
+	end
+	return true
+end
+if PickMod and O.BuildInv then
+	PickMod.BuildInv = function(...)
+		if PICK.hold then -- many at once: one refresh when all are in
+			return
+		end
+		if PICK.rows then
+			local ok, done = pcall(oneSlot)
+			if ok and done then
+				g.SB2InvFixOneSlot = (g.SB2InvFixOneSlot or 0) + 1
+				return
+			elseif not ok then
+				g.SB2InvFixPickError = done
+			end
+		end
+		return O.BuildInv(...)
+	end
+end
+
+-- "How many" in Dismantle (the box is in CraftLook.lua): one click adds or takes out that many of the same item.
+local DisMod
+pcall(function()
+	DisMod = require(UI.Dismantle)
+end)
+local function many()
+	local look = g.SB2CraftLook
+	return type(look) == 'table' and look.on and type(look.takeAmount) == 'function' and look.takeAmount() or 1
+end
+local function pickedList() -- the game's list of picked items and the slots that show them, in the same order
+	local list, slots
+	for _, u in pairs(debug.getupvalues(O.DisRemove)) do
+		if type(u) == 'table' and type(getmetatable(u)) == 'table' and rawget(getmetatable(u), '__call') then
+			list = u
+		end
+	end
+	for _, u in pairs(debug.getupvalues(rawget(getmetatable(list), '__call'))) do
+		if type(u) == 'table' and typeof(rawget(u, 1)) == 'Instance' then
+			slots = u
+		end
+	end
+	return list, slots
+end
+local disWindow
+pcall(function()
+	disWindow = LP.PlayerGui.CardinalUI.PlayerUI.Dismantle
+end)
+O.SelectItems = O.SelectItems or (PickMod and PickMod.SelectItems)
+if PickMod and DisMod and O.SelectItems then
+	local env = getfenv(DisMod.Init)
+	local fns = type(env.pointers) == 'table' and env.pointers.functions
+	O.DisRemove = O.DisRemove or (fns and fns.Remove)
+	PickMod.SelectItems = function(click, options)
+		if not (dismantling(click) and O.DisRemove and disWindow) then
+			return O.SelectItems(click, options)
+		end
+		return O.SelectItems(function(data, btn)
+			if PICK.hold then -- still adding the last lot
+				return
+			end
+			local n = many()
+			local copies = n > 1 and PickMod.PureStack and PickMod.PureStack[data.StackID]
+			if not copies then
+				return click(data, btn)
+			end
+			copies = table.clone(copies)
+			local list = pickedList()
+			PICK.hold = true
+			local ok, err = pcall(function()
+				local start = os.clock()
+				for i = 1, math.min(n, #copies) do
+					click({ item = copies[i] }, btn)
+					if os.clock() - start > 0.012 then
+						task.wait()
+						start = os.clock()
+						if not disWindow.Visible or pickedList() ~= list then -- closed, or dismantled already
+							break
+						end
+					end
+				end
+			end)
+			PICK.hold = nil
+			if not ok then
+				g.SB2InvFixPickError = err
+			end
+			if disWindow.Visible then
+				PickMod.BuildInv()
+			end
+		end, options)
+	end
+	if O.DisRemove then
+		local function takeOut(e) -- the game only hides the slot and never deletes it, so they pile up
+			local _, slot = pcall(function()
+				local list, slots = pickedList()
+				return slots[table.find(list, e)]
+			end)
+			O.DisRemove(e)
+			if typeof(slot) == 'Instance' then
+				slot.Visible = false
+				task.defer(slot.Destroy, slot)
+			end
+		end
+		fns.Remove = function(entry)
+			local n = many()
+			if n <= 1 or PICK.hold then
+				return takeOut(entry)
+			end
+			local row = rowCache[entry.item]
+			local id = row and row._sid
+			local same = {}
+			for _, e in ipairs((pickedList())) do
+				local r = rowCache[e.item]
+				if e ~= entry and id and r and r._sid == id then
+					same[#same + 1] = e
+				end
+			end
+			PICK.hold = true
+			local ok, err = pcall(function()
+				for i = #same, math.max(1, #same - n + 2), -1 do -- newest first; the clicked one goes last
+					takeOut(same[i])
+				end
+				takeOut(entry)
+			end)
+			PICK.hold = nil
+			if not ok then
+				g.SB2InvFixPickError = err
+			end
+			PickMod.BuildInv()
+		end
+		PICK.fns = fns
+		g.SB2InvFixMany = true
+	end
+end
+
+-- v20: the forge counted every ingredient of every recipe from scratch (0.5 s) each time any item came or went,
+-- and kept doing it after it was closed. Count once per change, and let go of the recipes when it closes.
+O.ForgeCount = O.ForgeCount or (ForgeMod and ForgeMod.GetItemCount)
+local forgeConn
+if ForgeMod and O.ForgeCount and Restrict then
+	local at, byName, counts = -1, {}, {}
+	ForgeMod.GetItemCount = function(name)
+		if not watching then
+			return O.ForgeCount(name)
+		end
+		if at ~= listVersion then
+			at = listVersion
+			table.clear(byName)
+			table.clear(counts)
+			for _, c in ipairs(MY.Inventory:GetChildren()) do
+				local n = c.Name
+				local l = byName[n]
+				if l then
+					l[#l + 1] = c
+				else
+					byName[n] = { c }
+				end
+			end
+		end
+		local n = counts[name]
+		if not n then
+			local l = byName[name]
+			local stack = l and l[1]:FindFirstChild('Count')
+			if stack then
+				n = stack.Value
+			else
+				n = 0
+				for _, c in ipairs(l or {}) do
+					n += Restrict.CanOfferCrafting(MY, c) and 1 or 0
+				end
+			end
+			counts[name] = n
+		end
+		return n
+	end
+	pcall(function()
+		local ui = LP.PlayerGui.CardinalUI.PlayerUI.CrystalForge
+		local function closed()
+			task.defer(function()
+				if not ui.Visible and #ForgeMod.Updates > 0 then
+					ForgeMod.CurrentSection = nil
+					ForgeMod.Cleanup()
+				end
+			end)
+		end
+		forgeConn = ui:GetPropertyChangedSignal('Visible'):Connect(closed)
+		closed()
+	end)
+end
+
 local shownList -- the list last handed to the game's own inventory page
-local function fastInventoryData(filter, forPage, forTrade)
+local function fastInventoryData(filter, forPage, forTrade, forPick)
 	local view = LP:GetAttribute('ViewingProfile')
 	local base = baseProfile()
 	local prof = view and RS.Profiles:FindFirstChild(view) or base
+	if forPick then -- you pick from your own items, also while you are looking at someone else's inventory
+		base, prof = MY, MY
+	end
 	local sorted
 	if watching and prof == MY and base == MY then
 		-- safety: all again at least every 10 min even if no change was seen
@@ -622,14 +953,19 @@ local function fastInventoryData(filter, forPage, forTrade)
 		sorted = buildSorted(prof, base, false) -- someone else's inventory: no keeping
 	end
 	-- the inventory page only reads its list: with nothing changed it can have the same one again
-	local key = sorted == cached.rows and not forTrade and filterKey(filter) or nil
+	local key = sorted == cached.rows and not forTrade and not forPick and filterKey(filter) or nil
 	if forPage and key and shownList and shownList.rows == sorted and shownList.key == key and not LP:GetAttribute('ViewingProfile') then
 		return shownList.out
 	end
 	-- trade window: while your inventory stays the same, the same rows again with their counts put back
 	-- (the game lowers the counts of what is already in the offer)
-	local tradeKey = forTrade and sorted == cached.rows and filterKey(filter) or nil
-	if tradeKey and tradeKept and tradeKept.rows == sorted and tradeKept.key == tradeKey then
+	local tradeKey = (forTrade or forPick) and sorted == cached.rows and filterKey(filter) or nil
+	if forPick then
+		PICK.building(tradeKey)
+		tradeKey = nil -- always its own copies: a slot's row is changed in place when one of its items is picked
+	end
+	local tradeKept = tradeKey and keptFor
+	if tradeKept and tradeKept.rows == sorted and tradeKept.key == tradeKey then
 		local counts = tradeKept.counts
 		for i, r in ipairs(tradeKept.out) do
 			if r.count ~= counts[i] then
@@ -651,7 +987,7 @@ local function fastInventoryData(filter, forPage, forTrade)
 		for i, r in ipairs(out) do
 			counts[i] = r.count
 		end
-		tradeKept = { rows = sorted, key = tradeKey, out = out, counts = counts }
+		keptFor = { rows = sorted, key = tradeKey, out = out, counts = counts }
 		out = table.clone(out)
 		tradeAt = os.clock()
 	end
@@ -676,7 +1012,14 @@ local function fastGet(filter)
 	local src, name = debug.info(2, 'sn') -- who asks (not through pcall: that would count as a caller)
 	local forPage = name == 'buildInventoryList' and tostring(src):sub(-11) == 'Services.UI'
 	local forTrade = name == 'buildTradeInventory' and Restrict ~= nil
-	local ok, rows = pcall(fastInventoryData, filter, forPage, forTrade)
+	local forPick = false
+	if name == 'buildInventory' and tostring(src):sub(-13) == 'InventoryMenu' then
+		forPick = true
+	elseif not forPage and not forTrade then -- through PlayerTools' own filter
+		local src3, name3 = debug.info(3, 'sn')
+		forPick = name3 == 'buildInventory' and tostring(src3):sub(-13) == 'InventoryMenu'
+	end
+	local ok, rows = pcall(fastInventoryData, filter, forPage, forTrade, forPick)
 	if ok and rows then
 		return rows
 	end
@@ -725,6 +1068,7 @@ local function edited()
 	local e = editor or g.SB2ItemEditor
 	return type(e) == 'table' and type(e.overrides) == 'table' and next(e.overrides) ~= nil
 end
+PICK.edited = edited
 -- Same result as the game's StackItems; the name an item stacks under is remembered per item.
 local function fastStack(data)
 	local out, pure, seen = {}, {}, {}
@@ -774,7 +1118,7 @@ function Inv.StackItems(owner, data)
 		return last.out
 	end
 	local out, pure
-	if (from or (owner == TradeMod and TradeMod ~= nil)) and rules and not edited() then
+	if (from or (owner ~= nil and (owner == TradeMod or owner == PickMod))) and rules and not edited() then
 		local ok
 		ok, out, pure = pcall(fastStack, data)
 		if not ok then
@@ -806,8 +1150,9 @@ function Inv.IncrementInventoryPlacement(u68, u69, u70, u71)
 	if not u68.LastStack then
 		u68.LastStack = {}
 	end
-	if u68.iFrame ~= nil and u68.iFrame == TV.list then
-		u71 = TV.update -- the game would measure only the slots on screen
+	local sl = shortList(u68.iFrame)
+	if sl then
+		u71 = sl.update -- the game would measure only the slots on screen
 	end
 	local pending = false
 	local function resize()
@@ -860,16 +1205,18 @@ function Inv.IncrementInventoryPlacement(u68, u69, u70, u71)
 				btn.Name = name
 			end
 			if btn.LayoutOrder ~= v.Index then
-				TV.dirty = true
+				if sl then
+					sl.dirty = true
+				end
 				btn.LayoutOrder = v.Index
 			end
-			if u68.iFrame == TV.list and TV.list then
-				if not TV.members[btn] then
-					TV.members[btn] = true
-					TV.dirty = true
+			if sl then
+				if not sl.members[btn] then
+					sl.members[btn] = true
+					sl.dirty = true
 				end
 				if at == SCREENFUL then
-					TV.update()
+					sl.update()
 				end
 			elseif not VIRT.inList(btn, u68.iFrame) then
 				if at <= SCREENFUL or cur.AfterParented or not VIRT.keep(btn, u68.iFrame) then
@@ -893,6 +1240,9 @@ function Inv.IncrementInventoryPlacement(u68, u69, u70, u71)
 		end
 		VIRT.refresh()
 		pcall(u71)
+		if sl == PV then
+			PICK.placed = true
+		end
 		-- The resize callback reads UIGridLayout.AbsoluteContentSize, which only updates after
 		-- layout runs. Called right after parenting a batch it reads the old height, so the
 		-- popup picker (Wear as vanity / Apply aura) got a too-short canvas and could not
@@ -935,7 +1285,7 @@ function Inv.CleanupInventory(u83, u84, u85)
 				v.BTN:Destroy()
 				u83.LastStack[i] = nil
 			elseif putAway then
-				local trade = u83.iFrame == TV.list and TV.list ~= nil
+				local trade = shortList(u83.iFrame) ~= nil
 				forget(v.BTN)
 				if trade then
 					v.BTN.Parent = nil -- LastStack holds on to it
@@ -944,8 +1294,9 @@ function Inv.CleanupInventory(u83, u84, u85)
 				end
 			end
 		end
-		if u83.iFrame == TV.list and TV.list then
-			TV.queue()
+		local sl = shortList(u83.iFrame)
+		if sl then
+			sl.queue()
 		end
 	end)
 end
@@ -1406,8 +1757,8 @@ end
 
 -- The trade window: every one of its slots (1,271 here, 44,000 pieces) sat in the grid, 21 fps. Same idea as
 -- above, simpler: slots only ever come and go through our own placement and cleanup.
-local tradeConns, tradeOff = {}, {}
-local function tradeStop()
+local function listStop(TV)
+	local tradeConns, tradeOff = TV.conns or {}, TV.off or {}
 	for _, c in ipairs(tradeConns) do
 		c:Disconnect()
 	end
@@ -1421,7 +1772,7 @@ local function tradeStop()
 	local list = TV.list
 	TV.list = nil
 	if list then
-		list.Position = UDim2.new(0.5, 0, 0, 10)
+		list.Position = TV.home
 		for b in pairs(TV.members) do
 			pcall(function()
 				b.Parent = list
@@ -1431,15 +1782,17 @@ local function tradeStop()
 	table.clear(TV.members)
 	table.clear(TV.order)
 end
-local function tradeStart()
-	local tradeUI = PG.CardinalUI.PlayerUI.Trade
-	local scroll = tradeUI.TradeInventory.TabFrames.InventoryFrame.Inventory
+local function listStart(TV, scroll, owner, stats)
+	local tradeConns, tradeOff = {}, {}
+	TV.conns, TV.off, TV.dirty = tradeConns, tradeOff, true
 	local list = scroll.List
+	TV.home = list.Position
+	local gap = TV.home.Y.Offset
 	local gl = list.UIGridLayout
 	-- the game sizes the scroll area from what is in the grid; with only the rows on screen in it, we do that
 	for _, c in ipairs(getconnections(gl:GetPropertyChangedSignal('AbsoluteContentSize'))) do
 		local f = c.Function
-		if f and tostring(debug.info(f, 's')):sub(-17) == 'Services.UI.Trade' then
+		if f and tostring(debug.info(f, 's')):sub(-#owner) == owner then
 			c:Disable()
 			tradeOff[#tradeOff + 1] = c
 		end
@@ -1477,7 +1830,7 @@ local function tradeStart()
 				scroll.CanvasSize = canvas
 			end
 			local y = scroll.CanvasPosition.Y
-			local top = math.max(0, math.floor((y - 10) / rowH) - 2)
+			local top = math.max(0, math.floor((y - gap) / rowH) - 2)
 			local a = top * cols + 1
 			local z = math.min(n, (math.floor((y + scroll.AbsoluteWindowSize.Y) / rowH) + 3) * cols)
 			if full or a ~= i0 or z ~= i1 then
@@ -1488,13 +1841,13 @@ local function tradeStart()
 						b.Parent = want
 					end
 				end
-				list.Position = UDim2.new(0.5, 0, 0, 10 + math.floor(top * rowH + 0.5))
+				list.Position = TV.home + UDim2.fromOffset(0, math.floor(top * rowH + 0.5))
 			end
 		end)
 		busy = false
 		if not ok then
-			warn('[InventoryLagFix] trade list error, turning that part off: ' .. tostring(err))
-			tradeStop()
+			warn('[InventoryLagFix] ' .. owner .. ' list error, turning that part off: ' .. tostring(err))
+			listStop(TV)
 		end
 	end
 	local queued = false
@@ -1522,7 +1875,7 @@ local function tradeStart()
 	tradeConns[#tradeConns + 1] = gl:GetPropertyChangedSignal('CellSize'):Connect(again)
 	tradeConns[#tradeConns + 1] = gl:GetPropertyChangedSignal('CellPadding'):Connect(again)
 	again()
-	g.SB2InvFixTradeStats = function()
+	g[stats] = function()
 		local shown = 0
 		for _, b in ipairs(list:GetChildren()) do
 			shown += b:IsA('GuiButton') and 1 or 0
@@ -1530,15 +1883,30 @@ local function tradeStart()
 		return { slots = #TV.order, shown = shown }
 	end
 end
+local function tradeStop()
+	listStop(TV)
+	listStop(PV)
+end
 if g.SB2InvFixTradeStop then
 	pcall(g.SB2InvFixTradeStop)
 end
 g.SB2InvFixTradeStop = tradeStop
 do
-	local ok, err = pcall(tradeStart)
+	local ui = PG.CardinalUI.PlayerUI
+	local ok, err = pcall(function()
+		listStart(TV, ui.Trade.TradeInventory.TabFrames.InventoryFrame.Inventory, 'Services.UI.Trade', 'SB2InvFixTradeStats')
+	end)
 	g.SB2InvFixTrade = ok or tostring(err)
 	if not ok then
-		tradeStop()
+		listStop(TV)
+	end
+	ok, err = pcall(function()
+		assert(PickMod and rules, 'no picker')
+		listStart(PV, ui.Inventory.TabFrames.InventoryFrame.Inventory, 'Services.UI.InventoryMenu', 'SB2InvFixPickStats')
+	end)
+	g.SB2InvFixPick = ok or tostring(err)
+	if not ok then
+		listStop(PV)
 	end
 end
 
@@ -1676,14 +2044,35 @@ g.SB2InvFixRestore = function()
 	g.SB2InvFixWatchGen = (g.SB2InvFixWatchGen or 0) + 1
 	uncullAll()
 	tradeStop()
+	if forgeConn then
+		forgeConn:Disconnect()
+		forgeConn = nil
+	end
 	if g.SB2OrigGetInventoryData == fastGet then
 		g.SB2OrigGetInventoryData = O.GetInventoryData
 	end
 	for k, f in pairs(O) do
 		if k == 'SetRarity' then
 			SlotMod.SetRarity = f
-		elseif k == 'CanOfferTrading' then
-			Restrict.CanOfferTrading = f
+		elseif k == 'CanOfferTrading' or k == 'CanOfferDismantle' or k == 'CanOfferUpgrade' then
+			Restrict[k] = f
+		elseif k == 'BuildInv' then
+			if PickMod then
+				PickMod.BuildInv = f
+			end
+		elseif k == 'SelectItems' then
+			if PickMod then
+				PickMod.SelectItems = f
+			end
+		elseif k == 'DisRemove' then
+			if PICK.fns then
+				PICK.fns.Remove = f
+			end
+			g.SB2InvFixMany = nil
+		elseif k == 'ForgeCount' then
+			if ForgeMod then
+				ForgeMod.GetItemCount = f
+			end
 		elseif k == 'GetInventoryData' then
 			if Inv.GetInventoryData == fastGet then
 				Inv.GetInventoryData = f
@@ -1735,6 +2124,9 @@ task.spawn(function()
 					end
 					if rowCache[r.item] == r and Restrict then
 						mayTrade(MY, r.item)
+						if O.CanOfferDismantle then
+							mayDismantle(MY, r.item)
+						end
 					end
 					if i % 50 == 0 then
 						breathe()

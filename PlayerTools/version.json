@@ -1,6 +1,6 @@
 {
-    "version":  "1.0.93",
-    "message":  "Auto swing works again: a game update had broken it.",
+    "version":  "1.0.94",
+    "message":  "Killaura: Lite no longer locks when a file is missing, and normal hits are used if a skill does nothing. New item card, upgrade, dismantle and Players windows. Title shows Lite or Main.",
     "files":  [
                   "PlayerTools/AntiFling.lua",
                   "PlayerTools/Ataraxia.iy",
@@ -29,6 +29,7 @@
                   "PlayerTools/ClearCharItems.iy",
                   "PlayerTools/ClearVelChat.lua",
                   "PlayerTools/CopyWeapon.lua",
+                  "PlayerTools/CraftLook.lua",
                   "PlayerTools/DeathProf.lua",
                   "PlayerTools/DungeonEndGround.lua",
                   "PlayerTools/DyeTool.lua",
@@ -48,9 +49,11 @@
                   "PlayerTools/IdlePoseSwap.lua",
                   "PlayerTools/init.lua",
                   "PlayerTools/InventoryLagFix.lua",
+                  "PlayerTools/InventoryLive.lua",
                   "PlayerTools/InventoryScanner.lua",
                   "PlayerTools/InventoryScrollKeep.lua",
                   "PlayerTools/InventoryThemes.lua",
+                  "PlayerTools/ItemCard.lua",
                   "PlayerTools/ItemDelete.lua",
                   "PlayerTools/ItemEditor.lua",
                   "PlayerTools/iy_cache.lua",
@@ -144,5 +147,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261224083833"
+    "build":  "20261224094707"
 }

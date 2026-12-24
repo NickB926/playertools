@@ -2,7 +2,7 @@
 -- Tabs get an icon and a gold line under the open one. Travel gets a floor search, readable names and a
 -- "You are here" mark. Every button is still the game's own: only looks change, and only on your screen.
 -- Kept light on purpose: nothing is added to inventory slots, that once stopped the inventory from loading.
-local VERSION = 'menu-look-v12-still'
+local VERSION = 'menu-look-v13-players'
 local G = getgenv()
 if type(G.SB2MenuLook) == 'table' and type(G.SB2MenuLook.set) == 'function' then
 	pcall(G.SB2MenuLook.set, false)
@@ -10,7 +10,7 @@ end
 local PG = game:GetService('Players').LocalPlayer:WaitForChild('PlayerGui')
 local S = { version = VERSION, on = false }
 G.SB2MenuLook = S
--- each part has its own toggle: look, travel, tags, smooth, chat. Missing = on.
+-- each part has its own toggle: look, travel, tags, smooth, chat, players. Missing = on.
 local PARTS = type(G.SB2MenuLookParts) == 'table' and G.SB2MenuLookParts or {}
 G.SB2MenuLookParts = PARTS
 local function has(part)
@@ -462,6 +462,177 @@ local function stylePages(pages, alive)
 	end)
 end
 
+-- Players: a card for everyone: picture, name, level, who is a friend or in your party, and the buttons.
+-- The name, Party and Trade are the game's own; the three dots open the same little menu as a name in the chat.
+local friendOf = {}
+local function levelOf(profile)
+	local xp = profile and profile:FindFirstChild('Stats') and profile.Stats:FindFirstChild('Exp')
+	return xp and math.floor(math.max(xp.Value, 0) ^ (1 / 3) + 1e-6) or nil -- level 500 = 500 x 500 x 500 xp
+end
+local function partyOf(profile)
+	local party = profile and profile:FindFirstChild('Party')
+	local id = party and party:FindFirstChild('Id') and party.Id.Value or 0
+	return id ~= 0 and id or nil, party and party:FindFirstChild('Members') and #party.Members:GetChildren() or 0
+end
+local function stylePlayers(pages, alive)
+	local Players, profiles = game:GetService('Players'), game:GetService('ReplicatedStorage').Profiles
+	local LP = Players.LocalPlayer
+	local page = pages.PlayerList
+	local list = page.NameList
+	local cards = {}
+	local grid = list:FindFirstChildOfClass('UIGridLayout')
+	local function fit()
+		local two = page.AbsoluteSize.X >= 620
+		set(grid, { CellPadding = UDim2.fromOffset(8, 6), CellSize = two and UDim2.new(0.5, -8, 0, 54) or UDim2.new(1, -8, 0, 54) })
+	end
+	fit()
+	on(page:GetPropertyChangedSignal('AbsoluteSize'), fit)
+	set(list, { ScrollBarThickness = 4, ScrollBarImageColor3 = LINE })
+	set(list:FindFirstChildOfClass('UIPadding'), { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 4) })
+
+	local function refresh(row, card)
+		local profile = profiles:FindFirstChild(row.Name)
+		local mine = row.Name == LP.Name
+		local level = levelOf(profile)
+		local party, size = partyOf(profile)
+		local ours = party ~= nil and party == partyOf(profiles:FindFirstChild(LP.Name)) and not mine
+		local friend = card.id and friendOf[card.id] == true
+		local bits = { level and 'Level ' .. level or 'Loading' }
+		if ours then
+			bits[#bits + 1] = '<font color="#5dcaa5">In your party</font>'
+		elseif friend then
+			bits[#bits + 1] = '<font color="#f3cf7a">Friend</font>'
+		end
+		if party and not ours then
+			bits[#bits + 1] = size > 1 and 'Party of ' .. size or 'In a party'
+		end
+		local words = table.concat(bits, '  \u{00B7}  ')
+		if card.info.Text ~= words then
+			card.info.Text = words
+		end
+		card.edge.Color = ours and HERE or (friend or mine) and GOLD or LINE
+		local order = mine and -1 or ours and 0 or friend and 1 or 2 -- you, your party, friends, everyone else
+		if row.LayoutOrder ~= order then
+			set(row, { LayoutOrder = order })
+		end
+	end
+	local function style(row)
+		local holder = row:IsA('Frame') and row:FindFirstChild('Holder')
+		if not holder or cards[row] or holder:FindFirstChild('SB2Look') then
+			return
+		end
+		local who = Players:FindFirstChild(row.Name)
+		local id = who and who.UserId
+		set(holder, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = CARD, BackgroundTransparency = 0.3 })
+		local edge = add('UIStroke', holder, { Color = LINE, Thickness = 1, Transparency = 0.35, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+		local face = add('ImageLabel', holder, {
+			AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = LINE,
+			BackgroundTransparency = 0.4, BorderSizePixel = 0, ZIndex = 2,
+			Image = id and ('rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150'):format(id) or '',
+		})
+		add('UICorner', face, { CornerRadius = UDim.new(1, 0) })
+		local mine = row.Name == LP.Name
+		local room = mine and 66 or 218 -- what the picture and the buttons need
+		local name = holder.PlayerName
+		set(name, {
+			Position = UDim2.fromOffset(58, 8), Size = UDim2.new(1, -room, 0, 20), TextScaled = false, TextSize = 15, FontFace = BOLD,
+			TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2,
+		})
+		local _, sat, val = name.TextColor3:ToHSV()
+		if sat < 0.1 or val < 0.35 then
+			set(name, { TextColor3 = TEXT })
+		end
+		local badge = name:FindFirstChild('VerifiedBadge')
+		if badge then
+			set(badge, { Position = UDim2.new(0, name.TextBounds.X + 5, 0.5, -7), Size = UDim2.fromOffset(14, 14) })
+		end
+		local info = add('TextLabel', holder, {
+			Position = UDim2.fromOffset(58, 28), Size = UDim2.new(1, -room, 0, 16), BackgroundTransparency = 1, RichText = true, Text = '',
+			TextSize = 12, FontFace = FONT, TextColor3 = MUTED, TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2,
+		})
+		local buttons = holder:FindFirstChild('Buttons')
+		if buttons and not mine then
+			set(buttons, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(146, 28) })
+			set(buttons:FindFirstChildOfClass('UIListLayout'), { Padding = UDim.new(0, 5) })
+			for i, k in ipairs({ 'Party', 'Trade' }) do
+				local b = buttons:FindFirstChild(k)
+				if b then
+					set(b, { Size = UDim2.new(0, 55, 1, 0), LayoutOrder = i })
+					set(b:FindFirstChild('BoxShadow'), { Visible = false })
+					local l = b:FindFirstChild('Label')
+					if l then
+						set(l, { Size = UDim2.new(1, -6, 0, 14), TextScaled = true, FontFace = BOLD, TextWrapped = true })
+						add('UITextSizeConstraint', l, { MaxTextSize = 13, MinTextSize = 7 })
+					end
+				end
+			end
+			local more = add('TextButton', buttons, {
+				Size = UDim2.new(0, 26, 1, 0), LayoutOrder = 3, BackgroundColor3 = LINE, BackgroundTransparency = 0.2, BorderSizePixel = 0,
+				Text = '\u{2022}\u{2022}\u{2022}', TextSize = 11, FontFace = BOLD, TextColor3 = TEXT, AutoButtonColor = true, ZIndex = 3,
+			})
+			add('UICorner', more, { CornerRadius = UDim.new(0, 6) })
+			more.Activated:Connect(function()
+				local menu = G.SB2ChatNameMenu
+				if type(menu) == 'table' and type(menu.open) == 'function' then
+					local at = more.AbsolutePosition
+					-- opened after this click is over, or the click itself closes it again
+					task.defer(function()
+						if type(setthreadidentity) == 'function' then
+							pcall(setthreadidentity, 8)
+						end
+						menu.open(row.Name, at.X - 144, at.Y)
+					end)
+				end
+			end)
+			more.Visible = type(G.SB2ChatNameMenu) == 'table'
+		end
+		local card = { info = info, edge = edge, id = id }
+		cards[row] = card
+		refresh(row, card)
+		if id and not mine and friendOf[id] == nil then
+			task.spawn(function()
+				local ok, yes = pcall(LP.IsFriendsWith, LP, id)
+				if ok then
+					friendOf[id] = yes
+				end
+				if alive() and row.Parent then
+					refresh(row, card)
+				end
+			end)
+		end
+	end
+	local function safely(row)
+		local ok, err = pcall(style, row)
+		if not ok then
+			S.lastError = err
+		end
+	end
+	for _, row in ipairs(list:GetChildren()) do
+		safely(row)
+	end
+	on(list.ChildAdded, function(row)
+		task.defer(safely, row)
+	end)
+	on(list.ChildRemoved, function(row)
+		cards[row] = nil
+	end)
+	local function all()
+		for row, card in pairs(cards) do
+			pcall(refresh, row, card)
+		end
+	end
+	on(page:GetPropertyChangedSignal('Visible'), all)
+	task.spawn(function() -- levels and parties, only while you are looking at the page
+		while alive() and list.Parent do
+			if page.Visible and pages.Parent.Visible then
+				all()
+			end
+			task.wait(2)
+		end
+	end)
+end
+
 -- opening: the game slides the window in for half a second. The menu holds ~10,000 pieces and every frame it
 -- moves they are all laid out again (20-100 ms a frame), so it opens in place instead. A tween with no length
 -- also cancels the game's own one.
@@ -606,6 +777,9 @@ function S.set(want)
 					{ 'chat', chatUnder, mf },
 					{ 'look', stylePages, mf.TabFrames, function()
 						return S.on and S.token == my
+					end },
+					{ 'players', stylePlayers, mf.TabFrames, function()
+						return S.on and S.token == my and done == mf
 					end },
 				}) do
 					local ok, err = true, nil

@@ -1,6 +1,6 @@
 -- ChatNameMenu.lua: click a name in the chat for View inventory / Spectate / Spectate (stream) / Trade.
 -- Uses PlayerTools' own Players tab switches and the game's own trade request.
-local VERSION = 'chat-name-menu-v5-light'
+local VERSION = 'chat-name-menu-v6-players'
 local G = getgenv()
 if type(G.SB2ChatNameMenu) == 'table' and type(G.SB2ChatNameMenu.set) == 'function' then
 	pcall(G.SB2ChatNameMenu.set, false)
@@ -257,7 +257,8 @@ local function open(shown, x, y)
 		end)
 		yy += H + 2
 	end
-	gui.Parent = type(gethui) == 'function' and gethui() or PG
+	local ok, top = pcall(gethui) -- not reachable from a thread with the game's own rights
+	gui.Parent = ok and top or PG
 	popup = gui
 end
 S.open = open

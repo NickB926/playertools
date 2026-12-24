@@ -211,6 +211,9 @@ do
 	-- Only ever turn it ON here: PlayerTools_Obsidian also sets it from the per-account list
 	-- (_no_whitelist_accounts.txt), and overwriting it with false re-enabled every stranger check.
 	local okNoWl, isNoWl = pcall(isfile, 'PlayerTools/_no_whitelist')
+	if ('NickB926/playertools/main'):find('-lite/', 1, true) then -- address rewritten by the lite publish
+		okNoWl, isNoWl = true, true
+	end
 	if okNoWl and isNoWl == true then
 		G.SB2NoWhitelist = true
 	end
