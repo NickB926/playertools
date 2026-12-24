@@ -350,7 +350,9 @@ local function lift()
 	local bar = pui:FindFirstChild('HotkeyBar')
 	local skills = bar and bar:FindFirstChild('Skills')
 	local up = 0
-	if skills and skills.AbsoluteSize.Y > 0 then
+	local rows = G.SB2SkillBarRows
+	local aside = type(rows) == 'table' and rows.on and rows.vertical -- the bar is a column on the right
+	if skills and skills.AbsoluteSize.Y > 0 and not aside then
 		local top = pui.AbsolutePosition.Y + base.Y.Scale * pui.AbsoluteSize.Y + base.Y.Offset - ui.AnchorPoint.Y * ui.AbsoluteSize.Y
 		local bottom = top + ui.AbsoluteSize.Y
 		up = math.clamp(bottom - (skills.AbsolutePosition.Y - 36), 0, math.max(0, top - 8))

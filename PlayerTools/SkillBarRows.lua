@@ -1,8 +1,10 @@
 -- SkillBarRows.lua: every skill you have on the skill bar, in two rows (the ones without a key come last).
 -- The game shows 12 at most, in one line. Extra slots work like the game's own: click, key label, cooldown.
 -- Hold a skill for a moment and drag it to move it. The order is saved in workspace/SkillBarOrder.json.
+-- On the right (S.setVertical): a column at the right edge of the screen, with the line the menu has beside its page.
+-- With more skills than fit it becomes two columns or more.
 -- With the two rows off, the game's own one-line bar stays and can still be dragged.
-local VERSION = 'skillbar-rows-v8-nokeybox'
+local VERSION = 'skillbar-rows-v9-right'
 local G = getgenv()
 if type(G.SB2SkillBarRows) == 'table' and type(G.SB2SkillBarRows.set) == 'function' then
 	pcall(G.SB2SkillBarRows.stop or G.SB2SkillBarRows.set, false)
@@ -10,7 +12,7 @@ end
 local PG = game:GetService('Players').LocalPlayer:WaitForChild('PlayerGui')
 local MM = game:GetService('ReplicatedStorage').CardinalClient.MainModule
 local GAME_SLOTS, SLOT, PAD, ONE_ROW, HOLD = 12, 50, 5, 7, 0.2
-local S = { version = VERSION, on = false, rows = false, count = 0 }
+local S = { version = VERSION, on = false, rows = false, count = 0, vertical = G.SB2SkillBarVertical ~= false }
 G.SB2SkillBarRows = S
 
 local function getBar()
@@ -211,24 +213,98 @@ end
 
 -- layout: remember the game's values once, put them back when turned off
 local saved
-local function arrange(n)
+local spacer
+local EDGE, SPACE, TALL, MIDDLE = 12, 10, 0.6, 0.55 -- from the edge of the screen, from the line, how much of the height it may take, where its middle is (the party list is above it)
+local FADE = NumberSequence.new({ -- see-through at both ends, like the game's lines
+	NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0), NumberSequenceKeypoint.new(0.75, 0), NumberSequenceKeypoint.new(1, 1),
+})
+local function paintSpacer() -- SAO: the plain white line beside the menu's page. Others: SB2's fading line in the theme's colour
+	if not spacer then
+		return
+	end
+	local theme = G.SB2MenuTheme
+	local colors = type(theme) == 'table' and theme.on and type(theme.colors) == 'table' and theme.colors
+	local sao = colors and colors.light == true
+	spacer.BackgroundColor3 = sao and Color3.new(1, 1, 1) or colors and colors.accent or Color3.fromHex('d3a039')
+	spacer.Fade.Enabled = not sao
+end
+local function dropSpacer()
+	if spacer then
+		spacer:Destroy()
+		spacer = nil
+	end
+end
+local function column(bar, skills, list, n)
+	local pui = bar.Parent
+	local first = skills:FindFirstChild('Skill1')
+	local zoom = first and first.AbsoluteSize.Y / SLOT or 1 -- in case the game scales its screen
+	if zoom <= 0 then
+		zoom = 1
+	end
+	local fits = math.max(1, math.floor(pui.AbsoluteSize.Y / zoom * TALL / (SLOT + PAD)))
+	local cols = math.max(1, math.ceil(n / fits))
+	local each = math.max(1, math.ceil(n / cols))
+	local w, h = cols * (SLOT + PAD) - PAD, each * (SLOT + PAD) - PAD
+	list.FillDirection = Enum.FillDirection.Vertical
+	list.HorizontalAlignment, list.VerticalAlignment = Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Top
+	local right = (pui.AbsolutePosition.X + pui.AbsoluteSize.X - bar.AbsolutePosition.X) / zoom - EDGE
+	local middle = (pui.AbsolutePosition.Y + pui.AbsoluteSize.Y * MIDDLE - bar.AbsolutePosition.Y) / zoom
+	skills.AnchorPoint = Vector2.new(1, 0.5)
+	skills.Position = UDim2.fromOffset(right, middle)
+	skills.Size = UDim2.fromOffset(w + 1, h + 1) -- 1 to spare, or rounding starts another column
+	if not spacer or spacer.Parent ~= bar then
+		dropSpacer()
+		spacer = Instance.new('Frame') -- in the bar, not in Skills: the list there would give it a place
+		spacer.Name = 'SB2SkillSpacer'
+		spacer:SetAttribute('SB2NoTheme', true)
+		spacer.AnchorPoint = Vector2.new(1, 0.5)
+		spacer.BorderSizePixel = 0
+		spacer.ZIndex = 6
+		local fade = Instance.new('UIGradient')
+		fade.Name, fade.Rotation, fade.Transparency = 'Fade', 90, FADE
+		fade.Parent = spacer
+		spacer.Parent = bar
+	end
+	spacer.Position = UDim2.fromOffset(right - w - 1 - SPACE, middle)
+	spacer.Size = UDim2.fromOffset(2, h + 24)
+	spacer.Visible = skills.Visible and n > 0
+	paintSpacer()
+end
+local arrange
+function arrange(n)
 	local bar, skills = getBar()
 	local list = skills and skills:FindFirstChildOfClass('UIListLayout')
 	if not list then
 		return
 	end
 	if not saved or saved.skills ~= skills then
+		for _, c in ipairs(saved and saved.conns or {}) do
+			c:Disconnect()
+		end
 		saved = {
 			skills = skills, list = list, size = skills.Size, pos = skills.Position, anchor = skills.AnchorPoint,
 			padding = list.Padding, sort = list.SortOrder, wraps = list.Wraps, va = list.VerticalAlignment,
+			ha = list.HorizontalAlignment, fill = list.FillDirection, conns = {},
 		}
+		local function again()
+			if S.on and S.vertical and saved and saved.skills == skills then
+				pcall(arrange, S.count)
+			end
+		end
+		local c = saved.conns
+		c[1] = bar:GetPropertyChangedSignal('AbsolutePosition'):Connect(again)
+		c[2] = bar.Parent:GetPropertyChangedSignal('AbsoluteSize'):Connect(again)
+		c[3] = skills:GetPropertyChangedSignal('Visible'):Connect(function() -- hidden while you trade
+			if spacer then
+				spacer.Visible = skills.Visible and S.count > 0
+			end
+		end)
 	end
 	local two = S.rows and n > ONE_ROW
 	local perRow = two and math.ceil(n / 2) or math.max(n, 1)
 	local rows = two and 2 or 1
 	list.SortOrder = Enum.SortOrder.LayoutOrder
 	list.Padding = UDim.new(0, PAD)
-	list.VerticalAlignment = Enum.VerticalAlignment.Bottom
 	list.Wraps = true
 	for _, s in ipairs(skills:GetChildren()) do
 		local i = tonumber(s.Name:match('^Skill(%d+)$'))
@@ -237,6 +313,13 @@ local function arrange(n)
 			s.Size = UDim2.fromOffset(SLOT, SLOT)
 		end
 	end
+	if S.vertical then
+		column(bar, skills, list, n)
+		return
+	end
+	dropSpacer()
+	list.FillDirection, list.HorizontalAlignment = saved.fill, saved.ha
+	list.VerticalAlignment = Enum.VerticalAlignment.Bottom
 	skills.AnchorPoint = Vector2.new(0.5, 1)
 	skills.Position = UDim2.new(0.5, 0, 1, -5)
 	skills.Size = UDim2.fromOffset(perRow * (SLOT + PAD) + 2, rows * (SLOT + PAD))
@@ -248,6 +331,10 @@ local function restore()
 	end
 	local k = saved
 	saved = nil
+	dropSpacer()
+	for _, c in ipairs(k.conns) do
+		c:Disconnect()
+	end
 	pcall(function()
 		for _, s in ipairs(k.skills:GetChildren()) do
 			if s:GetAttribute('SB2Extra') then
@@ -259,6 +346,7 @@ local function restore()
 		end
 		k.skills.AnchorPoint, k.skills.Position, k.skills.Size = k.anchor, k.pos, k.size
 		k.list.Padding, k.list.SortOrder, k.list.Wraps, k.list.VerticalAlignment = k.padding, k.sort, k.wraps, k.va
+		k.list.HorizontalAlignment, k.list.FillDirection = k.ha, k.fill
 	end)
 end
 
@@ -399,13 +487,14 @@ local function run(on)
 				end
 				rebuild()
 			end
+			pcall(paintSpacer) -- you can pick another theme
 			task.wait(1)
 		end
 	end)
 end
 
 local function apply()
-	run(S.rows or G.SB2SkillBarDrag ~= false)
+	run(S.rows or S.vertical or G.SB2SkillBarDrag ~= false)
 end
 function S.set(on) -- two rows with every skill
 	S.rows = on == true
@@ -413,6 +502,11 @@ function S.set(on) -- two rows with every skill
 end
 function S.setDrag(on)
 	G.SB2SkillBarDrag = on == true
+	apply()
+end
+function S.setVertical(on) -- a column on the right side of the screen
+	G.SB2SkillBarVertical = on == true
+	S.vertical = on == true
 	apply()
 end
 function S.stop()

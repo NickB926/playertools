@@ -10509,6 +10509,17 @@ local ok, err = pcall(function()
 				Default = true,
 				Tooltip = 'Shows every skill you have in two rows, instead of only 12 in one line. Skills without a key come last and can be clicked. Hold a skill and drag it to move it.',
 			}, ChatBox)
+			ChatBox:AddToggle('SkillBarVertical', {
+				Text = 'Skill bar on the right side',
+				Default = true,
+				Tooltip = 'Skills go top to bottom at the right edge of the screen, with the same line as the menu next to them. Off: the bar is at the bottom.',
+			}):OnChanged(function(on)
+				getgenv().SB2SkillBarVertical = on == true
+				local s = getgenv().SB2SkillBarRows
+				if type(s) == 'table' and type(s.setVertical) == 'function' then
+					task.spawn(s.setVertical, on == true)
+				end
+			end)
 			-- PlayerTools/SkillBarChat.lua
 			moduleToggle('SkillBarChat', 'SkillBarChat.lua', 'SB2SkillBarChat', {
 				Text = 'Keep skill bar off the chat',
