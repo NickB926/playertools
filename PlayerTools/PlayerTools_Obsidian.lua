@@ -10613,31 +10613,31 @@ local ok, err = pcall(function()
 			-- the corners of the screen: PlayerTools/HudLook.lua + PartyLook.lua
 			PT.addScreenLook = function(box)
 				moduleToggle('HudLook', 'HudLook.lua', 'SB2HudLook', {
-					Text = 'New health + boost corner',
+					Text = 'Real health + boost numbers',
 					Default = true,
-					Tooltip = 'Health and stamina bars with the real numbers, level, XP, and boost time as hours and minutes. Only you see it.',
+					Tooltip = 'The game\'s own top left corner, with your real health on the bar, XP as a percentage, and boost time as hours and minutes. Only you see it.',
 				}, box)
-				box:AddDropdown('HudLookStyle', {
-					Text = 'Corner look',
-					Values = { 'Panel', 'Slim', 'Bars' },
-					Default = 'Panel',
-					Tooltip = 'Panel: one dark card. Slim: numbers above thin bars. Bars: thick bars with the numbers on them.',
+				box:AddDropdown('HudNumberFont', {
+					Text = 'Number font',
+					Values = { 'Plain', 'Arcade', 'Gotham', 'Builder', 'Condensed', 'Ubuntu', 'Highway', 'Mono', 'Sarpanch', 'SciFi', 'Michroma', 'Denk', 'Lucky' },
+					Default = 'SciFi',
+					Tooltip = 'The font of your health and XP numbers, and the HP on boss bars.',
 				}):OnChanged(function(v)
 					local s = getgenv().SB2HudLook
-					if type(s) == 'table' and type(s.setStyle) == 'function' then
-						s.setStyle(v)
+					if type(s) == 'table' and type(s.setFont) == 'function' then
+						s.setFont(v)
 					end
 				end)
 				task.defer(function()
 					local s = getgenv().SB2HudLook
-					if type(s) == 'table' and type(s.setStyle) == 'function' and Options.HudLookStyle then
-						s.setStyle(Options.HudLookStyle.Value)
+					if type(s) == 'table' and type(s.setFont) == 'function' and Options.HudNumberFont then
+						s.setFont(Options.HudNumberFont.Value)
 					end
 				end)
 				moduleToggle('BossLook', 'BossLook.lua', 'SB2BossLook', {
-					Text = 'New boss bars',
+					Text = 'Boss HP numbers',
 					Default = true,
-					Tooltip = 'Wide boss bars in the top middle with the real HP. Your party list stays up during a boss, the game hides it.',
+					Tooltip = 'The game\'s boss bars with the real HP on them, in the top middle so they don\'t cover your party list.',
 				}, box)
 				moduleToggle('PartyLook', 'PartyLook.lua', 'SB2PartyLook', {
 					Text = 'New party list',

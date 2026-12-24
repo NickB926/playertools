@@ -1,36 +1,28 @@
--- BossLook.lua: boss health bars in the top middle, one under the other, with real numbers.
--- The game hides the party list while a boss bar is up; with these it can stay where it is (PartyLook.lua).
--- The game's own bars stay as they are, only out of sight, because AutoFloorDodge.lua reads the names on them.
--- Turning it off shows the game's bars again.
-local VERSION = 'boss-look-v3-trail'
+-- BossLook.lua: the game's own boss bars, with the real HP written on them, in the top middle and a bit bigger.
+-- In the corner they sit where the party list goes; from the middle both fit (PartyLook.lua).
+-- Only a number is added and the box is moved: the game still makes, fills and removes the bars. Off puts it all back.
+local VERSION = 'boss-look-v7-percent'
 local G = getgenv()
 if type(G.SB2BossLook) == 'table' and type(G.SB2BossLook.set) == 'function' then
 	pcall(G.SB2BossLook.set, false)
 end
 local Tags = game:GetService('CollectionService')
-local TS = game:GetService('TweenService')
 local LP = game:GetService('Players').LocalPlayer
 local PG = LP:WaitForChild('PlayerGui')
 local S = { version = VERSION, on = false, token = 0 }
 G.SB2BossLook = S
+local BIGGER, TOP = 1.3, -54 -- TOP is above zero: the strip next to Roblox's own buttons is free
 
-local rgb = Color3.fromRGB
-local BACK, LINE, MUTED = rgb(20, 20, 24), rgb(58, 58, 68), rgb(170, 171, 182)
-local RED, SHADE = rgb(200, 58, 58), ColorSequence.new(rgb(255, 255, 255), rgb(165, 165, 170))
-local FONT, BOLD = Font.fromEnum(Enum.Font.Gotham), Font.fromEnum(Enum.Font.GothamMedium)
--- TOP is above zero: the strip next to Roblox's own buttons is free, and two bars end before the wave / dungeon box starts
-local WIDE, TOP, TALL, GAP = 400, -50, 42, 4
-
-local panel, theirs, watch
-local rows = {}
-local function new(class, parent, props)
-	local o = Instance.new(class)
-	o.Name = 'SB2Boss'
+local changed, labels = {}, {} -- labels[the game's bar] = our number on it
+local function set(o, props)
+	local c = changed[o] or {}
+	changed[o] = c
 	for k, v in pairs(props) do
+		if c[k] == nil then
+			c[k] = { o[k] }
+		end
 		o[k] = v
 	end
-	o.Parent = parent
-	return o
 end
 local function short(n)
 	if n >= 1e9 then
@@ -42,115 +34,76 @@ local function short(n)
 	end
 	return tostring(math.floor(n))
 end
--- the boss's own colour, made light enough to read on the dark back
-local function colorOf(e)
-	local c = e:GetAttribute('Color')
-	c = typeof(c) == 'ColorSequence' and c.Keypoints[1].Value or typeof(c) == 'Color3' and c or nil
-	if not c then
-		return rgb(255, 255, 255)
-	end
-	local h, s, v = c:ToHSV()
-	return Color3.fromHSV(h, math.min(s, 0.6), math.max(v, 0.95))
-end
 
-local function makeRow(e, name)
-	local f = new('Frame', panel, { Size = UDim2.new(1, 0, 0, TALL), BackgroundColor3 = BACK, BackgroundTransparency = 0.15, BorderSizePixel = 0, ZIndex = 2 })
-	new('UICorner', f, { CornerRadius = UDim.new(0, 8) })
-	new('UIStroke', f, { Color = LINE, Thickness = 1 })
-	local function text(props)
-		local t = new('TextLabel', f, { BackgroundTransparency = 1, TextColor3 = MUTED, FontFace = FONT, TextSize = 11, ZIndex = 5, Text = '' })
-		for k, v in pairs(props) do
-			t[k] = v
-		end
-		return t
-	end
-	local title = text({
-		Position = UDim2.fromOffset(10, 3), Size = UDim2.new(1, -66, 0, 18), Text = name, TextColor3 = colorOf(e), FontFace = BOLD, TextSize = 14,
-		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, RichText = true,
-	})
-	local percent = text({
-		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 3), Size = UDim2.fromOffset(52, 18), FontFace = BOLD, TextSize = 13,
-		TextColor3 = rgb(255, 255, 255), TextXAlignment = Enum.TextXAlignment.Right,
-	})
-	local back = new('Frame', f, {
-		Position = UDim2.fromOffset(10, 22), Size = UDim2.new(1, -20, 0, 14), BackgroundColor3 = rgb(12, 12, 15), BorderSizePixel = 0, ZIndex = 3,
-	})
-	new('UICorner', back, { CornerRadius = UDim.new(0, 5) })
-	local lost = new('Frame', back, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = rgb(243, 207, 122), BorderSizePixel = 0, ZIndex = 3 })
-	new('UICorner', lost, { CornerRadius = UDim.new(0, 5) })
-	local fill = new('Frame', back, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = RED, BorderSizePixel = 0, ZIndex = 4 })
-	new('UICorner', fill, { CornerRadius = UDim.new(0, 5) })
-	new('UIGradient', fill, { Rotation = 90, Color = SHADE })
-	local amount = text({ Position = UDim2.fromOffset(10, 22), Size = UDim2.new(1, -20, 0, 14), TextColor3 = rgb(255, 255, 255), FontFace = BOLD, TextStrokeTransparency = 0.5 })
-	local note = tostring(e:GetAttribute('Note') or ''):gsub('[<>&]', '')
-	note = note ~= '' and '   <font color="#' .. MUTED:ToHex() .. '" size="11">' .. note .. '</font>' or ''
-	return { frame = f, title = title, percent = percent, fill = fill, lost = lost, amount = amount, note = note }
-end
-
-local function draw(hud)
-	local cam = workspace.CurrentCamera.CFrame.Position
-	local seen = {}
+local function draw(bars)
+	-- the bars don't say which boss they belong to: same name, and with two of those the same percentage
+	local byName = {}
 	for _, e in ipairs(Tags:GetTagged('BossBar')) do
-		local mob = e.Parent
 		local h = e:FindFirstChild('HitLives') or e:FindFirstChild('Health')
-		local root = mob and mob:FindFirstChild('HumanoidRootPart')
-		local far = tonumber(e:GetAttribute('MaxBarDistance'))
-		if mob and h and h.Value > 0 and e:IsDescendantOf(workspace) and not (far and (not root or (root.Position - cam).Magnitude > far)) then
-			seen[e] = true
-			local row = rows[e]
-			if not row then
-				row = makeRow(e, mob.Name)
-				S.count = (S.count or 0) + 1
-				row.frame.LayoutOrder = S.count
-				rows[e] = row
+		if h and e.Parent then
+			local list = byName[e.Parent.Name] or {}
+			byName[e.Parent.Name] = list
+			list[#list + 1] = h
+		end
+	end
+	for _, b in ipairs(bars:GetChildren()) do
+		local f = b:IsA('GuiObject') and b:FindFirstChild('Frame')
+		local bar, name = f and f:FindFirstChild('Bar'), f and f:FindFirstChild('NameLabel')
+		local theirs = bar and bar:FindFirstChild('Health')
+		if theirs and name then
+			local list, pick = byName[name.Text] or {}, nil
+			for i, h in ipairs(list) do
+				if math.floor(math.clamp(h.Value / h.MaxValue, 0, 1) * 100) .. '%' == theirs.Text then
+					pick = i
+					break
+				end
 			end
-			local max = math.max(1, h.MaxValue)
-			local part = math.clamp(h.Value / max, 0, 1)
-			local p = part * 100
-			row.percent.Text = (p < 10 and '%.1f%%' or '%.0f%%'):format(p)
-			row.amount.Text = short(h.Value) .. ' / ' .. short(max) .. (h.Name == 'HitLives' and ' hits' or '')
-			local variant = mob:GetAttribute('Variant')
-			row.title.Text = (variant and tostring(variant) .. ' ' or '') .. mob.Name .. row.note
-			if row.part ~= part then
-				row.part = part
-				TS:Create(row.fill, TweenInfo.new(0.2), { Size = UDim2.fromScale(part, 1) }):Play()
+			local h = #list > 0 and table.remove(list, pick or 1)
+			local t = labels[b]
+			if h and not t then
+				t = Instance.new('TextLabel')
+				t.Name, t.BackgroundTransparency = 'SB2Boss', 1
+				t.Size, t.ZIndex = UDim2.fromScale(1, 1), theirs.ZIndex
+				t.FontFace, t.TextSize, t.TextColor3 = theirs.FontFace, 14, Color3.new(1, 1, 1)
+				t.TextStrokeTransparency = 0.4
+				t.Parent = bar
+				labels[b] = t
 			end
-			-- the yellow piece just lost: follows a bit later, also while the boss keeps losing health
-			local trail = row.trail or part
-			trail = trail <= part and part or math.max(part, trail - math.max(0.004, (trail - part) * 0.2))
-			if trail ~= row.trail then
-				row.trail = trail
-				TS:Create(row.lost, TweenInfo.new(0.1, Enum.EasingStyle.Linear), { Size = UDim2.fromScale(trail, 1) }):Play()
+			if h then
+				t.FontFace = G.SB2NumberFont or t.FontFace
+				if theirs.FontFace ~= t.FontFace then -- the game's percentage next to it
+					set(theirs, { FontFace = t.FontFace })
+				end
+				t.Text = short(h.Value) .. ' / ' .. short(h.MaxValue) .. (h.Name == 'HitLives' and ' hits' or '')
 			end
 		end
 	end
-	for e, row in pairs(rows) do
-		if not seen[e] then
-			row.frame:Destroy()
-			rows[e] = nil
+	for b in pairs(labels) do
+		if not b.Parent then
+			labels[b] = nil
 		end
 	end
-	panel.Visible = hud == nil or hud.Visible
+	for o in pairs(changed) do -- bars of dead bosses
+		if not o.Parent or not o:IsDescendantOf(PG) then
+			changed[o] = nil
+		end
+	end
 end
 
 local function undo()
-	if watch then
-		watch:Disconnect()
-		watch = nil
+	for _, t in pairs(labels) do
+		t:Destroy()
 	end
-	if panel then
-		panel:Destroy()
-		panel = nil
-	end
-	table.clear(rows)
-	if theirs and theirs.Parent then -- the game shows either its bars or the party list
-		local up = false
-		for _, b in ipairs(theirs:GetChildren()) do
-			up = up or (b:IsA('GuiObject') and b.Visible)
+	for o, props in pairs(changed) do
+		for k, v in pairs(props) do
+			pcall(function()
+				o[k] = v[1]
+			end)
 		end
-		theirs.Visible = up
 	end
-	theirs, S.ready = nil, false
+	table.clear(labels)
+	table.clear(changed)
+	S.ready = false
 end
 
 function S.set(want)
@@ -176,27 +129,22 @@ function S.set(want)
 				return
 			end
 		until ui and ui.Enabled
-		local pui = ui:WaitForChild('PlayerUI')
-		theirs = pui:WaitForChild('BossHealthBars')
+		local bars = ui:WaitForChild('PlayerUI'):WaitForChild('BossHealthBars')
 		if not S.on or S.token ~= my then
 			return
 		end
-		panel = new('Frame', pui, {
-			AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, TOP), Size = UDim2.fromOffset(WIDE, 0), BackgroundTransparency = 1, ZIndex = 2,
+		local size = bars.Size
+		set(bars, {
+			AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, TOP),
+			Size = UDim2.new(size.X.Scale * BIGGER, size.X.Offset * BIGGER, size.Y.Scale * BIGGER, size.Y.Offset * BIGGER),
 		})
-		new('UIListLayout', panel, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, GAP) })
-		local bars = theirs
-		watch = bars:GetPropertyChangedSignal('Visible'):Connect(function()
-			if S.on and bars.Visible then
-				bars.Visible = false
-			end
-		end)
-		bars.Visible = false
+		local grid = bars:FindFirstChildOfClass('UIGridLayout')
+		if grid then
+			set(grid, { HorizontalAlignment = Enum.HorizontalAlignment.Center })
+		end
 		S.ready = true
-		local hud = pui:FindFirstChild('HUD')
-		local mine = panel
-		while S.on and S.token == my and mine.Parent do
-			local ok, err = pcall(draw, hud)
+		while S.on and S.token == my and bars.Parent do
+			local ok, err = pcall(draw, bars)
 			if not ok then
 				S.lastError = tostring(err)
 			end

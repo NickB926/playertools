@@ -1,7 +1,7 @@
 -- PartyLook.lua: a cleaner party list (top right) with working health bars, and a cleaner party invite.
 -- The game looks for players in the wrong place, so its own list always shows them at no health.
 -- Leave and Kick ask once more before they do it. Hide folds it to one small line; that is remembered. Turning it off puts the game's own list back.
-local VERSION = 'party-look-v3-hide'
+local VERSION = 'party-look-v4-middle'
 local G = getgenv()
 if type(G.SB2PartyLook) == 'table' and type(G.SB2PartyLook.set) == 'function' then
 	pcall(G.SB2PartyLook.set, false)
@@ -217,11 +217,11 @@ local function build(party, invite)
 			end
 		end
 		title.Text = 'Party (' .. n .. ')'
-		-- under the game's boss bars, when those are used (ours are in the middle: BossLook.lua)
+		-- under the game's boss bars, when they are in the corner (BossLook.lua moves them to the middle)
 		local top
 		if bars and bars.Visible then
 			for _, b in ipairs(bars:GetChildren()) do
-				if b:IsA('GuiObject') and b.Visible then
+				if b:IsA('GuiObject') and b.Visible and b.AbsolutePosition.X + b.AbsoluteSize.X > pui.AbsolutePosition.X + pui.AbsoluteSize.X - WIDE - 10 then
 					top = math.max(top or 0, b.AbsolutePosition.Y + b.AbsoluteSize.Y - pui.AbsolutePosition.Y)
 				end
 			end
