@@ -24,7 +24,7 @@
 --     time in the background, new slots a few per frame.
 -- Any error falls back to the game's original function. getgenv().SB2InvFixRestore() undoes it.
 
-local BUILD = 'invlagfix-v18-firstopen'
+local BUILD = 'invlagfix-v19-trade'
 local g = getgenv()
 
 -- On/off switch (PlayerTools > Inventory > "Inventory lag fix"), saved for every account.
@@ -81,6 +81,22 @@ local VIRT = {
 	end,
 	refresh = function() end,
 }
+
+-- v19: the trade window's own item list, kept short the same way (filled in further down)
+local TV = { members = {}, order = {}, dirty = true, list = nil }
+local function inList(btn, frame)
+	if frame ~= nil and frame == TV.list then
+		return TV.members[btn] == true
+	end
+	return VIRT.inList(btn, frame)
+end
+local function forget(btn)
+	if TV.members[btn] then
+		TV.members[btn] = nil
+		TV.dirty = true
+	end
+	VIRT.forget(btn)
+end
 
 local SCREENFUL = 48 -- slots put in the list straight away; the rest wait outside it until you scroll there
 
@@ -464,6 +480,7 @@ local function stopWatch()
 		dropItem(item)
 	end
 	cached.rows = nil
+	tradeKept = nil
 	shownList = nil
 	table.clear(rowCache)
 end
@@ -547,8 +564,50 @@ local function filterKey(f)
 	return table.concat(t, '|')
 end
 
+-- May this item go in a trade? Same answer as the game's own check, remembered on the kept row (which is
+-- dropped the moment anything on the item changes). The game asks this for every item on every trade change.
+local Restrict
+pcall(function()
+	Restrict = require(RS.Shared.Util.ItemRestrictions)
+end)
+O.CanOfferTrading = O.CanOfferTrading or (Restrict and Restrict.CanOfferTrading)
+local TradeMod
+pcall(function()
+	TradeMod = require(UI.Trade)
+end)
+local bypass = Restrict and type(Restrict.TradeBypassWhitelist) == 'table' and table.find(Restrict.TradeBypassWhitelist, LP.UserId) ~= nil
+local tradeKept -- the list last handed to the trade window
+local tradeAt = 0
+local function mayTrade(prof, item)
+	local r = prof == MY and rowCache[item]
+	if not r then
+		return O.CanOfferTrading(prof, item)
+	end
+	if r._trade and os.clock() - tradeAt < 0.05 then -- the game asking again about the list we just gave it
+		return true
+	end
+	if item.Parent ~= MY.Inventory then
+		return nil
+	end
+	if r._trade == nil then
+		local t = typeInfo(item)
+		if bypass or not t or r.blessing ~= nil then
+			r._trade = O.CanOfferTrading(prof, item) == true
+		else
+			if t.untradeable == nil then
+				t.untradeable = t.itemref:FindFirstChild('Untradeable') ~= nil
+			end
+			r._trade = not (t.untradeable or r._fav or r.dyeid or item:GetAttribute('Locked') or item:FindFirstChild('Skin'))
+		end
+	end
+	return r._trade or nil
+end
+if Restrict and O.CanOfferTrading then
+	Restrict.CanOfferTrading = mayTrade
+end
+
 local shownList -- the list last handed to the game's own inventory page
-local function fastInventoryData(filter, forPage)
+local function fastInventoryData(filter, forPage, forTrade)
 	local view = LP:GetAttribute('ViewingProfile')
 	local base = baseProfile()
 	local prof = view and RS.Profiles:FindFirstChild(view) or base
@@ -563,16 +622,38 @@ local function fastInventoryData(filter, forPage)
 		sorted = buildSorted(prof, base, false) -- someone else's inventory: no keeping
 	end
 	-- the inventory page only reads its list: with nothing changed it can have the same one again
-	local key = sorted == cached.rows and filterKey(filter) or nil
+	local key = sorted == cached.rows and not forTrade and filterKey(filter) or nil
 	if forPage and key and shownList and shownList.rows == sorted and shownList.key == key and not LP:GetAttribute('ViewingProfile') then
 		return shownList.out
+	end
+	-- trade window: while your inventory stays the same, the same rows again with their counts put back
+	-- (the game lowers the counts of what is already in the offer)
+	local tradeKey = forTrade and sorted == cached.rows and filterKey(filter) or nil
+	if tradeKey and tradeKept and tradeKept.rows == sorted and tradeKept.key == tradeKey then
+		local counts = tradeKept.counts
+		for i, r in ipairs(tradeKept.out) do
+			if r.count ~= counts[i] then
+				r.count = counts[i]
+			end
+		end
+		tradeAt = os.clock()
+		return table.clone(tradeKept.out)
 	end
 	-- Narrow + hand out copies (menus change row fields like count; the kept list stays clean).
 	local out = {}
 	for _, d in ipairs(sorted) do
-		if passesFilter(d, filter) then
+		if passesFilter(d, filter) and (not forTrade or mayTrade(prof, d.item)) then
 			out[#out + 1] = table.clone(d)
 		end
+	end
+	if tradeKey then
+		local counts = table.create(#out)
+		for i, r in ipairs(out) do
+			counts[i] = r.count
+		end
+		tradeKept = { rows = sorted, key = tradeKey, out = out, counts = counts }
+		out = table.clone(out)
+		tradeAt = os.clock()
 	end
 	if key then
 		madeFrom[out] = { rows = sorted, key = key }
@@ -594,7 +675,8 @@ end
 local function fastGet(filter)
 	local src, name = debug.info(2, 'sn') -- who asks (not through pcall: that would count as a caller)
 	local forPage = name == 'buildInventoryList' and tostring(src):sub(-11) == 'Services.UI'
-	local ok, rows = pcall(fastInventoryData, filter, forPage)
+	local forTrade = name == 'buildTradeInventory' and Restrict ~= nil
+	local ok, rows = pcall(fastInventoryData, filter, forPage, forTrade)
 	if ok and rows then
 		return rows
 	end
@@ -692,7 +774,7 @@ function Inv.StackItems(owner, data)
 		return last.out
 	end
 	local out, pure
-	if from and rules and not edited() then
+	if (from or (owner == TradeMod and TradeMod ~= nil)) and rules and not edited() then
 		local ok
 		ok, out, pure = pcall(fastStack, data)
 		if not ok then
@@ -723,6 +805,9 @@ function Inv.IncrementInventoryPlacement(u68, u69, u70, u71)
 	local total = #u69
 	if not u68.LastStack then
 		u68.LastStack = {}
+	end
+	if u68.iFrame ~= nil and u68.iFrame == TV.list then
+		u71 = TV.update -- the game would measure only the slots on screen
 	end
 	local pending = false
 	local function resize()
@@ -775,9 +860,18 @@ function Inv.IncrementInventoryPlacement(u68, u69, u70, u71)
 				btn.Name = name
 			end
 			if btn.LayoutOrder ~= v.Index then
+				TV.dirty = true
 				btn.LayoutOrder = v.Index
 			end
-			if not VIRT.inList(btn, u68.iFrame) then
+			if u68.iFrame == TV.list and TV.list then
+				if not TV.members[btn] then
+					TV.members[btn] = true
+					TV.dirty = true
+				end
+				if at == SCREENFUL then
+					TV.update()
+				end
+			elseif not VIRT.inList(btn, u68.iFrame) then
 				if at <= SCREENFUL or cur.AfterParented or not VIRT.keep(btn, u68.iFrame) then
 					btn.Parent = u68.iFrame
 					if cur.AfterParented then
@@ -833,17 +927,25 @@ function Inv.CleanupInventory(u83, u84, u85)
 				changed = (nv.Data.item ~= v.Data.item or nv.Count ~= v.Count) or nv.Data.skin ~= v.Data.skin
 			end
 			local putAway = false
-			if VIRT.inList(v.BTN, u83.iFrame) then
+			if inList(v.BTN, u83.iFrame) then
 				putAway = u85 or not nv
 			end
 			if not v.Data.item.Parent or changed then
-				VIRT.forget(v.BTN)
+				forget(v.BTN)
 				v.BTN:Destroy()
 				u83.LastStack[i] = nil
 			elseif putAway then
-				VIRT.forget(v.BTN)
-				v.BTN.Parent = UI.Inventory
+				local trade = u83.iFrame == TV.list and TV.list ~= nil
+				forget(v.BTN)
+				if trade then
+					v.BTN.Parent = nil -- LastStack holds on to it
+				else
+					v.BTN.Parent = UI.Inventory
+				end
 			end
+		end
+		if u83.iFrame == TV.list and TV.list then
+			TV.queue()
 		end
 	end)
 end
@@ -1302,6 +1404,144 @@ local function virtStart()
 	return true
 end
 
+-- The trade window: every one of its slots (1,271 here, 44,000 pieces) sat in the grid, 21 fps. Same idea as
+-- above, simpler: slots only ever come and go through our own placement and cleanup.
+local tradeConns, tradeOff = {}, {}
+local function tradeStop()
+	for _, c in ipairs(tradeConns) do
+		c:Disconnect()
+	end
+	table.clear(tradeConns)
+	for _, c in ipairs(tradeOff) do
+		pcall(function()
+			c:Enable()
+		end)
+	end
+	table.clear(tradeOff)
+	local list = TV.list
+	TV.list = nil
+	if list then
+		list.Position = UDim2.new(0.5, 0, 0, 10)
+		for b in pairs(TV.members) do
+			pcall(function()
+				b.Parent = list
+			end)
+		end
+	end
+	table.clear(TV.members)
+	table.clear(TV.order)
+end
+local function tradeStart()
+	local tradeUI = PG.CardinalUI.PlayerUI.Trade
+	local scroll = tradeUI.TradeInventory.TabFrames.InventoryFrame.Inventory
+	local list = scroll.List
+	local gl = list.UIGridLayout
+	-- the game sizes the scroll area from what is in the grid; with only the rows on screen in it, we do that
+	for _, c in ipairs(getconnections(gl:GetPropertyChangedSignal('AbsoluteContentSize'))) do
+		local f = c.Function
+		if f and tostring(debug.info(f, 's')):sub(-17) == 'Services.UI.Trade' then
+			c:Disable()
+			tradeOff[#tradeOff + 1] = c
+		end
+	end
+	local busy, i0, i1 = false, 1, 0
+	function TV.update()
+		if busy or TV.list ~= list or not list.Parent then
+			return
+		end
+		busy = true
+		local ok, err = pcall(function()
+			local full = TV.dirty
+			if full then
+				TV.dirty = false
+				table.clear(TV.order)
+				for b in pairs(TV.members) do
+					TV.order[#TV.order + 1] = b
+				end
+				table.sort(TV.order, function(a, b)
+					return a.LayoutOrder < b.LayoutOrder
+				end)
+			end
+			local size = list.AbsoluteSize
+			local cell, pad = gl.CellSize, gl.CellPadding
+			local w, h = size.X * cell.X.Scale + cell.X.Offset, size.Y * cell.Y.Scale + cell.Y.Offset
+			local pw, ph = size.X * pad.X.Scale + pad.X.Offset, size.Y * pad.Y.Scale + pad.Y.Offset
+			local rowH = h + ph
+			if w < 2 or rowH < 2 then
+				return
+			end
+			local cols = math.max(1, math.floor((size.X + pw + 0.5) / (w + pw)))
+			local n = #TV.order
+			local canvas = UDim2.fromOffset(0, math.ceil(math.ceil(n / cols) * rowH) + 25)
+			if scroll.CanvasSize ~= canvas then
+				scroll.CanvasSize = canvas
+			end
+			local y = scroll.CanvasPosition.Y
+			local top = math.max(0, math.floor((y - 10) / rowH) - 2)
+			local a = top * cols + 1
+			local z = math.min(n, (math.floor((y + scroll.AbsoluteWindowSize.Y) / rowH) + 3) * cols)
+			if full or a ~= i0 or z ~= i1 then
+				i0, i1 = a, z
+				for i, b in ipairs(TV.order) do
+					local want = i >= a and i <= z and list or nil
+					if b.Parent ~= want then
+						b.Parent = want
+					end
+				end
+				list.Position = UDim2.new(0.5, 0, 0, 10 + math.floor(top * rowH + 0.5))
+			end
+		end)
+		busy = false
+		if not ok then
+			warn('[InventoryLagFix] trade list error, turning that part off: ' .. tostring(err))
+			tradeStop()
+		end
+	end
+	local queued = false
+	function TV.queue()
+		if not queued then
+			queued = true
+			task.defer(function()
+				queued = false
+				TV.update()
+			end)
+		end
+	end
+	local function again()
+		TV.dirty = true
+		TV.queue()
+	end
+	for _, b in ipairs(list:GetChildren()) do
+		if b:IsA('GuiButton') then
+			TV.members[b] = true
+		end
+	end
+	TV.list = list
+	tradeConns[#tradeConns + 1] = scroll:GetPropertyChangedSignal('CanvasPosition'):Connect(TV.update)
+	tradeConns[#tradeConns + 1] = scroll:GetPropertyChangedSignal('AbsoluteWindowSize'):Connect(again)
+	tradeConns[#tradeConns + 1] = gl:GetPropertyChangedSignal('CellSize'):Connect(again)
+	tradeConns[#tradeConns + 1] = gl:GetPropertyChangedSignal('CellPadding'):Connect(again)
+	again()
+	g.SB2InvFixTradeStats = function()
+		local shown = 0
+		for _, b in ipairs(list:GetChildren()) do
+			shown += b:IsA('GuiButton') and 1 or 0
+		end
+		return { slots = #TV.order, shown = shown }
+	end
+end
+if g.SB2InvFixTradeStop then
+	pcall(g.SB2InvFixTradeStop)
+end
+g.SB2InvFixTradeStop = tradeStop
+do
+	local ok, err = pcall(tradeStart)
+	g.SB2InvFixTrade = ok or tostring(err)
+	if not ok then
+		tradeStop()
+	end
+end
+
 if g.SB2InvFixUncull then
 	pcall(g.SB2InvFixUncull)
 	g.SB2InvFixUncull = nil
@@ -1435,12 +1675,15 @@ g.SB2InvFixRestore = function()
 	end
 	g.SB2InvFixWatchGen = (g.SB2InvFixWatchGen or 0) + 1
 	uncullAll()
+	tradeStop()
 	if g.SB2OrigGetInventoryData == fastGet then
 		g.SB2OrigGetInventoryData = O.GetInventoryData
 	end
 	for k, f in pairs(O) do
 		if k == 'SetRarity' then
 			SlotMod.SetRarity = f
+		elseif k == 'CanOfferTrading' then
+			Restrict.CanOfferTrading = f
 		elseif k == 'GetInventoryData' then
 			if Inv.GetInventoryData == fastGet then
 				Inv.GetInventoryData = f
@@ -1489,6 +1732,9 @@ task.spawn(function()
 							id = id .. (rule(r, seen) or '')
 						end
 						r._sid = id
+					end
+					if rowCache[r.item] == r and Restrict then
+						mayTrade(MY, r.item)
 					end
 					if i % 50 == 0 then
 						breathe()

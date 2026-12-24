@@ -1,5 +1,5 @@
 {
-    "version":  "1.0.92",
+    "version":  "1.0.93",
     "message":  "Auto swing works again: a game update had broken it.",
     "files":  [
                   "PlayerTools/AntiFling.lua",
@@ -128,6 +128,8 @@
                   "PlayerTools/ToTLog.lua",
                   "PlayerTools/ToTLogAll.lua",
                   "PlayerTools/Tracers.iy",
+                  "PlayerTools/TradeLook.lua",
+                  "PlayerTools/TradeQueue.lua",
                   "PlayerTools/TributeWebhook.lua",
                   "PlayerTools/TrickOrTreat.lua",
                   "PlayerTools/Updater.lua",
@@ -142,5 +144,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261224080335"
+    "build":  "20261224083833"
 }

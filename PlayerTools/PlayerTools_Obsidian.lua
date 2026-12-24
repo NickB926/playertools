@@ -10552,6 +10552,20 @@ local ok, err = pcall(function()
 				part('MenuLookChat', 'chat', 'Chat behind the menu', 'The menu covers the chat instead of the chat covering the menu.')
 			end
 			PT.addMenuLook(SelfTab:AddRightGroupbox('Game menu'))
+			-- the trade window: PlayerTools/TradeLook.lua + TradeQueue.lua (its lag fix is in InventoryLagFix.lua)
+			PT.addTradeWindow = function(box)
+				moduleToggle('TradeLook', 'TradeLook.lua', 'SB2TradeLook', {
+					Text = 'New trade window',
+					Default = true,
+					Tooltip = 'Cleaner trade window: five items to a row, tidy offers, shows who has confirmed, and warns when the other player takes something out. Only you see it.',
+				}, box)
+				moduleToggle('TradeQueue', 'TradeQueue.lua', 'SB2TradeQueue', {
+					Text = 'Safe fast adding',
+					Default = true,
+					Tooltip = 'Click items as fast as you like: they show at once and go in about 15 a second, each one checked, so the trade does not bug out. Type a number in How many to add that many with one click. Right click an X to take all of them out.',
+				}, box)
+			end
+			PT.addTradeWindow(SelfTab:AddRightGroupbox('Trade window'))
 			-- PlayerTools/StaminaWatch.lua
 			moduleToggle('StaminaWatch', 'StaminaWatch.lua', 'SB2StaminaWatch', {
 				Text = 'Stamina over heads + flag no-stamina',
