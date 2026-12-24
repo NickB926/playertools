@@ -2,9 +2,9 @@
 -- The game shows 12 at most, in one line. Extra slots work like the game's own: click, key label, cooldown.
 -- Hold a skill for a moment and drag it to move it. The order is saved in workspace/SkillBarOrder.json.
 -- On the right (S.setVertical): a column at the right edge of the screen, with the line the menu has beside its page.
--- With more skills than fit it becomes two columns or more.
+-- With more skills than fit it becomes two columns with smaller icons, and only then more columns.
 -- With the two rows off, the game's own one-line bar stays and can still be dragged.
-local VERSION = 'skillbar-rows-v9-right'
+local VERSION = 'skillbar-rows-v10-right'
 local G = getgenv()
 if type(G.SB2SkillBarRows) == 'table' and type(G.SB2SkillBarRows.set) == 'function' then
 	pcall(G.SB2SkillBarRows.stop or G.SB2SkillBarRows.set, false)
@@ -214,7 +214,7 @@ end
 -- layout: remember the game's values once, put them back when turned off
 local saved
 local spacer
-local EDGE, SPACE, TALL, MIDDLE = 12, 10, 0.6, 0.55 -- from the edge of the screen, from the line, how much of the height it may take, where its middle is (the party list is above it)
+local EDGE, SPACE, TALL, MIDDLE, SMALLEST = 12, 10, 0.7, 0.55, 34 -- from the edge of the screen, from the line, how much of the height it may take, where its middle is (the party list is above it)
 local FADE = NumberSequence.new({ -- see-through at both ends, like the game's lines
 	NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0), NumberSequenceKeypoint.new(0.75, 0), NumberSequenceKeypoint.new(1, 1),
 })
@@ -241,10 +241,19 @@ local function column(bar, skills, list, n)
 	if zoom <= 0 then
 		zoom = 1
 	end
-	local fits = math.max(1, math.floor(pui.AbsoluteSize.Y / zoom * TALL / (SLOT + PAD)))
-	local cols = math.max(1, math.ceil(n / fits))
+	local room = pui.AbsoluteSize.Y / zoom * TALL + PAD
+	local size, cols = SLOT, math.max(1, math.ceil(n / math.max(1, math.floor(room / (SLOT + PAD)))))
+	if cols > 2 then
+		size = math.clamp(math.floor(room / math.ceil(n / 2)) - PAD, SMALLEST, SLOT)
+		cols = math.ceil(n / math.max(1, math.floor(room / (size + PAD))))
+	end
 	local each = math.max(1, math.ceil(n / cols))
-	local w, h = cols * (SLOT + PAD) - PAD, each * (SLOT + PAD) - PAD
+	local w, h = cols * (size + PAD) - PAD, each * (size + PAD) - PAD
+	for _, s in ipairs(skills:GetChildren()) do
+		if s:IsA('TextButton') then
+			s.Size = UDim2.fromOffset(size, size)
+		end
+	end
 	list.FillDirection = Enum.FillDirection.Vertical
 	list.HorizontalAlignment, list.VerticalAlignment = Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Top
 	local right = (pui.AbsolutePosition.X + pui.AbsoluteSize.X - bar.AbsolutePosition.X) / zoom - EDGE
