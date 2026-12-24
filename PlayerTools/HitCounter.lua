@@ -160,6 +160,7 @@ end
 local function build()
 	gui = Instance.new('ScreenGui')
 	gui.Name = 'SB2HitCounter'
+	S.gui = gui -- SaoMenu hides it while the menu is open
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
 	gui.DisplayOrder = 50

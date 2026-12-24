@@ -2,7 +2,7 @@
 -- The game shows 12 at most, in one line. Extra slots work like the game's own: click, key label, cooldown.
 -- Hold a skill for a moment and drag it to move it. The order is saved in workspace/SkillBarOrder.json.
 -- With the two rows off, the game's own one-line bar stays and can still be dragged.
-local VERSION = 'skillbar-rows-v7-onerow'
+local VERSION = 'skillbar-rows-v8-nokeybox'
 local G = getgenv()
 if type(G.SB2SkillBarRows) == 'table' and type(G.SB2SkillBarRows.set) == 'function' then
 	pcall(G.SB2SkillBarRows.stop or G.SB2SkillBarRows.set, false)
@@ -309,6 +309,17 @@ local function full(list)
 	return out
 end
 
+-- the key label has a dark box behind it, also when there is no key
+local function keyBoxes(skills, always)
+	for _, s in ipairs(skills and skills:GetChildren() or {}) do
+		local f = s:FindFirstChild('Frame')
+		local key = f and f:FindFirstChild('Keybind')
+		if key then
+			key.Visible = always or key.Text ~= ''
+		end
+	end
+end
+
 local function setSkills(list, ...)
 	list = full(list or {})
 	S.fill = (S.fill or 0) + 1
@@ -328,6 +339,7 @@ local function setSkills(list, ...)
 			end
 		end
 		S.count = #list
+		keyBoxes(skills)
 		arrange(#list)
 	end)
 	if not ok then
@@ -365,6 +377,7 @@ local function run(on)
 			Hotbar.SetSkills = inner
 		end
 		restore()
+		keyBoxes(select(2, getBar()), true)
 		S.count = 0
 		rebuild()
 		return

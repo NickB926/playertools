@@ -1,4 +1,4 @@
--- ItemCard.lua: the window that opens when you click an item, as a tidy card (same style as MenuLook / TradeLook).
+-- ItemCard.lua: the window that opens when you click an item, as a tidy card in SB2's own colours, lines and font.
 -- Picture, name, rarity, how many you own, aura, stats. Delete sits alone at the bottom, away from Equip.
 -- Every button is still the game's own (and OriginInfo's): they are only moved and restyled, never replaced.
 -- With more than one copy there is a Copies tab: who each came from, and +upgrade, aura, lock. Pick one and the card
@@ -9,7 +9,7 @@
 -- On someone else's item only the info and Origin / Aura lines show: the rest cannot work there.
 -- A dye and a blessing / curse are small circles next to the rarity: point at one (or tap it) to see its details.
 -- If anything goes wrong it puts the game's own window back.
-local VERSION = 'item-card-v8-several'
+local VERSION = 'item-card-v10-icons'
 local G = getgenv()
 if type(G.SB2ItemCard) == 'table' and type(G.SB2ItemCard.set) == 'function' then
 	pcall(G.SB2ItemCard.set, false)
@@ -22,10 +22,16 @@ local S = { version = VERSION, on = false, token = 0, total = 0, rowsHeight = 0,
 G.SB2ItemCard = S
 
 local rgb = Color3.fromRGB
-local BACK, LINE, BUTTON = rgb(20, 20, 24), rgb(58, 58, 68), rgb(44, 44, 52)
-local TEXT, MUTED, GOLD, GREEN, RED = rgb(255, 255, 255), rgb(185, 186, 196), rgb(180, 135, 45), rgb(93, 202, 165), rgb(226, 92, 92)
-local DELETE, TITLE = rgb(74, 30, 32), rgb(243, 207, 122)
-local FONT, BOLD = Font.fromEnum(Enum.Font.Gotham), Font.fromEnum(Enum.Font.GothamMedium)
+-- SB2's own colours: gold lines and buttons, black see-through panels
+local BACK, LINE, BUTTON = rgb(12, 12, 12), Color3.fromHex('d3a039'), Color3.fromHex('8f6b24')
+local TEXT, MUTED, GOLD, GREEN, RED = rgb(255, 255, 255), rgb(205, 205, 205), Color3.fromHex('d3a039'), rgb(150, 230, 150), rgb(255, 130, 130)
+local DELETE, TITLE = Color3.fromHex('b83d3d'), Color3.fromHex('ffd062')
+local BLACK, DARK, PICKED = rgb(0, 0, 0), 0.5, rgb(110, 82, 26) -- DARK: how see-through a black box is
+-- names and buttons in the game's font, small text in the one it uses for small text
+local FONT, BOLD = Font.new('rbxasset://fonts/families/SourceSansPro.json', Enum.FontWeight.SemiBold), Font.new('rbxasset://fonts/families/Zekton.json')
+local FADE = NumberSequence.new({ -- see-through at both ends, like the game's lines
+	NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0), NumberSequenceKeypoint.new(0.75, 0), NumberSequenceKeypoint.new(1, 1),
+})
 local W, H, PAD, TOP = 540, 390, 16, 128
 local RIGHT = 302 -- where the buttons start
 
@@ -206,12 +212,13 @@ S.toFront = toFront
 local function style()
 	set(card, {
 		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W, H),
-		BackgroundColor3 = BACK, BackgroundTransparency = 0.04,
+		BackgroundColor3 = BLACK, BackgroundTransparency = 0.3,
 	})
 	for _, n in ipairs({ 'ItemType', 'ItemName', 'ItemRarity', 'Shadow' }) do
 		set(card:FindFirstChild(n), { Visible = false })
 	end
-	set(card:FindFirstChildOfClass('UIStroke'), { Color = LINE, Thickness = 1, Transparency = 0, Enabled = true })
+	set(card:FindFirstChildOfClass('UIStroke'), { Enabled = false })
+	set(card:FindFirstChildOfClass('UICorner'), { CornerRadius = UDim.new(0, 0) })
 	set(card.Image, { SizeConstraint = Enum.SizeConstraint.RelativeXY, Position = UDim2.fromOffset(PAD, PAD), Size = UDim2.fromOffset(96, 96) })
 	set(card.Stats, {
 		Position = UDim2.fromOffset(PAD, TOP), Size = UDim2.fromOffset(RIGHT - PAD * 2, H - TOP - PAD), ScrollBarThickness = 4,
@@ -228,12 +235,12 @@ local function style()
 	head = {}
 	head.name = add('TextLabel', card, {
 		Position = UDim2.fromOffset(126, PAD - 2), Size = UDim2.new(1, -126 - 52, 0, 42), BackgroundTransparency = 1, TextColor3 = TEXT,
-		FontFace = BOLD, TextSize = 19, TextWrapped = true, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 7,
+		FontFace = BOLD, TextSize = 22, TextWrapped = true, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 7,
 		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center, Text = '',
 	})
 	head.kind = add('TextLabel', card, {
 		Position = UDim2.fromOffset(126, 60), Size = UDim2.new(1, -126 - PAD, 0, 18), BackgroundTransparency = 1, TextColor3 = MUTED,
-		FontFace = FONT, TextSize = 14, RichText = true, ZIndex = 7, TextXAlignment = Enum.TextXAlignment.Left, Text = '',
+		FontFace = FONT, TextSize = 17, RichText = true, ZIndex = 7, TextXAlignment = Enum.TextXAlignment.Left, Text = '',
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
 	head.chips = add('Frame', card, {
@@ -251,19 +258,20 @@ local function style()
 	})
 	head.none = add('TextLabel', card, {
 		Position = UDim2.fromOffset(PAD, TOP), Size = UDim2.fromOffset(RIGHT - PAD * 2, 24), BackgroundTransparency = 1, TextColor3 = MUTED,
-		FontFace = FONT, TextSize = 13, ZIndex = 7, TextXAlignment = Enum.TextXAlignment.Left, Text = 'No stats on this item', Visible = false,
+		FontFace = FONT, TextSize = 16, ZIndex = 7, TextXAlignment = Enum.TextXAlignment.Left, Text = 'No stats on this item', Visible = false,
 	})
-	add('Frame', card, {
-		Position = UDim2.fromOffset(PAD, TOP - 9), Size = UDim2.new(1, -PAD * 2, 0, 1), BackgroundColor3 = LINE, BorderSizePixel = 0, ZIndex = 7,
-	})
+	for _, at in ipairs({ { UDim2.new(), 2 }, { UDim2.new(0, 0, 1, -2), 2 }, { UDim2.fromOffset(0, TOP - 9), 1 } }) do -- top, bottom, under the name
+		local line = add('Frame', card, { Position = at[1], Size = UDim2.new(1, 0, 0, at[2]), BackgroundColor3 = LINE, BorderSizePixel = 0, ZIndex = 7 })
+		new('UIGradient', line, { Transparency = FADE })
+	end
 	local half = (RIGHT - PAD * 2 - 6) / 2
 	for i, n in ipairs({ 'stats', 'copies' }) do
 		local t = add('TextButton', card, {
-			Position = UDim2.fromOffset(PAD + (i - 1) * (half + 6), TOP), Size = UDim2.fromOffset(half, 26), BackgroundColor3 = BUTTON,
-			BorderSizePixel = 0, AutoButtonColor = false, Text = 'Stats', TextColor3 = TEXT, FontFace = BOLD, TextSize = 13, ZIndex = 8,
+			Position = UDim2.fromOffset(PAD + (i - 1) * (half + 6), TOP), Size = UDim2.fromOffset(half, 26), BackgroundColor3 = BLACK,
+			BorderSizePixel = 0, AutoButtonColor = false, Text = 'Stats', TextColor3 = TEXT, FontFace = BOLD, TextSize = 15, ZIndex = 8,
 			Visible = false,
 		})
-		new('UICorner', t, { CornerRadius = UDim.new(0, 6) })
+		new('UICorner', t, { CornerRadius = UDim.new(0, 3) })
 		head[n .. 'Tab'] = t
 		conns[#conns + 1] = t.Activated:Connect(function()
 			S.tab = n
@@ -273,16 +281,16 @@ local function style()
 	-- under the list while picking several
 	head.bar = add('Frame', card, { Size = UDim2.fromOffset(RIGHT - PAD * 2, 56), BackgroundTransparency = 1, ZIndex = 7, Visible = false })
 	head.barText = new('TextLabel', head.bar, {
-		Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, FontFace = FONT, TextSize = 13, TextColor3 = MUTED, ZIndex = 8, Text = '',
+		Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, FontFace = FONT, TextSize = 16, TextColor3 = MUTED, ZIndex = 8, Text = '',
 		TextXAlignment = Enum.TextXAlignment.Left,
 	})
 	head.barButtons = {}
 	for i, what in ipairs({ 'Lock', 'Unlock', 'Delete' }) do
 		local b = new('TextButton', head.bar, {
 			Position = UDim2.fromOffset((i - 1) * 91, 24), Size = UDim2.fromOffset(88, 30), BackgroundColor3 = BUTTON, BorderSizePixel = 0,
-			FontFace = BOLD, TextSize = 13, TextColor3 = what == 'Delete' and rgb(255, 170, 170) or TEXT, Text = what, ZIndex = 8,
+			FontFace = BOLD, TextSize = 15, TextColor3 = what == 'Delete' and BLACK or TEXT, Text = what, ZIndex = 8,
 		})
-		new('UICorner', b, { CornerRadius = UDim.new(0, 6) })
+		new('UICorner', b, { CornerRadius = UDim.new(0, 3) })
 		b.Activated:Connect(function()
 			S.doAll(what)
 		end)
@@ -314,10 +322,10 @@ end
 
 local function chip(text, color, order)
 	local c = new('TextLabel', head.chips, {
-		Name = 'Chip', Size = UDim2.fromOffset(0, 22), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = BUTTON, BorderSizePixel = 0,
-		Text = text, TextColor3 = color, FontFace = BOLD, TextSize = 12, ZIndex = 7, LayoutOrder = order,
+		Name = 'Chip', Size = UDim2.fromOffset(0, 22), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = BLACK, BackgroundTransparency = DARK, BorderSizePixel = 0,
+		Text = text, TextColor3 = color, FontFace = BOLD, TextSize = 14, ZIndex = 7, LayoutOrder = order,
 	})
-	new('UICorner', c, { CornerRadius = UDim.new(0, 5) })
+	new('UICorner', c, { CornerRadius = UDim.new(0, 3) })
 	new('UIPadding', c, { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) })
 end
 
@@ -352,7 +360,7 @@ local function dots()
 			gap.Visible = false
 		end
 		local dot = new('TextButton', head.dots, {
-			Name = 'Dot', Size = UDim2.fromOffset(26, 26), BackgroundColor3 = BUTTON, BorderSizePixel = 0, AutoButtonColor = false, Text = '',
+			Name = 'Dot', Size = UDim2.fromOffset(26, 26), BackgroundColor3 = BLACK, BorderSizePixel = 0, AutoButtonColor = false, Text = '',
 			ZIndex = 8, LayoutOrder = e.dye and 2 or 1,
 		})
 		new('UICorner', dot, { CornerRadius = UDim.new(1, 0) })
@@ -437,8 +445,10 @@ function S.showTab()
 	local many = S.total > 1
 	local copies = many and S.tab == 'copies'
 	head.statsTab.Visible, head.copiesTab.Visible = many, many
-	head.statsTab.BackgroundColor3 = copies and BUTTON or GOLD
-	head.copiesTab.BackgroundColor3 = copies and GOLD or BUTTON
+	for tab, open in pairs({ [head.statsTab] = not copies, [head.copiesTab] = copies }) do
+		tab.BackgroundColor3, tab.BackgroundTransparency = open and GOLD or BLACK, open and 0 or DARK
+		tab.TextColor3 = open and BLACK or TEXT
+	end
 	head.copiesTab.Text = 'Copies (' .. commas(S.total) .. ')'
 	local top = many and TOP + 34 or TOP
 	card.Stats.Position = UDim2.fromOffset(PAD, top)
@@ -594,7 +604,7 @@ local function drawBar()
 		local sure = what == 'Delete' and S.sure and S.sure.n == can
 		b.Text = sure and 'Sure? ' .. commas(can) or can > 0 and what .. ' ' .. commas(can) or what
 		b.TextTransparency = can > 0 and 0 or 0.6
-		b.BackgroundColor3 = sure and rgb(170, 45, 45) or what == 'Delete' and DELETE or BUTTON
+		b.BackgroundColor3 = sure and rgb(230, 60, 60) or what == 'Delete' and DELETE or BUTTON
 	end
 end
 local function asGame()
@@ -719,10 +729,10 @@ function drawCopies(d)
 	if home and home.Name == LP.Name then
 		S.rowsHeight += 31
 		local top = new('TextButton', head.copies, {
-			Name = 'Copy', Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = BUTTON, BorderSizePixel = 0, FontFace = BOLD, TextSize = 13,
-			TextColor3 = TITLE, Text = S.selecting and 'Done' or 'Select several', ZIndex = 8, LayoutOrder = 0,
+			Name = 'Copy', Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = BUTTON, BorderSizePixel = 0, FontFace = BOLD, TextSize = 15,
+			TextColor3 = TEXT, Text = S.selecting and 'Done' or 'Select several', ZIndex = 8, LayoutOrder = 0,
 		})
-		new('UICorner', top, { CornerRadius = UDim.new(0, 6) })
+		new('UICorner', top, { CornerRadius = UDim.new(0, 3) })
 		top.Activated:Connect(function()
 			if S.busy then
 				return
@@ -749,16 +759,16 @@ function drawCopies(d)
 		local high = tags == '' and 28 or 42 -- a second line for what is special about it
 		S.rowsHeight += high + 5
 		local b = new('TextButton', head.copies, {
-			Name = 'Copy', Size = UDim2.new(1, 0, 0, high), BackgroundColor3 = on and rgb(58, 47, 24) or rgb(30, 30, 36), BorderSizePixel = 0,
+			Name = 'Copy', Size = UDim2.new(1, 0, 0, high), BackgroundColor3 = on and PICKED or BLACK, BackgroundTransparency = 0.4, BorderSizePixel = 0,
 			AutoButtonColor = true, RichText = true,
-			Text = safe(whoIs(g.id)) .. (tags ~= '' and '<br/><font color="#' .. MUTED:ToHex() .. '" size="12">' .. safe(tags) .. '</font>' or ''), TextColor3 = on and TITLE or TEXT, FontFace = on and BOLD or FONT, TextSize = 13, ZIndex = 8,
+			Text = safe(whoIs(g.id)) .. (tags ~= '' and '<br/><font color="#' .. MUTED:ToHex() .. '" size="14">' .. safe(tags) .. '</font>' or ''), TextColor3 = on and TITLE or TEXT, FontFace = on and BOLD or FONT, TextSize = 15, ZIndex = 8,
 			TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = i,
 		})
-		new('UICorner', b, { CornerRadius = UDim.new(0, 6) })
+		new('UICorner', b, { CornerRadius = UDim.new(0, 3) })
 		local pad = new('UIPadding', b, { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 60) })
 		local count = new('TextLabel', b, {
 			AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 50, 0, 0), Size = UDim2.new(0, 60, 1, 0), BackgroundTransparency = 1,
-			Text = S.selecting and 'of ' .. commas(#g.items) or 'x' .. commas(#g.items), TextColor3 = MUTED, FontFace = FONT, TextSize = 13, ZIndex = 8,
+			Text = S.selecting and 'of ' .. commas(#g.items) or 'x' .. commas(#g.items), TextColor3 = MUTED, FontFace = FONT, TextSize = 16, ZIndex = 8,
 			TextXAlignment = Enum.TextXAlignment.Right,
 		})
 		local box
@@ -768,7 +778,7 @@ function drawCopies(d)
 				S.sel[it] = k <= n and it.Parent and true or nil
 			end
 			S.sure = nil
-			b.BackgroundColor3 = n > 0 and rgb(58, 47, 24) or rgb(30, 30, 36)
+			b.BackgroundColor3 = n > 0 and PICKED or BLACK
 			b.TextColor3 = n > 0 and TITLE or TEXT
 			box.Text = tostring(n)
 			drawBar()
@@ -778,7 +788,7 @@ function drawCopies(d)
 			count.Position, count.Size = UDim2.new(1, 94, 0, 0), UDim2.new(0, 46, 1, 0)
 			box = new('TextBox', b, { -- how many of them
 				AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 46, 0.5, 0), Size = UDim2.fromOffset(40, 20), BackgroundColor3 = BACK,
-				BorderSizePixel = 0, FontFace = BOLD, TextSize = 13, TextColor3 = TEXT, Text = tostring(picked), ZIndex = 9, ClearTextOnFocus = true,
+				BorderSizePixel = 0, FontFace = BOLD, TextSize = 15, TextColor3 = TEXT, Text = tostring(picked), ZIndex = 9, ClearTextOnFocus = true,
 			})
 			new('UICorner', box, { CornerRadius = UDim.new(0, 4) })
 			box.FocusLost:Connect(function()
@@ -825,7 +835,7 @@ local function dress(b, x, y, w, h, color, text, left)
 	b.SizeConstraint = Enum.SizeConstraint.RelativeXY
 	b.Position, b.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h)
 	b.BackgroundTransparency, b.ZIndex, b.BorderSizePixel = 1, 8, 0
-	b.TextScaled, b.TextSize, b.FontFace, b.TextColor3 = false, left and 12 or 14, left and FONT or BOLD, text
+	b.TextScaled, b.TextSize, b.FontFace, b.TextColor3 = false, left and 15 or 17, left and FONT or BOLD, text
 	b.TextTruncate = Enum.TextTruncate.AtEnd
 	b.TextXAlignment = left and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
 	if left then
@@ -833,9 +843,15 @@ local function dress(b, x, y, w, h, color, text, left)
 	end
 	local plate = new('Frame', b, {
 		Name = 'Plate', Size = left and UDim2.new(1, 18, 1, 0) or UDim2.fromScale(1, 1), Position = UDim2.fromOffset(left and -10 or 0, 0),
-		BackgroundColor3 = color, BorderSizePixel = 0, ZIndex = 7,
+		BackgroundColor3 = color, BackgroundTransparency = left and DARK or 0, BorderSizePixel = 0, ZIndex = 7,
 	})
-	new('UICorner', plate, { CornerRadius = UDim.new(0, 6) })
+	if not left then -- the darker edge under SB2's buttons
+		new('Frame', plate, {
+			AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = BLACK,
+			BackgroundTransparency = 0.7, BorderSizePixel = 0, ZIndex = 7,
+		})
+	end
+	new('UICorner', plate, { CornerRadius = UDim.new(0, 3) })
 	local function tint(c)
 		TS:Create(plate, TweenInfo.new(0.12), { BackgroundColor3 = c }):Play()
 	end
@@ -845,6 +861,31 @@ local function dress(b, x, y, w, h, color, text, left)
 	b.MouseLeave:Connect(function()
 		tint(color)
 	end)
+end
+
+-- the game's own star and lock pictures, only the ones that are true
+local function marks(item)
+	local show = {}
+	if item:GetAttribute('Favorited') then
+		show[#show + 1] = 5078542968
+	end
+	if item:GetAttribute('Locked') then
+		show[#show + 1] = 691319439
+	end
+	if #show == 0 then
+		return
+	end
+	local c = new('Frame', head.chips, {
+		Name = 'Chip', Size = UDim2.fromOffset(#show * 20 + 8, 22), BackgroundColor3 = BLACK, BackgroundTransparency = DARK, BorderSizePixel = 0,
+		ZIndex = 7, LayoutOrder = 3,
+	})
+	new('UICorner', c, { CornerRadius = UDim.new(0, 3) })
+	for i, id in ipairs(show) do
+		new('ImageLabel', c, {
+			Position = UDim2.fromOffset(4 + (i - 1) * 20, 1), Size = UDim2.fromOffset(20, 20), BackgroundTransparency = 1,
+			Image = 'rbxassetid://' .. id, ScaleType = Enum.ScaleType.Fit, ZIndex = 8,
+		})
+	end
 end
 
 local function draw(d)
@@ -864,7 +905,7 @@ local function draw(d)
 	end
 	head.kind.Text = table.concat(kind, '  ·  ')
 	for _, o in ipairs(head.chips:GetChildren()) do
-		if o:IsA('TextLabel') then
+		if o.Name == 'Chip' then
 			o:Destroy()
 		end
 	end
@@ -872,12 +913,7 @@ local function draw(d)
 		chip('Equipped', GREEN, 1)
 	end
 	chip(viewing and prof.Name .. ' has ' .. commas(own) or 'You own ' .. commas(own), TEXT, 2)
-	if d.item:GetAttribute('Locked') then
-		chip('Locked', RED, 3)
-	end
-	if d.item:GetAttribute('Favorited') then
-		chip('Favorite', TITLE, 4)
-	end
+	marks(d.item)
 	if d.skin then
 		chip('Aura: ' .. d.skin.Name, TITLE, 5)
 	end
@@ -892,7 +928,7 @@ local function draw(d)
 			for _, t in ipairs({ o, v }) do
 				t:RemoveTag('ScaledText')
 				t:SetAttribute('ViewportScale', nil)
-				t.TextScaled, t.TextSize, t.FontFace = false, 14, t == v and BOLD or FONT
+				t.TextScaled, t.TextSize, t.FontFace = false, t == v and 16 or 17, t == v and BOLD or FONT
 			end
 			o.Size, o.TextColor3 = UDim2.new(1, 0, 0, 25), MUTED
 			if v then
@@ -944,26 +980,26 @@ local function draw(d)
 	end
 	local w, y = W - RIGHT - PAD, TOP
 	local half = (w - 6) / 2
-	local function pairs2(list, h, back)
+	local function pairs2(list, h, back, ink)
 		for i, b in ipairs(list) do
 			local last = i == #list and i % 2 == 1
-			dress(b, RIGHT + (i % 2 == 0 and half + 6 or 0), y, last and w or half, h, back, TEXT)
+			dress(b, RIGHT + (i % 2 == 0 and half + 6 or 0), y, last and w or half, h, back, ink)
 			if #b.Text > 13 and not last then
-				b.TextSize = 12
+				b.TextSize = 14
 			end
 			if i % 2 == 0 or last then
 				y += h + 6
 			end
 		end
 	end
-	pairs2(main, 38, GOLD)
-	pairs2(small, 32, BUTTON)
+	pairs2(main, 38, GOLD, BLACK)
+	pairs2(small, 32, BUTTON, TEXT)
 	for _, b in ipairs(info) do
-		dress(b, RIGHT, y, w, 24, rgb(30, 30, 36), MUTED, true)
+		dress(b, RIGHT, y, w, 24, BLACK, MUTED, true)
 		y += 28
 	end
 	if delete then
-		dress(delete, RIGHT, y, w, 32, DELETE, rgb(255, 170, 170))
+		dress(delete, RIGHT, y, w, 32, DELETE, BLACK)
 	end
 	S.delete = delete
 	S.rightEnd = delete and math.min(y + 42, H - PAD) or y - 6
@@ -978,7 +1014,7 @@ local function draw(d)
 			env.cancelInspect()
 		end)
 	end
-	dress(close, W - PAD - 28, PAD, 28, 28, BUTTON, TEXT)
+	dress(close, W - PAD - 28, PAD, 28, 28, Color3.fromHex('b80000'), TEXT)
 	close.Text = 'X'
 	fitHeight()
 	lookUp(S.groups)

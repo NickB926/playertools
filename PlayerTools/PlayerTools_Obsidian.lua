@@ -10622,6 +10622,41 @@ local ok, err = pcall(function()
 						g.SB2MenuTheme.setDarkness(value)
 					end
 				end)
+				box:AddToggle('SaoItemRows', {
+					Text = 'SAO item list',
+					Default = true,
+					Tooltip = 'With the SAO theme: items in the inventory as rows with their name. Off: the normal tiles.',
+				}):OnChanged(function(v)
+					local g = getgenv()
+					if g.SB2SaoRows ~= v then
+						g.SB2SaoRows = v
+						if type(g.SB2SaoMenu) == 'table' and type(g.SB2SaoMenu.setRows) == 'function' then
+							task.spawn(g.SB2SaoMenu.setRows, v)
+						end
+					end
+				end)
+				box:AddDropdown('MenuThemeName', {
+					Text = 'Theme',
+					Values = { 'SB2', 'SAO', 'Crimson', 'Ice', 'Violet' },
+					Default = 'SB2',
+					AllowNull = false,
+					Tooltip = 'Colors of the game\'s menus. SB2: the game\'s own. SAO: the white menu from the anime. The others stay dark with another color. Needs Lighter menus on. Only you see it.',
+				}):OnChanged(function(v)
+					local g = getgenv()
+					g.SB2MenuThemeName = v or 'SB2' -- not loaded yet: it reads this when it starts
+					if type(g.SB2MenuTheme) == 'table' and type(g.SB2MenuTheme.setTheme) == 'function' then
+						task.spawn(g.SB2MenuTheme.setTheme, g.SB2MenuThemeName)
+					end
+				end)
+				task.defer(function() -- the saved choice
+					local g = getgenv()
+					if Options.MenuThemeName then
+						g.SB2MenuThemeName = Options.MenuThemeName.Value or 'SB2'
+						if type(g.SB2MenuTheme) == 'table' and type(g.SB2MenuTheme.setTheme) == 'function' then
+							task.spawn(g.SB2MenuTheme.setTheme, g.SB2MenuThemeName)
+						end
+					end
+				end)
 				-- a new id on purpose: everyone starts on SB2's own style, whatever they had saved before
 				part('MenuLookTabs', 'look', 'Gray tabs + colors', 'Icons on the tabs, gray panels, and one font on every page, instead of the game\'s own style.', true)
 				part('MenuLookSkills', 'skills', 'New Skills page', 'One font and one size for the skill names.')
