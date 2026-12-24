@@ -53,7 +53,7 @@ local function pick(me, inTerror)
 	local list = {}
 	for _, p in ipairs(Players:GetPlayers()) do
 		local r = p ~= LP and rootOf(p)
-		local allowed = type(G.SB2IsOwnAltId) ~= 'function' or G.SB2IsOwnAltId(p.UserId) == true
+		local allowed = G.SB2ABIgnoreWhitelist == true or type(G.SB2IsOwnAltId) ~= 'function' or G.SB2IsOwnAltId(p.UserId) == true
 		if r and allowed and r.Position.Y > -450 and not (boss and (r.Position - boss).Magnitude > 400) then
 			list[#list + 1] = { p = p, r = r }
 		end

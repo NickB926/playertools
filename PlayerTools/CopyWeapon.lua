@@ -1,7 +1,9 @@
 -- CopyWeapon: equip the same weapon(s) another player is holding, from your own inventory.
+-- Their weapon aura comes along too: a copy you own with that aura is used if you have one, otherwise the
+-- aura is only shown on your screen (nothing is taken from your inventory, others don't see it).
 -- getgenv().SB2CopyWeapon.equipFrom(name)  -> ok, message   (one-time copy)
 -- getgenv().SB2CopyWeapon.follow(name|nil) -> keep copying whenever they switch (nil stops)
-local VERSION = 'copy-weapon-v1'
+local VERSION = 'copy-weapon-v2-aura'
 
 local Players = game:GetService('Players')
 local RS = game:GetService('ReplicatedStorage')
@@ -55,6 +57,14 @@ local function heldBy(name)
 				held[hand] = { name = nm, skin = '' }
 			end
 		end
+		if held[hand] and held[hand].skin == '' then
+			local w = holder and holder:FindFirstChild(hand .. 'Weapon')
+			local tool = w and w:FindFirstChild('Tool')
+			local sk = tool and tool:GetAttribute('SkinName')
+			if type(sk) == 'string' then
+				held[hand].skin = sk
+			end
+		end
 	end
 	return held
 end
@@ -97,6 +107,52 @@ local function equip(item, hand)
 	end)
 end
 
+-- the aura on my own weapon, shown on this screen only
+local shownAura = {} -- hand -> { tool =, aura = }
+local function myTool(hand)
+	local items = workspace:FindFirstChild('CharacterItems')
+	local holder = items and items:FindFirstChild(tostring(LP.UserId))
+	local w = holder and holder:FindFirstChild(hand .. 'Weapon')
+	return w and w:FindFirstChild('Tool')
+end
+local function hideAura(hand)
+	local s = shownAura[hand]
+	shownAura[hand] = nil
+	local fn = getgenv().SB2WeaponAuraPreviewHand
+	if s and s.tool and s.tool.Parent and s.tool == myTool(hand) and type(fn) == 'function' then
+		pcall(fn, nil, hand)
+	end
+end
+-- true when the hand looks right; run again after every equip / respawn (the weapon model is new then)
+local function syncAura(hand, held)
+	local h = held[hand]
+	local mine = itemById(profileOf(LP.Name), myHeldId(hand))
+	local want = h and h.skin or ''
+	local skin = mine and mine:FindFirstChild('Skin')
+	if want == '' or not mine or mine.Name ~= h.name or (skin and skin.Value == want) then
+		hideAura(hand)
+		return true
+	end
+	local tool = myTool(hand)
+	local s = shownAura[hand]
+	if s and s.tool == tool and s.aura == want then
+		return true
+	end
+	local fn = getgenv().SB2WeaponAuraPreviewHand
+	if not tool or type(fn) ~= 'function' then
+		return false
+	end
+	-- the old weapon's model can still be there for a moment after equipping
+	local nm = tool.Parent and tool.Parent:GetAttribute('Name')
+	if type(nm) == 'string' and nm ~= '' and nm ~= h.name then
+		return false
+	end
+	hideAura(hand)
+	local ok, done = pcall(fn, want, hand)
+	shownAura[hand] = { tool = tool, aura = want, ok = ok and done == true }
+	return ok and done == true
+end
+
 local function equipFrom(name)
 	if type(name) ~= 'string' or name == '' then
 		return false, 'Pick a player first'
@@ -116,7 +172,7 @@ local function equipFrom(name)
 				if mine.Value ~= myHeldId(hand) then
 					equip(mine, hand)
 				end
-				done[#done + 1] = h.name .. (hand == 'Left' and ' (left)' or '')
+				done[#done + 1] = h.name .. (hand == 'Left' and ' (left)' or '') .. (h.skin ~= '' and ' with ' .. h.skin or '')
 				if hand == 'Right' then
 					used = mine
 				end
@@ -144,6 +200,8 @@ local function stop()
 		pcall(task.cancel, followThread)
 		followThread = nil
 	end
+	hideAura('Right')
+	hideAura('Left')
 end
 
 local function follow(name, onChange)
@@ -155,13 +213,16 @@ local function follow(name, onChange)
 	followThread = task.spawn(function()
 		while followName == name do
 			local held = heldBy(name)
-			local key = (held.Right and held.Right.name or '') .. '|' .. (held.Left and held.Left.name or '')
+			local key = (held.Right and held.Right.name .. '/' .. held.Right.skin or '') .. '|' .. (held.Left and held.Left.name .. '/' .. held.Left.skin or '')
 			if key ~= '|' and key ~= lastKey then
 				lastKey = key
 				local ok, msg = equipFrom(name)
 				if type(onChange) == 'function' then
 					pcall(onChange, ok, msg)
 				end
+			end
+			for _, hand in ipairs({ 'Right', 'Left' }) do
+				pcall(syncAura, hand, held)
 			end
 			task.wait(1)
 		end
@@ -174,6 +235,8 @@ getgenv().SB2CopyWeapon = {
 	equipFrom = equipFrom,
 	follow = follow,
 	stop = stop,
+	syncAura = syncAura,
+	shownAura = shownAura,
 	following = function()
 		return followName
 	end,

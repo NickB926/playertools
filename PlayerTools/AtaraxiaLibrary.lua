@@ -412,7 +412,8 @@ function Library:Toggle(force)
 		main.Visible = self.Toggled
 	end
 	if self._showPill then
-		self._showPill.Visible = not self.Toggled
+		-- only on phones/tablets: with a keyboard the menu key opens it
+		self._showPill.Visible = not self.Toggled and UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 	end
 	if self.ScreenGui then
 		self.ScreenGui.Enabled = true

@@ -3,8 +3,7 @@
 	  • Creates the Between party and starts a run as soon as possible (any floor / lobby),
 	    chains the next run when one ends, restarts after a wipe.
 	  • PlayerTools' auto dodge (AutoFloorDodge.lua).
-	  • Whitelist: while a player who is not on the whitelist (built-in list + whitelist.txt)
-	    is in the server, it starts nothing and the dodge stays off.
+	  • Whitelist: ignored since v58 (only used for tracer colors and to block banning people on it).
 	  • Pyrixl only: sends the mod command ResetMobs;@all by itself on the thunder (Tempest)
 	    wave, the Rift wave, the Bob wave, the Wisp wave and on Rubricatus (see "Auto ResetMobs" below).
 	    v26: also on every new group of mobs that spawns in a run, and only while everyone in the
@@ -15,7 +14,7 @@
 	Autoload: autoexec/02_autobetween.lua (Pyrixl only; any other account refuses to load it).
 ]]
 
-local BUILD = 'auto-between-v56-joinlog'
+local BUILD = 'auto-between-v60-savetentacles'
 local G = getgenv()
 local compile = loadstring or load
 
@@ -102,6 +101,10 @@ local alive = true
 ---------------------------------------------------------------------------
 -- Whitelist (same rules as PlayerTools: built-in UserIds + PlayerTools/whitelist.txt)
 ---------------------------------------------------------------------------
+-- v58: AutoBetween ignores the whitelist: nobody pauses anything and nobody gets kicked from the party.
+-- The list is still loaded for tracer colors and for the ban button (it refuses to ban people on it).
+-- The helper files read this flag; PlayerTools clears it when it loads on the same client.
+G.SB2ABIgnoreWhitelist = true
 local isOwnAlt, listStrangers
 do
 	local BUILTIN_WHITELIST = {
@@ -281,7 +284,7 @@ do
 	end))
 	function listStrangers()
 		local out = {}
-		if G.SB2NoWhitelist then
+		if G.SB2ABIgnoreWhitelist or G.SB2NoWhitelist then
 			return out
 		end
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -1176,7 +1179,7 @@ local DIFFS = { 'Auto', 'Normal', 'Hard', 'Elite' }
 RunBox:AddToggle('ABAutoStart', {
 	Text = 'Auto start Between runs',
 	Default = settings.autoStart == true,
-	Tooltip = 'Makes the Between party right away everywhere (kicks anyone not on the whitelist). Outside a run it starts 60s later; in a run the next one starts after Rubricatus dies and the reward chest is collected.',
+	Tooltip = 'Makes the Between party right away everywhere. Outside a run it starts 60s later; in a run the next one starts after Rubricatus dies and the reward chest is collected.',
 }):OnChanged(function(v)
 	settings.autoStart = v == true
 	saveSettings()
@@ -1197,7 +1200,7 @@ RunBox:AddDropdown('ABDifficulty', {
 	end
 end)
 local statusLabel = RunBox:AddLabel('Status: starting…')
-local whoLabel = RunBox:AddLabel('Whitelist: checking…')
+local whoLabel -- v58: no whitelist line, it is ignored
 RunBox:AddToggle('ABAutoload', {
 	Text = 'Autoload on this account',
 	Default = settings.autoload == true,
@@ -1253,7 +1256,7 @@ do
 	SpookyBox:AddToggle('ABSpookyStart', {
 		Text = 'Auto start / restart dungeon',
 		Default = settings.spookyStart == true,
-		Tooltip = 'Spooky Dungeon: same as PlayerTools Auto retry. Presses Start Dungeon when that screen is up, and Retry + Start after the rewards screen. Paused while a non-whitelisted player is in the server.',
+		Tooltip = 'Spooky Dungeon: same as PlayerTools Auto retry. Presses Start Dungeon when that screen is up, and Retry + Start after the rewards screen.',
 	}):OnChanged(function(v)
 		settings.spookyStart = v == true
 		saveSettings()
@@ -1285,7 +1288,7 @@ do
 	SpookyBox:AddToggle('ABSpookyFollow', {
 		Text = 'Follow the others',
 		Default = settings.spookyFollow == true,
-		Tooltip = 'During a Spooky Dungeon run, teleports this account next to the other whitelisted players and keeps up with them.',
+		Tooltip = 'During a Spooky Dungeon run, teleports this account next to the other players and keeps up with them.',
 	}):OnChanged(function(v)
 		settings.spookyFollow = v == true
 		saveSettings()
@@ -1403,17 +1406,17 @@ do
 end
 -- v37: one switch for both no-collision parts (the local one here and the SetCollision loop below).
 do
-	-- v38: off unless you turn it on
-	if settings.noCollide == nil then
-		settings.noCollide = false
+	-- v57: Spooky Dungeon only, on by default there. New setting name, so the old "off" does not carry over.
+	if settings.noCollideSpooky == nil then
+		settings.noCollideSpooky = true
 		saveSettings()
 	end
 	RunBox:AddToggle('ABNoCollide', {
-		Text = 'No collision with players',
-		Default = settings.noCollide == true,
-		Tooltip = 'On: everyone in the server walks through each other (sends the SetCollision admin command, once per respawn). Off: gives everyone their collision back once and stops sending it. Saved.',
+		Text = 'No collision in Spooky Dungeon',
+		Default = settings.noCollideSpooky == true,
+		Tooltip = 'Only in the Spooky Dungeon, never anywhere else. On: everyone in the server walks through each other (sends the SetCollision admin command, once per respawn). Off: gives everyone their collision back once and stops sending it. Saved.',
 	}):OnChanged(function(v)
-		settings.noCollide = v == true
+		settings.noCollideSpooky = v == true
 		saveSettings()
 	end)
 	local okNc, errNc = pcall(function()
@@ -1422,7 +1425,7 @@ do
 			Box = DodgeBox,
 			Toggles = Library.Toggles,
 			Enabled = function()
-				return settings.noCollide == true
+				return settings.noCollideSpooky == true and tonumber(game.PlaceId) == 90146846345660
 			end,
 		})
 	end)
@@ -1430,7 +1433,6 @@ do
 		warn('[AutoBetween] no-collide failed: ' .. tostring(errNc))
 	end
 end
-DodgeBox:AddLabel('Auto dodge turns off while someone not on the whitelist is in the server, and back on when they leave.')
 
 ---------------------------------------------------------------------------
 -- Main loop: whitelist pause + start runs ASAP
@@ -1503,7 +1505,7 @@ local function tick()
 	local running = inRun()
 
 	-- Host: kick anyone in the party who is not on the whitelist.
-	if state and state.leader and not G.SB2NoWhitelist then -- lite build: never kicks
+	if state and state.leader and not G.SB2ABIgnoreWhitelist and not G.SB2NoWhitelist then -- lite build: never kicks
 		pcall(function()
 			local party = ReplicatedStorage.LobbyParties:FindFirstChild(tostring(LocalPlayer:GetAttribute('PartyID')))
 			if not party then
@@ -1698,7 +1700,7 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 		ModBox:AddToggle('ABResetMobs', {
 			Text = 'Auto ResetMobs',
 			Default = settings.resetMobs == true,
-			Tooltip = 'Sends ' .. RESET_COMMAND .. ' by itself on: the thunder, Rift, Bob and Wisp waves, Saurus (Elite 23), the Elite boss waves (38-98), Vaelith and Rubricatus. Only while everyone here is whitelisted.',
+			Tooltip = 'Sends ' .. RESET_COMMAND .. ' by itself on: the thunder, Rift, Bob and Wisp waves, Saurus (Elite 23), the Elite boss waves (38-98), Vaelith and Rubricatus.',
 		}):OnChanged(function(v)
 			settings.resetMobs = v == true
 			saveSettings()
@@ -1706,7 +1708,7 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 		ModBox:AddToggle('ABResetGroups', {
 			Text = 'Clear normal enemies',
 			Default = settings.resetGroups ~= false,
-			Tooltip = 'Also sends ' .. RESET_COMMAND .. ' as soon as a normal enemy spawns (needs Auto ResetMobs on). To avoid softlocks it leaves special waves and the last 5 seconds of a Horde wave to you. Only while everyone here is whitelisted.',
+			Tooltip = 'Also sends ' .. RESET_COMMAND .. ' as soon as a normal enemy spawns (needs Auto ResetMobs on). To avoid softlocks it leaves special waves and the last 5 seconds of a Horde wave to you.',
 		}):OnChanged(function(v)
 			settings.resetGroups = v == true
 			saveSettings()
@@ -1724,12 +1726,15 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 			end
 		end)
 		ModBox:AddToggle('ABResetUntilTerror', {
-			Text = 'Dungeon: clear all but Terror',
+			Text = 'Dungeon: clear all but Terror + tentacles',
 			Default = settings.resetUntilTerror ~= false,
-			Tooltip = 'Spooky Dungeon: clears every mob by its name and never sends a Terror name, so he is left for you. Off = clears everything nonstop, Terror too. Needs Auto ResetMobs on.',
+			Tooltip = 'Spooky Dungeon: clears every mob by its name and never sends Terror or his tentacles, so they are left for you. Off = clears everything nonstop, Terror too. Needs Auto ResetMobs on.',
 		}):OnChanged(function(v)
 			settings.resetUntilTerror = v == true
 			saveSettings()
+			if type(G.SB2ABApplyMobHide) == 'function' then
+				pcall(G.SB2ABApplyMobHide)
+			end
 		end)
 		ModBox:AddSlider('ABResetRubDelay', {
 			Text = 'Rubricatus: seconds after spawn',
@@ -2306,6 +2311,10 @@ if LocalPlayer.UserId == RESET_MOBS_USER_ID then
 				local name = mob.Name
 				if not seen[name] and mob:IsA('Model') and mob:FindFirstChild('Entity') and name ~= 'Reward Chest' and name ~= 'DamageText'
 					and not string.find(string.lower(name), 'terror', 1, true)
+					and not string.find(string.lower(name), 'tentacle', 1, true) -- v60: Terror's tentacles are saved too
+					-- v59: nor a name that is itself a piece of a Terror name, in case the command matches part of a name
+					and not string.find('terror incarnate', string.lower(name), 1, true)
+					and not string.find('terror incarnātus, the eldritch unbound', string.lower(name), 1, true)
 					and not string.find(name, '[;@]')
 					and not mobGone(mob)
 				then
@@ -2812,7 +2821,7 @@ if LocalPlayer.UserId == 475975042 then
 		TpBox:AddToggle('ABTpOthersToMobs', {
 			Text = 'Teleport others onto new mobs',
 			Default = settings.tpOthersToMobs == true,
-			Tooltip = 'As soon as a mob spawns, teleports every other player (@others) onto it. Between runs: onto each new mob. Spooky Dungeon: between runs, onto the spot where the first bats spawn. Waits for the mob to stop moving and never sends anyone where there is no ground below. Only while everyone here is whitelisted.',
+			Tooltip = 'As soon as a mob spawns, teleports every other player (@others) onto it. Between runs: onto each new mob. Spooky Dungeon: between runs, onto the spot where the first bats spawn. Waits for the mob to stop moving and never sends anyone where there is no ground below.',
 		}):OnChanged(function(v)
 			settings.tpOthersToMobs = v == true
 			saveSettings()
@@ -3224,7 +3233,7 @@ do
 			return typeof(gui) == 'Instance' and gui.Parent == nil
 		end
 		while G.SB2NoCollideToken == myToken and alive and not windowGone() do
-			local on = settings.noCollide == true
+			local on = settings.noCollideSpooky == true and tonumber(game.PlaceId) == 90146846345660
 			if wasOn and not on then
 				-- just switched off: give everyone their collision back once
 				for _, p in ipairs(Players:GetPlayers()) do
@@ -3296,7 +3305,16 @@ end
 if tonumber(game.PlaceId) == 90146846345660 and isfile('PlayerTools/SpookyMobHide.lua') then
 	pcall(function()
 		local m = (loadstring or load)(readfile('PlayerTools/SpookyMobHide.lua'), '=SpookyMobHide')()
-		m.set(true)
+		-- v59: clearing by name has to see the mobs to know their names; hiding them left it with
+		-- nothing to send. So they are hidden only for the @all clear.
+		G.SB2ABApplyMobHide = function()
+			local hide = settings.resetUntilTerror == false
+			if not hide and type(m.unstall) == 'function' then
+				pcall(m.unstall) -- put back anything already hidden
+			end
+			m.set(hide)
+		end
+		G.SB2ABApplyMobHide()
 	end)
 	pcall(function()
 		(loadstring or load)(readfile('PlayerTools/TerrorVanishLog.lua'), '=TerrorVanishLog')()

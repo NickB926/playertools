@@ -807,11 +807,12 @@ return function(env)
 	end
 
 	local function setPreviewToolAttributes(tool, auraName)
-		if tool:GetAttribute('_SB2PreviewHasAura') == nil and tool:GetAttribute('HasAura') ~= nil then
-			tool:SetAttribute('_SB2PreviewHasAura', tool:GetAttribute('HasAura'))
+		-- '' / false = it had none (so clearing takes ours off again)
+		if tool:GetAttribute('_SB2PreviewHasAura') == nil then
+			tool:SetAttribute('_SB2PreviewHasAura', tool:GetAttribute('HasAura') or false)
 		end
-		if tool:GetAttribute('_SB2PreviewSkinName') == nil and tool:GetAttribute('SkinName') ~= nil then
-			tool:SetAttribute('_SB2PreviewSkinName', tool:GetAttribute('SkinName'))
+		if tool:GetAttribute('_SB2PreviewSkinName') == nil then
+			tool:SetAttribute('_SB2PreviewSkinName', tool:GetAttribute('SkinName') or '')
 		end
 		tool:SetAttribute('HasAura', true)
 		tool:SetAttribute('SkinName', auraName)
@@ -1301,6 +1302,22 @@ return function(env)
 
 	getgenv().SB2WeaponAuraPreviewApply = applyPreview
 	getgenv().SB2WeaponAuraPreviewClear = clearPreview
+	-- one hand only (CopyWeapon.lua): aura name to show it, nil to take it off again
+	getgenv().SB2WeaponAuraPreviewHand = function(auraName, hand)
+		if auraName == nil then
+			clearToolPreview(getWeaponTool(hand))
+			state.hands[hand] = nil
+			invalidateSwingCache()
+			return true
+		end
+		if not isWeaponAuraName(auraName) then
+			return false, 'not a weapon aura'
+		end
+		local ok, via = applyPreviewToHand(auraName, hand, {})
+		invalidateSwingCache()
+		setSwingVfxEnabled(combatAnimPlaying())
+		return ok, via
+	end
 	getgenv().SB2ListWeaponAuras = listWeaponAuras
 	getgenv().SB2BodyAuraPreviewApply = applyBodyPreview
 	getgenv().SB2BodyAuraPreviewClear = clearBodyPreview

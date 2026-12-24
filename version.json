@@ -1,5 +1,5 @@
 {
-    "version":  "1.0.88",
+    "version":  "1.0.89",
     "message":  "Auto swing works again: a game update had broken it.",
     "files":  [
                   "PlayerTools/AntiFling.lua",
@@ -21,7 +21,9 @@
                   "PlayerTools/BossFxLite.lua",
                   "PlayerTools/CandyCurrency.lua",
                   "PlayerTools/CCI.iy",
+                  "PlayerTools/ChatNameMenu.lua",
                   "PlayerTools/ChatStickBottom.lua",
+                  "PlayerTools/ChatTimes.lua",
                   "PlayerTools/ChatTranslate.lua",
                   "PlayerTools/CheaterWatch.iy",
                   "PlayerTools/ClearCharItems.iy",
@@ -60,6 +62,7 @@
                   "PlayerTools/KeepServerHop.iy",
                   "PlayerTools/KillHour.lua",
                   "PlayerTools/launch.lua",
+                  "PlayerTools/MenuLook.lua",
                   "PlayerTools/MeshForge.lua",
                   "PlayerTools/MeshForge_Clear.lua",
                   "PlayerTools/MeshForge_Crimson.lua",
@@ -103,6 +106,8 @@
                   "PlayerTools/ReviveStuckRestart.lua",
                   "PlayerTools/SawSwap.lua",
                   "PlayerTools/ServerHop.iy",
+                  "PlayerTools/SkillBarChat.lua",
+                  "PlayerTools/SkillBarRows.lua",
                   "PlayerTools/SkillBypassTest.lua",
                   "PlayerTools/SkillGrace.lua",
                   "PlayerTools/SpectateDamage.lua",
@@ -137,5 +142,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261224034115"
+    "build":  "20261224071659"
 }

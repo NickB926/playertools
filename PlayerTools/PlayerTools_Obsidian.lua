@@ -739,6 +739,7 @@ do
 		end
 	end
 	getgenv().SB2NoWhitelist = on
+	getgenv().SB2ABIgnoreWhitelist = nil -- only AutoBetween ignores the whitelist
 end
 
 -- Local extras: PlayerTools/whitelist.txt (one username or UserId per line).
@@ -10461,18 +10462,74 @@ local ok, err = pcall(function()
 				Default = true,
 				Tooltip = 'Red markers where Aeganatos attacks: a circle for each water geyser (orange while it charges, red when it erupts) and a lane for the giant wave. They show even when the attack itself is invisible. Only you see them.',
 			})
+			local ChatBox = SelfTab:AddRightGroupbox('Chat + skill bar')
 			-- PlayerTools/ChatStickBottom.lua
 			moduleToggle('ChatStickBottom', 'ChatStickBottom.lua', 'SB2ChatStickBottom', {
 				Text = 'Chat stays at bottom',
 				Default = true,
 				Tooltip = 'Keeps the chat box scrolled to the newest message at all times.',
-			})
+			}, ChatBox)
 			-- PlayerTools/ChatTranslate.lua
 			moduleToggle('ChatTranslate', 'ChatTranslate.lua', 'SB2ChatTranslate', {
 				Text = 'Translate chat to English',
 				Default = true,
 				Tooltip = 'Shows other players\' messages in English when they use another language, on a line under the message. Only you see it. Those messages are sent to Google Translate, without names.',
-			})
+			}, ChatBox)
+			-- PlayerTools/ChatTimes.lua
+			moduleToggle('ChatTimes', 'ChatTimes.lua', 'SB2ChatTimes', {
+				Text = 'Chat timestamps',
+				Default = true,
+				Tooltip = 'Shows what time each chat message arrived, on the right side of the chat. Only you see it.',
+			}, ChatBox)
+			-- PlayerTools/ChatNameMenu.lua
+			moduleToggle('ChatNameMenu', 'ChatNameMenu.lua', 'SB2ChatNameMenu', {
+				Text = 'Click names in chat',
+				Default = true,
+				Tooltip = 'Click a player\'s name in the chat to view their inventory, spectate them or send a trade request.',
+			}, ChatBox)
+			-- PlayerTools/SkillBarRows.lua
+			moduleToggle('SkillBarRows', 'SkillBarRows.lua', 'SB2SkillBarRows', {
+				Text = 'Skill bar: all skills, 2 rows',
+				Default = true,
+				Tooltip = 'Shows every skill you have in two rows, instead of only 12 in one line. Skills without a key come last and can be clicked. Hold a skill and drag it to move it.',
+			}, ChatBox)
+			-- PlayerTools/SkillBarChat.lua
+			moduleToggle('SkillBarChat', 'SkillBarChat.lua', 'SB2SkillBarChat', {
+				Text = 'Keep skill bar off the chat',
+				Default = true,
+				Tooltip = 'With many skills equipped the skill bar grows over the chat. This slides it to the right just enough to clear it.',
+			}, ChatBox)
+			ChatBox:AddToggle('SkillBarDrag', {
+				Text = 'Drag skills to reorder',
+				Default = true,
+				Tooltip = 'Hold a skill on the skill bar for a moment, then drag it where you want. Works with one or two rows. Off: the bar is locked, your order stays.',
+			}):OnChanged(function(on)
+				getgenv().SB2SkillBarDrag = on == true
+				local s = getgenv().SB2SkillBarRows
+				if type(s) == 'table' and type(s.setDrag) == 'function' then
+					task.spawn(s.setDrag, on == true)
+				end
+			end)
+			-- PlayerTools/MenuLook.lua
+			moduleToggle('MenuLook', 'MenuLook.lua', 'SB2MenuLook', {
+				Text = 'New game menu + Travel page',
+				Default = true,
+				Tooltip = 'Icons on the menu tabs, and a cleaner Travel page, and search boxes on Travel, Players and Skills. Only the look changes, and only for you.',
+			}, ChatBox)
+			ChatBox:AddToggle('HideInTrade', {
+				Text = 'Hide skill bar + chat times in trades',
+				Default = true,
+				Tooltip = 'They cover buttons of the trade window. Also turns off clicking names in chat while you trade.',
+			}):OnChanged(function(on)
+				getgenv().SB2HideInTrade = on == true
+				for _, key in ipairs({ 'SB2SkillBarChat', 'SB2ChatTimes', 'SB2ChatNameMenu' }) do
+					local s = getgenv()[key]
+					if type(s) == 'table' and s.on and type(s.set) == 'function' then
+						pcall(s.set, false)
+						pcall(s.set, true)
+					end
+				end
+			end)
 			-- PlayerTools/StaminaWatch.lua
 			moduleToggle('StaminaWatch', 'StaminaWatch.lua', 'SB2StaminaWatch', {
 				Text = 'Stamina over heads + flag no-stamina',

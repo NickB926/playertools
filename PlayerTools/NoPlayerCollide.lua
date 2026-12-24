@@ -71,7 +71,7 @@ return function(env)
 	local cacheAt = 0
 
 	local function isWhitelisted(plr)
-		if G.SB2NoWhitelist == true then
+		if G.SB2NoWhitelist == true or G.SB2ABIgnoreWhitelist == true then
 			return true -- lite build: no collision with anyone
 		end
 		local fn = G.SB2IsOwnAlt
