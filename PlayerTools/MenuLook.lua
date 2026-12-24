@@ -2,7 +2,7 @@
 -- Tabs get an icon and a gold line under the open one. Travel gets a floor search, readable names and a
 -- "You are here" mark. Every button is still the game's own: only looks change, and only on your screen.
 -- Kept light on purpose: nothing is added to inventory slots, that once stopped the inventory from loading.
-local VERSION = 'menu-look-v15-skills'
+local VERSION = 'menu-look-v21-default'
 local G = getgenv()
 if type(G.SB2MenuLook) == 'table' and type(G.SB2MenuLook.set) == 'function' then
 	pcall(G.SB2MenuLook.set, false)
@@ -10,10 +10,13 @@ end
 local PG = game:GetService('Players').LocalPlayer:WaitForChild('PlayerGui')
 local S = { version = VERSION, on = false }
 G.SB2MenuLook = S
--- each part has its own toggle: look, skills, travel, tags, smooth, chat, players. Missing = on.
+-- each part has its own toggle: look, skills, travel, tags, smooth, chat, players. Missing = on, but look is off: SB2's own style.
 local PARTS = type(G.SB2MenuLookParts) == 'table' and G.SB2MenuLookParts or {}
 G.SB2MenuLookParts = PARTS
 local function has(part)
+	if part == 'look' then
+		return PARTS.look == true
+	end
 	return PARTS[part] ~= false
 end
 
@@ -480,15 +483,21 @@ local function stylePlayers(pages, alive)
 	local page = pages.PlayerList
 	local list = page.NameList
 	local cards = {}
+	-- without 'Gray tabs + colors' the rows are SB2's own (one player each, its bar, font and buttons) with the picture, info and menu added
+	local sb2 = not has('look')
+	local SMALL = Font.new('rbxasset://fonts/families/SourceSansPro.json', Enum.FontWeight.SemiBold) -- SB2's font for small text
+	local PARTY, FRIEND = sb2 and '#d3cd6e' or '#5dcaa5', sb2 and '#d3a039' or '#f3cf7a'
 	local grid = list:FindFirstChildOfClass('UIGridLayout')
 	local function fit()
 		local two = page.AbsoluteSize.X >= 620
 		set(grid, { CellPadding = UDim2.fromOffset(8, 6), CellSize = two and UDim2.new(0.5, -8, 0, 54) or UDim2.new(1, -8, 0, 54) })
 	end
-	fit()
-	on(page:GetPropertyChangedSignal('AbsoluteSize'), fit)
-	set(list, { ScrollBarThickness = 4, ScrollBarImageColor3 = LINE })
-	set(list:FindFirstChildOfClass('UIPadding'), { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 4) })
+	if not sb2 then
+		fit()
+		on(page:GetPropertyChangedSignal('AbsoluteSize'), fit)
+		set(list, { ScrollBarThickness = 4, ScrollBarImageColor3 = LINE })
+		set(list:FindFirstChildOfClass('UIPadding'), { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 4) })
+	end
 
 	local function refresh(row, card)
 		local profile = profiles:FindFirstChild(row.Name)
@@ -499,9 +508,9 @@ local function stylePlayers(pages, alive)
 		local friend = card.id and friendOf[card.id] == true
 		local bits = { level and 'Level ' .. level or 'Loading' }
 		if ours then
-			bits[#bits + 1] = '<font color="#5dcaa5">In your party</font>'
+			bits[#bits + 1] = '<font color="' .. PARTY .. '">In your party</font>'
 		elseif friend then
-			bits[#bits + 1] = '<font color="#f3cf7a">Friend</font>'
+			bits[#bits + 1] = '<font color="' .. FRIEND .. '">Friend</font>'
 		end
 		if party and not ours then
 			bits[#bits + 1] = size > 1 and 'Party of ' .. size or 'In a party'
@@ -510,7 +519,9 @@ local function stylePlayers(pages, alive)
 		if card.info.Text ~= words then
 			card.info.Text = words
 		end
-		card.edge.Color = ours and HERE or (friend or mine) and GOLD or LINE
+		if card.edge then
+			card.edge.Color = ours and HERE or (friend or mine) and GOLD or LINE
+		end
 		local order = mine and -1 or ours and 0 or friend and 1 or 2 -- you, your party, friends, everyone else
 		if row.LayoutOrder ~= order then
 			set(row, { LayoutOrder = order })
@@ -523,21 +534,31 @@ local function stylePlayers(pages, alive)
 		end
 		local who = Players:FindFirstChild(row.Name)
 		local id = who and who.UserId
-		set(holder, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = CARD, BackgroundTransparency = 0.3 })
-		local edge = add('UIStroke', holder, { Color = LINE, Thickness = 1, Transparency = 0.35, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+		local edge
+		if not sb2 then
+			set(holder, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = CARD, BackgroundTransparency = 0.3 })
+			edge = add('UIStroke', holder, { Color = LINE, Thickness = 1, Transparency = 0.35, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+		end
 		local face = add('ImageLabel', holder, {
-			AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = LINE,
+			AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = sb2 and CARD or LINE,
 			BackgroundTransparency = 0.4, BorderSizePixel = 0, ZIndex = 2,
 			Image = id and ('rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150'):format(id) or '',
 		})
 		add('UICorner', face, { CornerRadius = UDim.new(1, 0) })
+		if sb2 then
+			face.SizeConstraint, face.Size = Enum.SizeConstraint.RelativeYY, UDim2.fromScale(0.84, 0.84)
+		end
 		local mine = row.Name == LP.Name
 		local room = mine and 66 or 218 -- what the picture and the buttons need
 		local name = holder.PlayerName
-		set(name, {
-			Position = UDim2.fromOffset(58, 8), Size = UDim2.new(1, -room, 0, 20), TextScaled = false, TextSize = 15, FontFace = BOLD,
-			TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2,
-		})
+		if sb2 then
+			set(name, { Position = UDim2.new(0, 52, 0.06, 0), Size = UDim2.new(0.62, -60, 0.5, 0), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2 })
+		else
+			set(name, {
+				Position = UDim2.fromOffset(58, 8), Size = UDim2.new(1, -room, 0, 20), TextScaled = false, TextSize = 15, FontFace = BOLD,
+				TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2,
+			})
+		end
 		local _, sat, val = name.TextColor3:ToHSV()
 		if sat < 0.1 or val < 0.35 then
 			set(name, { TextColor3 = TEXT })
@@ -548,17 +569,31 @@ local function stylePlayers(pages, alive)
 		end
 		local info = add('TextLabel', holder, {
 			Position = UDim2.fromOffset(58, 28), Size = UDim2.new(1, -room, 0, 16), BackgroundTransparency = 1, RichText = true, Text = '',
-			TextSize = 12, FontFace = FONT, TextColor3 = MUTED, TextXAlignment = Enum.TextXAlignment.Left,
+			TextSize = 12, FontFace = sb2 and SMALL or FONT, TextColor3 = sb2 and Color3.fromHex('dfdfdf') or MUTED, TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2,
 		})
+		if sb2 then -- under the name, and smaller when the window is
+			info.Position, info.Size = UDim2.new(0, 52, 0.54, 0), UDim2.new(0.62, -60, 0.4, 0)
+			info.TextScaled = true
+			add('UITextSizeConstraint', info, { MaxTextSize = 16, MinTextSize = 7 })
+		end
 		local buttons = holder:FindFirstChild('Buttons')
 		if buttons and not mine then
-			set(buttons, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(146, 28) })
-			set(buttons:FindFirstChildOfClass('UIListLayout'), { Padding = UDim.new(0, 5) })
+			if sb2 then
+				set(buttons:FindFirstChildOfClass('UIListLayout'), { HorizontalAlignment = Enum.HorizontalAlignment.Right })
+			else
+				set(buttons, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(146, 28) })
+				set(buttons:FindFirstChildOfClass('UIListLayout'), { Padding = UDim.new(0, 5) })
+			end
 			for i, k in ipairs({ 'Party', 'Trade' }) do
 				local b = buttons:FindFirstChild(k)
 				if b then
-					set(b, { Size = UDim2.new(0, 55, 1, 0), LayoutOrder = i })
+					set(b, { LayoutOrder = i })
+				end
+				if b and sb2 then
+					set(b, { Size = UDim2.fromScale(0.3, 1) })
+				elseif b then
+					set(b, { Size = UDim2.new(0, 55, 1, 0) })
 					set(b:FindFirstChild('BoxShadow'), { Visible = false })
 					local l = b:FindFirstChild('Label')
 					if l then
@@ -568,10 +603,14 @@ local function stylePlayers(pages, alive)
 				end
 			end
 			local more = add('TextButton', buttons, {
-				Size = UDim2.new(0, 26, 1, 0), LayoutOrder = 3, BackgroundColor3 = LINE, BackgroundTransparency = 0.2, BorderSizePixel = 0,
+				Size = sb2 and UDim2.fromScale(0.09, 1) or UDim2.new(0, 26, 1, 0), LayoutOrder = 3, BackgroundColor3 = sb2 and Color3.fromHex('8f6b24') or LINE, BackgroundTransparency = sb2 and 0 or 0.2, BorderSizePixel = 0,
 				Text = '\u{2022}\u{2022}\u{2022}', TextSize = 11, FontFace = BOLD, TextColor3 = TEXT, AutoButtonColor = true, ZIndex = 3,
 			})
-			add('UICorner', more, { CornerRadius = UDim.new(0, 6) })
+			add('UICorner', more, { CornerRadius = UDim.new(0, sb2 and 3 or 6) })
+			local shadow = sb2 and buttons:FindFirstChild('Trade') and buttons.Trade:FindFirstChild('BoxShadow')
+			if shadow then
+				shadow:Clone().Parent = more
+			end
 			more.Activated:Connect(function()
 				local menu = G.SB2ChatNameMenu
 				if type(menu) == 'table' and type(menu.open) == 'function' then

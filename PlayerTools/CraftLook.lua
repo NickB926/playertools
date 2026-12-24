@@ -1,9 +1,9 @@
--- CraftLook.lua: Upgrade, Dismantle, the Forge and the item picker beside them, in the style of the new game menu
--- (same look as MenuLook / TradeLook / ItemCard).
+-- CraftLook.lua: Upgrade, Dismantle, the Forge and the item picker beside them. All of them keep SB2's own look
+-- (gold lines, its font and buttons) with more in them.
 -- Upgrade: your real chance of getting there with that many crystals and scrolls (the game only says "Var%"). Dismantle: everything you picked in one grid, and what you get for it.
 -- Forge: a tab for each page, and each ingredient's count is green when you have enough and red when you do not.
 -- Every button is still the game's own: they are only moved and restyled. Anything wrong: the game's windows come back.
-local VERSION = 'craft-look-v2-many'
+local VERSION = 'craft-look-v6-light'
 local G = getgenv()
 if type(G.SB2CraftLook) == 'table' and type(G.SB2CraftLook.set) == 'function' then
 	pcall(G.SB2CraftLook.set, false)
@@ -16,10 +16,11 @@ local S = { version = VERSION, on = false, token = 0 }
 G.SB2CraftLook = S
 
 local rgb = Color3.fromRGB
-local BACK, CARD, LINE, BUTTON = rgb(20, 20, 24), rgb(0, 0, 0), rgb(58, 58, 68), rgb(44, 44, 52)
-local TEXT, MUTED, GOLD, GREEN, RED = rgb(255, 255, 255), rgb(185, 186, 196), rgb(217, 166, 55), rgb(93, 202, 165), rgb(226, 92, 92)
-local TITLE, CANCEL, ONGOLD = rgb(243, 207, 122), rgb(150, 48, 48), rgb(43, 31, 5)
-local FONT, BOLD = Font.fromEnum(Enum.Font.Gotham), Font.fromEnum(Enum.Font.GothamMedium)
+local TEXT = rgb(255, 255, 255)
+-- SB2's own colours and font
+local ZEK = Font.new('rbxasset://fonts/families/Zekton.json')
+local SGOLD, SYELLOW, SRED = Color3.fromHex('d3a039'), Color3.fromHex('d3cd6e'), Color3.fromHex('b83d3d')
+local SGOOD, SBAD, SGREY = Color3.fromHex('e2ffe6'), Color3.fromHex('cfb2b2'), Color3.fromHex('dfdfdf')
 local LEFT, CENTER = Enum.TextXAlignment.Left, Enum.TextXAlignment.Center
 local W, H = 330, 432
 
@@ -61,46 +62,35 @@ local function hide(parent, names)
 		end
 	end
 end
-local function round(o, r)
-	add('UICorner', o, { CornerRadius = UDim.new(0, r or 6) })
-end
-local function panel(o)
-	set(o, { BackgroundColor3 = BACK, BackgroundTransparency = 0.04 })
-	round(o, 8)
-	add('UIStroke', o, { Color = LINE, Thickness = 1 })
-end
-local function label(o, x, y, w, h, size, color, font)
+local function label(o, x, y, w, h, size, color)
 	set(o, {
 		AnchorPoint = Vector2.zero, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), TextScaled = false, TextSize = size,
-		TextColor3 = color, FontFace = font or FONT, TextXAlignment = LEFT, TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd,
+		TextColor3 = color, FontFace = ZEK, TextXAlignment = LEFT, TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd,
 	})
 end
-local function text(parent, x, y, w, h, size, color, font, words)
+local function text(parent, x, y, w, h, size, color, words)
 	return add('TextLabel', parent, {
 		Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundTransparency = 1, Text = words, TextSize = size,
-		TextColor3 = color, FontFace = font or FONT, TextXAlignment = LEFT, ZIndex = 4, TextTruncate = Enum.TextTruncate.AtEnd,
+		TextColor3 = color, FontFace = ZEK, TextXAlignment = LEFT, ZIndex = 4, TextTruncate = Enum.TextTruncate.AtEnd,
 	})
 end
-local function box(parent, x, y, w, h)
+local FADE = NumberSequence.new({ -- see-through at both ends, like the game's lines
+	NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0), NumberSequenceKeypoint.new(0.75, 0), NumberSequenceKeypoint.new(1, 1),
+})
+local function box(parent, x, y, w, h) -- a dark row with a gold line under it, like an item in a trade
 	local f = add('Frame', parent, {
-		Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundColor3 = CARD, BackgroundTransparency = 0.35,
+		Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundColor3 = rgb(0, 0, 0), BackgroundTransparency = 0.5,
 		BorderSizePixel = 0, ZIndex = 2,
 	})
-	round(f)
+	add('UICorner', f, { CornerRadius = UDim.new(0.1, 0) })
+	local line = add('Frame', f, {
+		AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = SGOLD, BorderSizePixel = 0, ZIndex = 3,
+	})
+	add('UIGradient', line, { Transparency = FADE })
 	return f
-end
-local function button(b, color, ink, place)
-	set(b, { BackgroundColor3 = color, TextColor3 = ink, FontFace = BOLD, TextScaled = false, TextSize = 14, BorderSizePixel = 0 })
-	if place then
-		set(b, { AnchorPoint = Vector2.zero, Position = place[1], Size = place[2] })
-	end
-	hide(b, { Shadow = true, Bar = true })
-	round(b)
 end
 -- a window on the right of the item picker, sized in pixels and made to fit the screen
 local function window(ui, f)
-	hide(f, LINES)
-	panel(f)
 	set(f, {
 		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0.47, 26, 0.5, -40), Size = UDim2.fromOffset(W, H),
 		SizeConstraint = Enum.SizeConstraint.RelativeXY,
@@ -114,12 +104,19 @@ local function window(ui, f)
 	end
 	on(ui:GetPropertyChangedSignal('AbsoluteSize'), fit)
 	fit()
-	label(f.Title, 14, 9, 200, 22, 16, TITLE, BOLD)
+	set(f.Title, { Position = UDim2.new(0.25, 0, 0, 3), Size = UDim2.new(0.5, 0, 0, 24) })
+	set(f.TitleFade, { Size = UDim2.new(0.2, 0, 0, 28) })
+	set(f.UnderLine, { Position = UDim2.new(0.4, 0, 0, 29) })
+	for _, o in ipairs(f:GetChildren()) do -- the line above the buttons
+		if o.Name == 'Bottom' and o.Position.Y.Scale < 0.98 then
+			set(o, { Position = UDim2.new(0.2, 0, 1, -34) })
+		end
+	end
 	hide(f.Options, LINES)
 	set(f.Options, { Position = UDim2.new(), Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
 	set(f.Explanation, { Position = UDim2.new(), Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
-	button(f.Confirm, GOLD, ONGOLD, { UDim2.fromOffset(14, H - 44), UDim2.fromOffset(196, 30) })
-	button(f.Cancel, CANCEL, TEXT, { UDim2.fromOffset(218, H - 44), UDim2.fromOffset(98, 30) })
+	set(f.Confirm, { Position = UDim2.new(0, 4, 1, -28), Size = UDim2.new(0.52, 0, 0, 24) })
+	set(f.Cancel, { Position = UDim2.new(0.52, 12, 1, -28), Size = UDim2.new(0.3, 0, 0, 24) })
 end
 
 local function upgrade(ui)
@@ -128,9 +125,9 @@ local function upgrade(ui)
 	local o, e = f.Options, f.Explanation
 	box(f, 14, 40, W - 28, 76)
 	set(o.EquipmentSlot, { Position = UDim2.fromOffset(24, 48), Size = UDim2.fromOffset(60, 60) })
-	label(o.ItemName, 96, 50, 212, 20, 15, TEXT, BOLD)
-	label(o.ItemRarity, 96, 71, 212, 16, 13, o.ItemRarity.TextColor3)
-	label(o.ItemType, 96, 88, 212, 16, 13, MUTED)
+	label(o.ItemName, 96, 50, 212, 20, 17, TEXT)
+	label(o.ItemRarity, 96, 71, 212, 16, 14, o.ItemRarity.TextColor3)
+	label(o.ItemType, 96, 88, 212, 16, 14, SGREY)
 	for i, q in ipairs({
 		{ o.CrystalSlot, 'AddCrystal', 'SubtractCrystal', 'Upgrade crystals', 'How many tries at once' },
 		{ o.ScrollSlot, 'AddScroll', 'SubtractScroll', 'Protection scrolls', 'Pick one in the list to use it' },
@@ -138,20 +135,18 @@ local function upgrade(ui)
 		local slot, y = q[1], 124 + (i - 1) * 64
 		box(f, 14, y, W - 28, 56)
 		set(slot, { Position = UDim2.fromOffset(24, y + 6), Size = UDim2.fromOffset(44, 44) })
-		text(f, 80, y + 10, 140, 18, 13, TEXT, BOLD, q[4])
-		local hint = text(f, 80, y + 29, 150, 16, 11, MUTED, FONT, q[5])
+		text(f, 80, y + 10, 140, 18, 15, TEXT, q[4])
+		local hint = text(f, 80, y + 29, 150, 16, 12, SGREY, q[5])
 		for name, x in pairs({ [q[2]] = 256, [q[3]] = 200 }) do
 			local b = slot[name]
 			set(b, {
-				AnchorPoint = Vector2.zero, Position = UDim2.fromOffset(x, 10), Size = UDim2.fromOffset(24, 24), BackgroundColor3 = BUTTON,
-				TextColor3 = TEXT, FontFace = BOLD, TextSize = 16, BorderSizePixel = 0, ZIndex = 6,
+				AnchorPoint = Vector2.zero, Position = UDim2.fromOffset(x, 12), Size = UDim2.fromOffset(20, 20), ZIndex = 6,
 			})
-			round(b, 5)
 		end
-		label(slot.Count, 224, 10, 32, 24, 15, TITLE, BOLD)
+		label(slot.Count, 220, 10, 36, 24, 18, TEXT)
 		set(slot.Count, { TextXAlignment = CENTER, ZIndex = 6 })
 		if i == 1 then
-			label(slot.Hint, 56, 23, 200, 16, 12, RED, BOLD)
+			label(slot.Hint, 56, 23, 200, 16, 12, Color3.fromHex('cf6d6d'))
 			local function swap()
 				hint.Visible = not slot.Hint.Visible
 			end
@@ -170,15 +165,14 @@ local function upgrade(ui)
 	local y = 254
 	box(f, 14, y, W - 28, 80)
 	hide(e, { One = true, Two = true }) -- ours, because the game gives up on the maths ("Var%") with more than one crystal
-	local good = text(f, 26, y + 6, W - 52, 18, 13, GREEN, BOLD, '')
-	local usual = text(f, 26, y + 23, W - 52, 16, 12, TEXT, FONT, '')
-	local badly = text(f, 26, y + 39, W - 52, 16, 12, RED, FONT, '')
+	local good = text(f, 26, y + 6, W - 52, 18, 15, SGOOD, '')
+	local usual = text(f, 26, y + 23, W - 52, 16, 13, TEXT, '')
+	local badly = text(f, 26, y + 39, W - 52, 16, 13, SBAD, '')
 	local track = add('Frame', f, {
-		Position = UDim2.fromOffset(26, y + 61), Size = UDim2.fromOffset(W - 52, 10), BackgroundColor3 = LINE, BorderSizePixel = 0, ZIndex = 3,
+		Position = UDim2.fromOffset(26, y + 61), Size = UDim2.fromOffset(W - 52, 10), BackgroundColor3 = rgb(0, 0, 0), BorderSizePixel = 0, ZIndex = 3,
 	})
-	round(track, 5)
-	local fill = add('Frame', track, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = GREEN, BorderSizePixel = 0, ZIndex = 4 })
-	round(fill, 5)
+	add('UIStroke', track, { Color = SGOLD, Thickness = 1, Transparency = 0.4 })
+	local fill = add('Frame', track, { Size = UDim2.fromScale(0, 1), BackgroundColor3 = SGOLD, BorderSizePixel = 0, ZIndex = 4 })
 	local explain = getfenv(Up.Init).updateExplanation
 	local Rarity = require(RS.Shared.Library.RarityData)
 	local function chance()
@@ -236,13 +230,13 @@ local function upgrade(ui)
 			else
 				badly.Text = now <= 1 and tries == 1 and 'Failure: stays +' .. now or 'Failed try: -1 (Risky)'
 			end
-			badly.TextColor3 = safe >= tries and MUTED or RED
+			badly.TextColor3 = safe >= tries and SGREY or SBAD
 		else
 			good.Text, badly.Text, usual.Text = 'Pick an item to see your chance', '', ''
 		end
 		track.Visible = size ~= nil
 		size = math.clamp(size or 0, 0, 1)
-		fill.BackgroundColor3 = size >= 0.7 and GREEN or size >= 0.4 and GOLD or RED
+		fill.BackgroundColor3 = size >= 0.7 and SYELLOW or size >= 0.4 and SGOLD or SRED
 		TS:Create(fill, TweenInfo.new(0.2), { Size = UDim2.fromScale(size, 1) }):Play()
 	end
 	local due = false
@@ -265,8 +259,8 @@ local function upgrade(ui)
 	end
 	chance()
 	hide(e, { Three = true }) -- the next line says it too
-	label(e.Four, 18, 340, W - 36, 42, 11, MUTED)
-	set(e.Four, { ZIndex = 4 })
+	label(e.Four, 18, 340, W - 36, 42, 12, SGREY)
+	set(e.Four, { ZIndex = 4, Text = 'More crystals = more tries at once. Each scroll protects one try. What is not used comes back to your inventory.' })
 	set(e.Four, { TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextTruncate = Enum.TextTruncate.None })
 end
 
@@ -281,12 +275,12 @@ local function dismantle(ui)
 		end
 	end
 	hide(e, { CrystalConversion = true })
-	local picked = text(f, 14, 38, 200, 18, 13, TEXT, BOLD, 'Items to dismantle')
+	local picked = text(f, 14, 37, 200, 18, 15, TEXT, 'Items to dismantle')
 	box(f, 14, 58, W - 28, 196)
 	local list = o.SelectedItems
 	set(list, {
 		AnchorPoint = Vector2.zero, Position = UDim2.fromOffset(22, 66), Size = UDim2.fromOffset(W - 44, 180), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		CanvasSize = UDim2.new(), ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 4, ScrollBarImageColor3 = LINE, ZIndex = 3,
+		CanvasSize = UDim2.new(), ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 4, ScrollBarImageColor3 = SGOLD, ZIndex = 3,
 	})
 	for _, g in ipairs({ list:FindFirstChildOfClass('UIGridLayout'), list.Slots:FindFirstChildOfClass('UIGridLayout') }) do
 		set(g, {
@@ -295,7 +289,7 @@ local function dismantle(ui)
 			StartCorner = Enum.StartCorner.TopLeft,
 		})
 	end
-	text(f, 14, 264, 200, 18, 13, TEXT, BOLD, 'You get')
+	text(f, 14, 263, 200, 18, 15, TEXT, 'You get')
 	box(f, 14, 284, W - 28, 60)
 	local back = o.ReturnedCrystals
 	set(back, { AnchorPoint = Vector2.zero, Position = UDim2.fromOffset(22, 292), Size = UDim2.fromOffset(W - 44, 46), ZIndex = 3 })
@@ -306,12 +300,12 @@ local function dismantle(ui)
 		local n = slot:FindFirstChild('Count')
 		if n then
 			set(n, {
-				AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -3, 0, 1), Size = UDim2.new(1, -4, 0, 16), TextSize = 14, FontFace = BOLD,
+				AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -3, 0, 1), Size = UDim2.new(1, -4, 0, 16), TextSize = 15,
 				TextXAlignment = Enum.TextXAlignment.Right, TextStrokeTransparency = 0.4, ZIndex = 5,
 			})
 		end
 	end
-	label(e.Info, 18, 350, W - 36, 30, 11, MUTED)
+	label(e.Info, 18, 350, W - 36, 36, 12, SGREY)
 	set(e.Info, { ZIndex = 4, Text = 'Click items to add them, click them here to take them out. Type a number in "How many" first to do several at once.' })
 	set(e.Info, { TextWrapped = true, TextTruncate = Enum.TextTruncate.None, TextYAlignment = Enum.TextYAlignment.Top })
 	local waiting = false
@@ -349,31 +343,15 @@ local function dismantle(ui)
 end
 
 local function picker(ui, other)
-	hide(ui, LINES)
-	panel(ui.TabFrames)
-	set(ui.TabFrames.InventoryFrame.Inventory.List.UIGridLayout, {
-		CellPadding = UDim2.fromScale(0.014, 0.0126), CellSize = UDim2.fromScale(0.187, 0.1683),
-	})
-	local short = { ['1HSword'] = '1H', ['2HSword'] = '2H' }
-	for _, b in ipairs(ui.ItemSorting.Buttons:GetChildren()) do
-		if b:IsA('TextButton') then
-			set(b, { FontFace = BOLD, TextScaled = false, TextSize = 12, TextColor3 = TEXT, BackgroundTransparency = 0.15, Text = short[b.Name] or b.Text })
-			round(b, 5)
-		end
-	end
 	local search = ui.ItemSorting.SearchFrame
-	set(search, { BackgroundColor3 = CARD, BackgroundTransparency = 0.15 })
-	set(search.SearchBox, { FontFace = FONT, TextSize = 14 })
-	set(search.Clear, { FontFace = BOLD, TextColor3 = MUTED })
-	hide(search.ImageLabel, { ImageLabel = true })
 	-- "How many", only while dismantling. Empties itself after one click, so the next click is never 400 by accident.
 	local full = search.SearchBox.Size
 	local amount = add('TextBox', search, {
-		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -40, 0.5, 0), Size = UDim2.fromOffset(92, 25), BackgroundColor3 = LINE,
-		BackgroundTransparency = 0.3, BorderSizePixel = 0, Text = '', PlaceholderText = 'How many', PlaceholderColor3 = MUTED,
-		TextColor3 = TITLE, FontFace = BOLD, TextSize = 12, ClearTextOnFocus = true, ZIndex = 3, Visible = false,
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -40, 0.5, 0), Size = UDim2.fromOffset(92, 25), BackgroundColor3 = rgb(0, 0, 0),
+		BackgroundTransparency = 0.4, BorderSizePixel = 0, Text = '', PlaceholderText = 'How many', PlaceholderColor3 = SGREY,
+		TextColor3 = SGOLD, FontFace = ZEK, TextSize = 14, ClearTextOnFocus = true, ZIndex = 3, Visible = false,
 	})
-	round(amount, 5)
+	add('UICorner', amount, { CornerRadius = UDim.new(0.15, 0) })
 	S.amount = amount
 	on(amount:GetPropertyChangedSignal('Text'), function()
 		local digits = amount.Text:gsub('%D', ''):sub(1, 3)
@@ -407,26 +385,19 @@ local function recipe(d) -- one thing you can make
 	if not h then
 		return
 	end
-	hide(h, { BoxShadow = true, Middle = true })
-	set(h, { BackgroundColor3 = CARD, BackgroundTransparency = 0.35, Size = UDim2.fromScale(0.94, 0.9) })
-	round(h)
-	add('UIStroke', h, { Color = LINE, Thickness = 1 })
-	button(h.Confirm, GOLD, ONGOLD)
-	set(h.Price, { FontFace = BOLD, TextColor3 = GOLD, Position = UDim2.new(0.04, 10, 0.75, 0) })
-	set(h.Requirements, { Position = UDim2.new(0, 12, 0.41, 0), Size = UDim2.new(0.58, -16, 0.55, 0) })
-	set(h.MiddleArrow, { BackgroundColor3 = LINE })
+	set(h, { BackgroundTransparency = 0.5 })
 	for _, r in ipairs(h.Requirements:GetChildren()) do
 		local slot = r:FindFirstChild('ItemSlot')
 		local n = slot and slot:FindFirstChild('Count')
 		if n then
 			set(n, {
 				AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -2), Size = UDim2.new(1, -4, 0, 16), TextScaled = false,
-				TextSize = 13, FontFace = BOLD, TextXAlignment = CENTER, TextStrokeTransparency = 0.2,
+				TextSize = 14, TextXAlignment = CENTER,
 			})
 			local function enough()
 				local have, need = n.Text:match('(%d+) / (%d+)')
 				if have then
-					set(n, { TextColor3 = tonumber(have) >= tonumber(need) and GREEN or rgb(255, 130, 130) })
+					set(n, { TextColor3 = tonumber(have) >= tonumber(need) and rgb(150, 230, 150) or rgb(255, 130, 130) })
 				end
 			end
 			on(n:GetPropertyChangedSignal('Text'), enough)
@@ -437,31 +408,20 @@ end
 
 local function forge(ui)
 	local f = ui.Frame
-	hide(f, LINES)
-	panel(f)
-	set(f.Title, { FontFace = BOLD, TextColor3 = TITLE, TextScaled = false, TextSize = 16 })
-	set(f.Category, { Visible = false })
-	set(f.CurrentCurrency, {
-		FontFace = BOLD, TextColor3 = GOLD, TextScaled = false, TextSize = 14, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -40, 0, 8),
-		Size = UDim2.fromOffset(200, 22), TextXAlignment = Enum.TextXAlignment.Right,
-	})
-	set(f.CurrentCurrency.CoinIcon, { Position = UDim2.new(1, 6, 0, 1), Size = UDim2.fromOffset(20, 20) })
-	button(f.Previous, BUTTON, TEXT)
-	button(f.Next, BUTTON, TEXT)
-	button(f.Cancel, CANCEL, TEXT)
-	set(f.Cancel, { Text = 'Close' })
-	local tabs = add('Frame', f, {
-		Position = UDim2.new(0, 14, 0, 36), Size = UDim2.new(1, -28, 0, 26), BackgroundTransparency = 1, ZIndex = 5,
+	set(f.Category, { Visible = false }) -- the tabs are where the page's name was
+	local tabs = add('ScrollingFrame', f, {
+		Position = UDim2.fromScale(0.08, 0.108), Size = UDim2.fromScale(0.6, 0.066), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 5,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.X, ScrollingDirection = Enum.ScrollingDirection.X, ScrollBarThickness = 0,
 	})
 	add('UIListLayout', tabs, {
 		FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder,
-		HorizontalAlignment = Enum.HorizontalAlignment.Center,
 	})
 	local buttons = {}
 	local function light()
 		for name, b in pairs(buttons) do
 			local now = name == f.Category.Text
-			b.BackgroundColor3, b.TextColor3 = now and GOLD or BUTTON, now and ONGOLD or TEXT
+			b.BackgroundColor3, b.BackgroundTransparency = now and SGOLD or rgb(0, 0, 0), now and 0 or 0.4
+			b.TextColor3 = now and rgb(0, 0, 0) or SGREY
 		end
 	end
 	local function rebuild()
@@ -471,10 +431,13 @@ local function forge(ui)
 		table.clear(buttons)
 		for i, p in ipairs(Forge.SetPages) do
 			local b = add('TextButton', tabs, {
-				Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, BorderSizePixel = 0, Text = p.PageName, FontFace = BOLD,
-				TextSize = 13, ZIndex = 6, LayoutOrder = i, AutoButtonColor = false,
+				Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, BorderSizePixel = 0, Text = p.PageName, FontFace = ZEK,
+				TextSize = 16, ZIndex = 6, LayoutOrder = i, AutoButtonColor = false,
 			})
-			round(b, 6)
+			add('Frame', b, { -- the darker edge under SB2's buttons
+				AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, -12, 1, 0), Size = UDim2.new(1, 24, 0, 1), BackgroundColor3 = rgb(0, 0, 0),
+				BackgroundTransparency = 0.7, BorderSizePixel = 0, ZIndex = 7,
+			})
 			add('UIPadding', b, { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) })
 			b.Activated:Connect(function()
 				if type(setthreadidentity) == 'function' then
@@ -491,7 +454,6 @@ local function forge(ui)
 		if not p:IsA('ScrollingFrame') then
 			return
 		end
-		set(p, { ScrollBarThickness = 5, ScrollBarImageColor3 = LINE })
 		for _, d in ipairs(p:GetChildren()) do
 			if d:IsA('Frame') then
 				recipe(d)

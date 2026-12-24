@@ -10585,8 +10585,8 @@ local ok, err = pcall(function()
 			end)
 			-- PlayerTools/MenuLook.lua: the game's own menu (Inventory / Skills / Travel ...)
 			PT.addMenuLook = function(box)
-				local function part(id, name, text, tip)
-					box:AddToggle(id, { Text = text, Default = true, Tooltip = tip }):OnChanged(function(on)
+				local function part(id, name, text, tip, off)
+					box:AddToggle(id, { Text = text, Default = not off, Tooltip = tip }):OnChanged(function(on)
 						local g = getgenv()
 						local s = g.SB2MenuLook
 						if type(s) == 'table' and type(s.setPart) == 'function' then
@@ -10602,11 +10602,32 @@ local ok, err = pcall(function()
 					Default = true,
 					Tooltip = 'Main switch: off puts the whole game menu back to normal. The toggles below are its parts. Only you see it.',
 				}, box)
-				part('MenuLookStyle', 'look', 'New tabs + colors', 'Icons on the tabs, black rows, a cleaner friends list and one font on every page.')
-				part('MenuLookSkills', 'skills', 'New Skills page', 'One font and one size for the skill names, also with New tabs + colors off.')
+				moduleToggle('MenuTheme', 'MenuTheme.lua', 'SB2MenuTheme', {
+					Text = 'Lighter menus',
+					Default = true,
+					Tooltip = 'Lets more of the world show through the menu, trade, upgrade, dismantle, forge and shop windows. Set how dark with the slider.',
+				}, box)
+				box:AddSlider('MenuDarkness', {
+					Text = 'Menu darkness',
+					Default = 70,
+					Min = 0,
+					Max = 150,
+					Rounding = 0,
+					Suffix = '%',
+					Tooltip = '100% is how the game makes them. Lower is more see-through.',
+				}):OnChanged(function(value)
+					local g = getgenv()
+					g.SB2MenuDarkness = tonumber(value) or 70
+					if type(g.SB2MenuTheme) == 'table' and g.SB2MenuTheme.setDarkness then
+						g.SB2MenuTheme.setDarkness(value)
+					end
+				end)
+				-- a new id on purpose: everyone starts on SB2's own style, whatever they had saved before
+				part('MenuLookTabs', 'look', 'Gray tabs + colors', 'Icons on the tabs, gray panels, and one font on every page, instead of the game\'s own style.', true)
+				part('MenuLookSkills', 'skills', 'New Skills page', 'One font and one size for the skill names.')
 				part('MenuLookTravel', 'travel', 'New Travel page', 'Clearer floor cards, and a mark on the floor you are on.')
 				part('MenuLookTags', 'tags', 'Floor numbers + friends on floors', 'Shows F1, F2... on each floor picture, and which friends are on it.')
-				part('MenuLookPlayers', 'players', 'New Players page', 'A card for everyone on the server: picture, level, who is a friend or in your party, and a menu with inventory and spectate.')
+				part('MenuLookPlayers', 'players', 'New Players page', 'Adds to each player: picture, level, who is a friend or in your party, and a menu with inventory and spectate.')
 				part('MenuLookSmooth', 'smooth', 'Open instantly, no blur', 'The menu appears right away. Sliding it in is what makes the game freeze when you open it.')
 				part('MenuLookChat', 'chat', 'Chat behind the menu', 'The menu covers the chat instead of the chat covering the menu.')
 			end
@@ -10652,7 +10673,7 @@ local ok, err = pcall(function()
 				moduleToggle('TradeLook', 'TradeLook.lua', 'SB2TradeLook', {
 					Text = 'New trade window',
 					Default = true,
-					Tooltip = 'Cleaner trade window: five items to a row, tidy offers, shows who has confirmed, and warns when the other player takes something out. Only you see it.',
+					Tooltip = 'The game\'s own style with more in it: tidy offers, shows who has confirmed, and warns when the other player takes something out. Only you see it.',
 				}, box)
 				moduleToggle('TradeQueue', 'TradeQueue.lua', 'SB2TradeQueue', {
 					Text = 'Safe fast adding',
@@ -10676,7 +10697,7 @@ local ok, err = pcall(function()
 				moduleToggle('CraftLook', 'CraftLook.lua', 'SB2CraftLook', {
 					Text = 'New upgrade, dismantle and forge windows',
 					Default = true,
-					Tooltip = 'Cleaner Upgrade, Dismantle and Forge windows: your chance of success as a bar, everything you picked in one grid, and forge tabs with green or red ingredient counts. Only you see it.',
+					Tooltip = 'The game\'s own style with more in it: your chance of success as a bar, everything you picked in one grid, and forge tabs with green or red ingredient counts. Only you see it.',
 				}, box)
 			end
 			PT.addItemCard(SelfTab:AddRightGroupbox('Item card'))
