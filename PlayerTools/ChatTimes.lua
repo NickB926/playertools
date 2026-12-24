@@ -1,6 +1,6 @@
 -- ChatTimes.lua: the time each chat message arrived, small on the right side of the chat.
 -- Your PC's clock. Only you see it. Messages that were already there when it started have no time.
-local VERSION = 'chat-times-v4-menu'
+local VERSION = 'chat-times-v5-light'
 local G = getgenv()
 if type(G.SB2ChatTimes) == 'table' and type(G.SB2ChatTimes.set) == 'function' then
 	pcall(G.SB2ChatTimes.set, false)
@@ -20,12 +20,17 @@ local function findChat()
 	return sc and sc:IsA('ScrollingFrame') and sc or nil
 end
 
+-- MenuLook puts the whole chat under the game menu: then nothing here has to hide for it
+local function menuCovers()
+	local m, parts = G.SB2MenuLook, G.SB2MenuLookParts
+	return type(m) == 'table' and m.on == true and not (type(parts) == 'table' and parts.chat == false)
+end
 local function trading()
 	local ui = PG:FindFirstChild('CardinalUI')
 	local pui = ui and ui:FindFirstChild('PlayerUI')
 	local w = pui and pui:FindFirstChild('Trade')
 	local menu = pui and pui:FindFirstChild('MainFrame') -- the game menu lies over the chat too
-	return w ~= nil and w.Visible and G.SB2HideInTrade ~= false or menu ~= nil and menu.Visible, w, menu
+	return w ~= nil and w.Visible and G.SB2HideInTrade ~= false or menu ~= nil and menu.Visible and not menuCovers(), w, menu
 end
 
 local function clock(t)
@@ -133,7 +138,11 @@ function S.set(on)
 					end
 					conns[#conns + 1] = trade:GetPropertyChangedSignal('Visible'):Connect(refresh)
 					if menu then
-						conns[#conns + 1] = menu:GetPropertyChangedSignal('Visible'):Connect(refresh)
+						conns[#conns + 1] = menu:GetPropertyChangedSignal('Visible'):Connect(function()
+							if not menuCovers() then
+								refresh()
+							end
+						end)
 					end
 					refresh()
 				end

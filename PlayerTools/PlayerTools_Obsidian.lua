@@ -4976,7 +4976,9 @@ local ok, err = pcall(function()
 		end
 		local pill = gui and gui:FindFirstChild('ShowPill')
 		if pill then
-			pill.Visible = true
+			-- phones only: with a keyboard the menu key opens it
+			local uis = game:GetService('UserInputService')
+			pill.Visible = uis.TouchEnabled and not uis.KeyboardEnabled
 		end
 	end
 
@@ -10510,12 +10512,6 @@ local ok, err = pcall(function()
 					task.spawn(s.setDrag, on == true)
 				end
 			end)
-			-- PlayerTools/MenuLook.lua
-			moduleToggle('MenuLook', 'MenuLook.lua', 'SB2MenuLook', {
-				Text = 'New game menu + Travel page',
-				Default = true,
-				Tooltip = 'Icons on the menu tabs, and a cleaner Travel page, and search boxes on Travel, Players and Skills. Only the look changes, and only for you.',
-			}, ChatBox)
 			ChatBox:AddToggle('HideInTrade', {
 				Text = 'Hide skill bar + chat times in trades',
 				Default = true,
@@ -10530,6 +10526,32 @@ local ok, err = pcall(function()
 					end
 				end
 			end)
+			-- PlayerTools/MenuLook.lua: the game's own menu (Inventory / Skills / Travel ...)
+			PT.addMenuLook = function(box)
+				local function part(id, name, text, tip)
+					box:AddToggle(id, { Text = text, Default = true, Tooltip = tip }):OnChanged(function(on)
+						local g = getgenv()
+						local s = g.SB2MenuLook
+						if type(s) == 'table' and type(s.setPart) == 'function' then
+							s.setPart(name, on == true)
+						else -- not loaded yet: it reads this when it starts
+							g.SB2MenuLookParts = type(g.SB2MenuLookParts) == 'table' and g.SB2MenuLookParts or {}
+							g.SB2MenuLookParts[name] = on == true
+						end
+					end)
+				end
+				moduleToggle('MenuLook', 'MenuLook.lua', 'SB2MenuLook', {
+					Text = 'New game menu',
+					Default = true,
+					Tooltip = 'Main switch: off puts the whole game menu back to normal. The toggles below are its parts. Only you see it.',
+				}, box)
+				part('MenuLookStyle', 'look', 'New tabs + colors', 'Icons on the tabs, black rows and one font on every page.')
+				part('MenuLookTravel', 'travel', 'New Travel page', 'Clearer floor cards, a mark on the floor you are on, and a cleaner friends list.')
+				part('MenuLookTags', 'tags', 'Floor numbers + friends on floors', 'Shows F1, F2... on each floor picture, and which friends are on it.')
+				part('MenuLookSmooth', 'smooth', 'Open instantly, no blur', 'The menu appears right away. Sliding it in is what makes the game freeze when you open it.')
+				part('MenuLookChat', 'chat', 'Chat behind the menu', 'The menu covers the chat instead of the chat covering the menu.')
+			end
+			PT.addMenuLook(SelfTab:AddRightGroupbox('Game menu'))
 			-- PlayerTools/StaminaWatch.lua
 			moduleToggle('StaminaWatch', 'StaminaWatch.lua', 'SB2StaminaWatch', {
 				Text = 'Stamina over heads + flag no-stamina',

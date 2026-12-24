@@ -1,6 +1,6 @@
 -- ChatNameMenu.lua: click a name in the chat for View inventory / Spectate / Spectate (stream) / Trade.
 -- Uses PlayerTools' own Players tab switches and the game's own trade request.
-local VERSION = 'chat-name-menu-v4-menu'
+local VERSION = 'chat-name-menu-v5-light'
 local G = getgenv()
 if type(G.SB2ChatNameMenu) == 'table' and type(G.SB2ChatNameMenu.set) == 'function' then
 	pcall(G.SB2ChatNameMenu.set, false)
@@ -24,12 +24,17 @@ local function findChat()
 	local sc = chat and chat:FindFirstChild('ScrollContent')
 	return sc and sc:IsA('ScrollingFrame') and sc or nil
 end
+-- MenuLook puts the whole chat under the game menu: then nothing here has to hide for it
+local function menuCovers()
+	local m, parts = G.SB2MenuLook, G.SB2MenuLookParts
+	return type(m) == 'table' and m.on == true and not (type(parts) == 'table' and parts.chat == false)
+end
 local function trading()
 	local ui = PG:FindFirstChild('CardinalUI')
 	local pui = ui and ui:FindFirstChild('PlayerUI')
 	local w = pui and pui:FindFirstChild('Trade')
 	local menu = pui and pui:FindFirstChild('MainFrame') -- the game menu lies over the chat too
-	return w ~= nil and w.Visible and G.SB2HideInTrade ~= false or menu ~= nil and menu.Visible, w, menu
+	return w ~= nil and w.Visible and G.SB2HideInTrade ~= false or menu ~= nil and menu.Visible and not menuCovers(), w, menu
 end
 local function lib()
 	local L = G.SB2PlayerToolsLibrary
@@ -295,6 +300,13 @@ local function addButton(row)
 	end)
 	b.Activated:Connect(function()
 		local p = b.AbsolutePosition
+		local _, _, menu = trading()
+		if menu and menu.Visible then -- a click on the menu lying over this name is not for us
+			local at, a, z = UIS:GetMouseLocation() - game:GetService('GuiService'):GetGuiInset(), menu.AbsolutePosition, menu.AbsoluteSize
+			if at.X >= a.X and at.X <= a.X + z.X and at.Y >= a.Y and at.Y <= a.Y + z.Y then
+				return
+			end
+		end
 		open(shown, p.X, p.Y)
 	end)
 	b.Visible = not trading()
@@ -369,7 +381,11 @@ function S.set(on)
 					end
 					conns[#conns + 1] = trade:GetPropertyChangedSignal('Visible'):Connect(refresh)
 					if menu then
-						conns[#conns + 1] = menu:GetPropertyChangedSignal('Visible'):Connect(refresh)
+						conns[#conns + 1] = menu:GetPropertyChangedSignal('Visible'):Connect(function()
+							if not menuCovers() then
+								refresh()
+							end
+						end)
 					end
 					refresh()
 				end

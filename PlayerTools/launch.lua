@@ -117,7 +117,72 @@ for _, p in ipairs(STANDALONE_PLUGINS) do
 	end
 end
 
+-- Test on the owner's PC only: let the game finish its own loading before PlayerTools starts its work.
+-- PlayerTools/_wait_hud: on = always wait, off = never, test = every other floor. Each join is written to
+-- load_wait.csv, to compare with load_times.csv. Without the file nothing changes.
+local function waitForHud()
+	local g = getgenv()
+	if not (exists('PlayerTools/_no_github_update') and exists('PlayerTools/_wait_hud')) then
+		return true
+	end
+	local mode = readfile('PlayerTools/_wait_hud'):match('%a+')
+	local function hud()
+		local lp = game:GetService('Players').LocalPlayer
+		local pg = lp and lp:FindFirstChildOfClass('PlayerGui')
+		local ui = pg and pg:FindFirstChild('CardinalUI')
+		return ui ~= nil and ui:IsA('LayerCollector') and ui.Enabled
+	end
+	if hud() then
+		return true -- a reload in the middle of a floor
+	end
+	local wait = mode == 'on'
+	if mode == 'test' then
+		local LAST = 'PlayerTools/_wait_hud_last'
+		wait = not (exists(LAST) and readfile(LAST) == 'wait')
+		writefile(LAST, wait and 'wait' or 'normal')
+	end
+	local t0 = os.clock()
+	if wait then
+		-- hold the "loading" flag, so the other starters do not start a second copy
+		g.SB2PlayerToolsLoading = true
+		g.SB2PlayerToolsLoadingSince = t0
+		warn('[PlayerTools] waiting for the HUD')
+		while not hud() and os.clock() - t0 < 45 do
+			task.wait(0.1)
+			if g.SB2PlayerToolsManualUnload then
+				g.SB2PlayerToolsLoading = false
+				return false
+			end
+		end
+		task.wait(0.5)
+		g.SB2PlayerToolsLoadingSince = os.clock()
+		if tonumber(g.SB2MenuHopGraceUntil) then
+			g.SB2MenuHopGraceUntil = os.clock() + 25
+			g.SB2UiKeeperQuietUntil = os.clock() + 25
+		end
+	end
+	pcall(function()
+		local LOG = 'PlayerTools/load_wait.csv'
+		if not exists(LOG) then
+			writefile(LOG, 'when,place,job,mode,waited_s\n')
+		end
+		appendfile(LOG, table.concat({
+			os.date('%Y-%m-%d %H:%M:%S'), tostring(game.PlaceId), tostring(game.JobId):sub(1, 8),
+			wait and 'wait' or 'normal', string.format('%.1f', os.clock() - t0),
+		}, ',') .. '\n')
+	end)
+	return true
+end
+
 hideRobloxChat()
 ensureGameChatVisible()
+do
+	local ok, go = pcall(waitForHud)
+	if not ok then
+		warn('[PlayerTools] HUD wait skipped: ' .. tostring(go))
+	elseif go == false then
+		return
+	end
+end
 warn('[PlayerTools] launching Ataraxia')
 return run(appPath)

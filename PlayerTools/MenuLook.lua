@@ -2,7 +2,7 @@
 -- Tabs get an icon and a gold line under the open one. Travel gets a floor search, readable names and a
 -- "You are here" mark. Every button is still the game's own: only looks change, and only on your screen.
 -- Kept light on purpose: nothing is added to inventory slots, that once stopped the inventory from loading.
-local VERSION = 'menu-look-v9-chatunder'
+local VERSION = 'menu-look-v12-still'
 local G = getgenv()
 if type(G.SB2MenuLook) == 'table' and type(G.SB2MenuLook.set) == 'function' then
 	pcall(G.SB2MenuLook.set, false)
@@ -10,6 +10,12 @@ end
 local PG = game:GetService('Players').LocalPlayer:WaitForChild('PlayerGui')
 local S = { version = VERSION, on = false }
 G.SB2MenuLook = S
+-- each part has its own toggle: look, travel, tags, smooth, chat. Missing = on.
+local PARTS = type(G.SB2MenuLookParts) == 'table' and G.SB2MenuLookParts or {}
+G.SB2MenuLookParts = PARTS
+local function has(part)
+	return PARTS[part] ~= false
+end
 
 local rgb = Color3.fromRGB
 local BACK, CARD, LINE = rgb(20, 20, 24), rgb(0, 0, 0), rgb(58, 58, 68) -- black rows: the game's own hover fades back to black
@@ -183,14 +189,6 @@ local function styleCard(card, here)
 	set(img:FindFirstChild('Servers'), {
 		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(0.97, 0.85), Size = UDim2.fromScale(0.24, 0.24),
 	})
-	if FLOOR[name.Text] then
-		local num = add('TextLabel', img, {
-			AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(0.96, 0.06), Size = UDim2.fromScale(0.19, 0.19),
-			BackgroundColor3 = CARD, BackgroundTransparency = 0.2, BorderSizePixel = 0, Text = 'F' .. FLOOR[name.Text],
-			TextColor3 = TEXT, TextSize = 11, FontFace = BOLD, ZIndex = 5,
-		})
-		add('UICorner', num, { CornerRadius = UDim.new(0, 5) })
-	end
 	if mine then
 		local tag = add('TextLabel', img, {
 			Position = UDim2.fromScale(0.04, 0.06), Size = UDim2.fromScale(0.56, 0.19), BackgroundColor3 = HERE,
@@ -198,75 +196,6 @@ local function styleCard(card, here)
 		})
 		add('UICorner', tag, { CornerRadius = UDim.new(0, 5) })
 	end
-end
-
-local function searchBox(page, hint, pos, size)
-	local box = add('TextBox', page, {
-		Position = pos, Size = size, BackgroundColor3 = CARD, BorderSizePixel = 0, Text = '', PlaceholderText = hint,
-		PlaceholderColor3 = MUTED, TextColor3 = TEXT, TextSize = 14, FontFace = FONT, ZIndex = 2,
-		TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false,
-	})
-	add('UICorner', box, { CornerRadius = UDim.new(0, 6) })
-	add('UIStroke', box, { Color = LINE, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
-	add('UIPadding', box, { PaddingLeft = UDim.new(0, 34), PaddingRight = UDim.new(0, 10) })
-	add('ImageLabel', box, {
-		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, -24, 0.5, 0), Size = UDim2.fromOffset(15, 15),
-		BackgroundTransparency = 1, Image = 'rbxassetid://10734943674', ImageColor3 = MUTED, ZIndex = 3,
-	})
-	return box
-end
-
--- Players and Skills: type to show only matching rows
-local boxes, unhide = {}, {}
-local function filterList(box, list, words)
-	local hidden = {} -- only the rows we hid ourselves
-	local function run()
-		local q = box.Text:lower():match('^%s*(.-)%s*$')
-		for _, row in ipairs(list:GetChildren()) do
-			if row:IsA('GuiObject') and (row.Visible or hidden[row]) then
-				local hit = q == '' or words(row):lower():find(q, 1, true) ~= nil
-				hidden[row] = not hit or nil
-				row.Visible = hit
-			end
-		end
-	end
-	boxes[#boxes + 1] = box
-	unhide[#unhide + 1] = function()
-		for row in pairs(hidden) do
-			row.Visible = true
-		end
-	end
-	on(box:GetPropertyChangedSignal('Text'), function()
-		run()
-		list.CanvasPosition = Vector2.zero
-	end)
-	on(list.ChildAdded, function()
-		if box.Text ~= '' then
-			task.delay(0.1, function()
-				if box.Parent then
-					run()
-				end
-			end)
-		end
-	end)
-	on(list.ChildRemoved, function(row)
-		hidden[row] = nil
-	end)
-end
-local function textOf(row, name)
-	local l = row:FindFirstChild(name, true)
-	return l and l.Text or ''
-end
-local function addSearches(pages)
-	local names = pages.PlayerList.NameList
-	set(names, { Position = UDim2.fromScale(0, 0.115), Size = UDim2.fromScale(1, 0.885) })
-	filterList(searchBox(pages.PlayerList, 'Search players', UDim2.fromScale(0.021, 0.028), UDim2.fromScale(0.45, 0.07)), names, function(row)
-		return row.Name .. ' ' .. textOf(row, 'PlayerName') -- real name and nickname
-	end)
-	local skills = pages.Skills
-	filterList(searchBox(skills, 'Search skills', UDim2.fromScale(0.063, 0.02), UDim2.fromScale(0.36, 0.065)), skills.Container.List, function(row)
-		return row.Name .. ' ' .. textOf(row, 'SkillName')
-	end)
 end
 
 -- the bar under the inventory: same font, and one-line names. The game colours the open category itself.
@@ -285,18 +214,8 @@ local function styleSorting(mf)
 	end
 end
 
-local clearSearch
 local function styleTravel(page)
 	local list, here = page.MapList, floorHere()
-	-- room for the search box above the floors
-	set(list, { Position = UDim2.fromScale(0, 0.12), Size = UDim2.fromScale(0.68, 0.855) })
-	local box = searchBox(page, 'Search by name or number', UDim2.fromScale(0.012, 0.028), UDim2.fromScale(0.655, 0.075))
-	box.Visible = list.Visible
-	boxes[#boxes + 1] = box
-	on(list:GetPropertyChangedSignal('Visible'), function() -- the server list takes this spot
-		box.Visible = list.Visible
-	end)
-
 	local groups = {}
 	for _, head in ipairs(list:GetChildren()) do
 		local group = head.Name:match('^(.+) Header$')
@@ -304,12 +223,8 @@ local function styleTravel(page)
 		local label = group and head:FindFirstChild('Holder') and head.Holder:FindFirstChild('HeaderLabel')
 		if label then
 			groups[#groups + 1] = { head = head, group = group }
-			set(head.Holder, { BackgroundTransparency = 1 })
-			set(label, {
-				TextScaled = false, TextSize = 14, FontFace = BOLD, TextColor3 = TITLE, TextXAlignment = Enum.TextXAlignment.Left,
-				Position = UDim2.new(0.5, 9, 0.5, 0),
-			})
-			set(label:FindFirstChildOfClass('UIStroke'), { Enabled = false })
+		end
+		if label and has('travel') then
 			for _, card in ipairs(group:GetChildren()) do
 				if card.Name == 'FloorTemplate' then
 					styleCard(card, here)
@@ -318,59 +233,10 @@ local function styleTravel(page)
 		end
 	end
 
-	-- search: hide what does not match, and put everything back when the box is empty
-	local before
-	function clearSearch()
-		for o, v in pairs(before or {}) do
-			o.Visible = v
-		end
-		before = nil
-	end
-	on(box:GetPropertyChangedSignal('Text'), function()
-		local q = box.Text:lower():match('^%s*(.-)%s*$')
-		if q == '' then
-			clearSearch()
-			return
-		end
-		if not before then
-			before = {}
-			for _, g in ipairs(groups) do
-				before[g.head], before[g.group] = g.head.Visible, g.group.Visible
-				for _, card in ipairs(g.group:GetChildren()) do
-					if card.Name == 'FloorTemplate' then
-						before[card] = card.Visible
-					end
-				end
-			end
-		end
-		-- a number means that floor: 1 is only floor 1, not 10 or 11 (also f11, floor 11)
-		local number = tonumber(q:match('^f?l?o?o?r?%s*(%d+)$'))
-		local function matches(card)
-			local name = card.Holder.FloorImage.FloorName.Text
-			if number and FLOOR[name] == number then
-				return true
-			end
-			return name:lower():find(q, 1, true) ~= nil
-		end
-		for _, g in ipairs(groups) do
-			local any = false
-			for _, card in ipairs(g.group:GetChildren()) do
-				if card.Name == 'FloorTemplate' then
-					local hit = before[card] ~= false and matches(card)
-					card.Visible = hit
-					any = any or hit
-				end
-			end
-			g.head.Visible, g.group.Visible = any, any
-		end
-		list.CanvasPosition = Vector2.zero
-	end)
-
 	-- friends
 	local side = page.FriendTeleport
-	set(side, { BackgroundColor3 = CARD, BackgroundTransparency = 0.65 })
-	set(side:FindFirstChild('Title'), { Text = 'Friends in game', FontFace = BOLD, TextColor3 = TITLE })
 	local friends = side.FriendList
+	if has('tags') then
 	local tags = {} -- floor name -> its tag
 	for _, g in ipairs(groups) do
 		for _, card in ipairs(g.group:GetChildren()) do
@@ -384,6 +250,16 @@ local function styleTravel(page)
 				add('UICorner', tag, { CornerRadius = UDim.new(0, 5) })
 				add('UIPadding', tag, { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) })
 				tags[img.FloorName.Text] = tag
+				local floor = FLOOR[img.FloorName.Text]
+				if floor then -- top corner, or the bottom one while the game's name is at the top
+					local new = has('travel')
+					local num = add('TextLabel', img, {
+						AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(0.96, new and 0.06 or 0.75),
+						Size = UDim2.fromScale(0.19, 0.19), BackgroundColor3 = CARD, BackgroundTransparency = 0.2, BorderSizePixel = 0,
+						Text = 'F' .. floor, TextColor3 = TEXT, TextSize = 11, FontFace = BOLD, ZIndex = 5,
+					})
+					add('UICorner', num, { CornerRadius = UDim.new(0, 5) })
+				end
 			end
 		end
 	end
@@ -415,6 +291,12 @@ local function styleTravel(page)
 	countFriends()
 	on(friends.ChildAdded, countFriends)
 	on(friends.ChildRemoved, countFriends)
+	end
+	if not has('travel') then
+		return
+	end
+	set(side, { BackgroundColor3 = CARD, BackgroundTransparency = 0.65 })
+	set(side:FindFirstChild('Title'), { Text = 'Friends in game', FontFace = BOLD, TextColor3 = TITLE })
 	set(friends, { BackgroundTransparency = 1 })
 	local function entry(e)
 		if e.Name ~= 'FriendTeleportEntry' then
@@ -580,43 +462,48 @@ local function stylePages(pages, alive)
 	end)
 end
 
--- opening: the game throws the window and every page in from far away and blurs in rough steps, which looks
--- choppy at low FPS. A short glide looks smooth at any FPS.
+-- opening: the game slides the window in for half a second. The menu holds ~10,000 pieces and every frame it
+-- moves they are all laid out again (20-100 ms a frame), so it opens in place instead. A tween with no length
+-- also cancels the game's own one.
 local TS = game:GetService('TweenService')
-local GLIDE = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local AT_ONCE = TweenInfo.new(0)
 local UI, gameOpen, home
-local function glide(o, to)
-	o.Position = to + UDim2.fromScale(0, 0.025)
-	TS:Create(o, GLIDE, { Position = to }):Play()
-end
+local gameToggle
+local RISE = UDim2.fromScale(0, 0.15) -- the game starts the window this much higher
 local function smooth(mf)
 	UI = UI or require(game:GetService('ReplicatedStorage').CardinalClient.MainModule.Services.UI)
-	if type(UI.AnimateOpen) == 'function' and not gameOpen then
+	home = UI.MainFramePosition or mf.Position
+	S.menu = mf
+	if not gameOpen then
 		gameOpen = UI.AnimateOpen
 		UI.AnimateOpen = function(page)
 			local to = page:GetAttribute('Position') or page.Position
 			page:SetAttribute('Position', to)
+			if page.Position ~= to then
+				page.Position = to
+			end
 			page.Visible = true
-			glide(page, to)
+		end
+		gameToggle = UI.ToggleMenu
+		UI.ToggleMenu = function(...)
+			local m, at = S.menu, home
+			if not (at and m and m.Parent) or m.Visible then
+				return gameToggle(...)
+			end
+			-- told that its place is lower, the game "moves" the window to where it already is: nothing to lay out
+			UI.MainFramePosition = at + RISE
+			local r = table.pack(pcall(gameToggle, ...))
+			UI.MainFramePosition = at
+			TS:Create(m, AT_ONCE, { Position = at }):Play()
+			if not r[1] then
+				error(r[2], 0)
+			end
+			return table.unpack(r, 2, r.n)
 		end
 	end
-	home = UI.MainFramePosition or mf.Position
-	S.menu = mf
-	on(mf:GetPropertyChangedSignal('Visible'), function()
-		if not mf.Visible then -- next time it opens with everything showing
-			for _, box in ipairs(boxes) do
-				if box.Text ~= '' then
-					box.Text = ''
-				end
-			end
-		else
-			task.defer(function() -- after the game has started its own
-				if S.on and home then
-					glide(mf, UI.MainFramePosition or home)
-				end
-			end)
-		end
-	end)
+	if not mf.Visible and mf.Position ~= home then
+		mf.Position = home
+	end
 	set(game:GetService('Lighting'):FindFirstChild('MenuBlur'), { Enabled = false })
 end
 
@@ -646,7 +533,8 @@ end
 local function undo()
 	if gameOpen then
 		UI.AnimateOpen = gameOpen
-		gameOpen = nil
+		UI.ToggleMenu = gameToggle
+		gameOpen, gameToggle = nil, nil
 	end
 	if home then
 		if S.menu and S.menu.Parent then
@@ -654,10 +542,6 @@ local function undo()
 		end
 		home = nil
 	end
-	for _, f in ipairs(unhide) do
-		pcall(f)
-	end
-	table.clear(unhide)
 	if chatBox then
 		local t = chatBox:GetDescendants()
 		t[#t + 1] = chatBox
@@ -667,11 +551,6 @@ local function undo()
 			end
 		end
 		chatBox = nil
-	end
-	table.clear(boxes)
-	if clearSearch then
-		pcall(clearSearch)
-		clearSearch = nil
 	end
 	for _, c in ipairs(conns) do
 		c:Disconnect()
@@ -712,20 +591,27 @@ function S.set(want)
 			local page = mf and mf:FindFirstChild('TabFrames') and mf.TabFrames:FindFirstChild('Locations')
 			-- the game builds the floor cards a little after the menu itself
 			if mf ~= done and page and page.MapList:FindFirstChild('Main') and page.MapList.Main:FindFirstChild('FloorTemplate') then
-				task.wait(1)
+				if S.ready ~= mf then
+					task.wait(1)
+				end
 				if not (S.on and S.token == my) then
 					return
 				end
 				undo()
 				done = mf
+				S.ready = mf
 				for _, step in ipairs({
-					{ styleTabs, mf }, { styleTravel, page }, { smooth, mf },
-					{ addSearches, mf.TabFrames }, { styleSorting, mf }, { chatUnder, mf },
-					{ stylePages, mf.TabFrames, function()
+					{ 'look', styleTabs, mf }, { 'any', styleTravel, page }, { 'smooth', smooth, mf },
+					{ 'look', styleSorting, mf },
+					{ 'chat', chatUnder, mf },
+					{ 'look', stylePages, mf.TabFrames, function()
 						return S.on and S.token == my
 					end },
 				}) do
-					local ok, err = pcall(step[1], step[2], step[3])
+					local ok, err = true, nil
+					if has(step[1]) then
+						ok, err = pcall(step[2], step[3], step[4])
+					end
 					if not ok then
 						S.lastError = err
 						warn('[MenuLook] ' .. tostring(err))
@@ -738,6 +624,22 @@ function S.set(want)
 				end
 			end
 			task.wait(2)
+		end
+	end)
+end
+
+function S.setPart(part, want)
+	want = want ~= false
+	if has(part) == want then
+		return
+	end
+	PARTS[part] = want
+	S.redo = (S.redo or 0) + 1
+	local my = S.redo
+	task.delay(0.05, function() -- several at once (settings loading) = one rebuild
+		if S.redo == my and S.on then
+			S.set(false)
+			S.set(true)
 		end
 	end)
 end

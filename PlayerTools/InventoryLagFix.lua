@@ -18,9 +18,13 @@
 --   * v8: the full sorted item list is kept and only rebuilt when your inventory/equipment
 --     actually changes; searches and filter tabs just narrow the kept list. Search boxes wait
 --     until you stop typing (0.25s) instead of rebuilding on every letter.
+--   * v15: the grouped list (22k items -> 1.8k stacks) is remembered, so opening with nothing changed does
+--     no work; a few new or changed items are slotted into the kept order instead of sorting everything;
+--     equipping only touches the items it concerns; and after joining the list is prepared a little at a
+--     time in the background, new slots a few per frame.
 -- Any error falls back to the game's original function. getgenv().SB2InvFixRestore() undoes it.
 
-local BUILD = 'invlagfix-v14-clickfix'
+local BUILD = 'invlagfix-v18-firstopen'
 local g = getgenv()
 
 -- On/off switch (PlayerTools > Inventory > "Inventory lag fix"), saved for every account.
@@ -72,9 +76,13 @@ local VIRT = {
 		return btn.Parent == frame
 	end,
 	forget = function(btn) end,
+	keep = function(btn, frame) -- take in a slot that is out of view without putting it in the list
+		return false
+	end,
+	refresh = function() end,
 }
 
-local BATCH = 40 -- buttons parented per frame (game uses 3)
+local SCREENFUL = 48 -- slots put in the list straight away; the rest wait outside it until you scroll there
 
 local typeCache = {} -- [itemName] = { itemref, classname, class, Type, icon, level, rarity, stats, basePriority }
 g.SB2InvFixTypeCache = typeCache
@@ -276,55 +284,85 @@ end
 
 local rowCache = setmetatable({}, { __mode = 'k' }) -- [item] = row (your own inventory only)
 local rowCacheAt = os.clock()
-local function buildSorted(prof, base, useRowCache)
+local function before(a, b) -- the game's order
+	if a.equipped ~= b.equipped then
+		return a.equipped
+	end
+	if a._fav ~= b._fav then
+		return a._fav
+	end
+	if a.priority ~= b.priority then
+		return a.priority < b.priority
+	end
+	if a.level ~= b.level then
+		return a.level < b.level
+	end
+	return a.id > b.id
+end
+local function newRow(c, eq, base)
+	local r = fastItemData(c, eq, base)
+	r._fav = c:GetAttribute('Favorited') and true or false
+	return r
+end
+-- Sort in pieces, so it can be spread over frames: breathe() is called between them.
+local function sortRows(rows, breathe)
+	if not breathe then
+		table.sort(rows, before)
+		return rows
+	end
+	local n, size = #rows, 1000
+	for i = 1, n, size do
+		local part = table.move(rows, i, math.min(i + size - 1, n), 1, {})
+		table.sort(part, before)
+		table.move(part, 1, #part, i, rows)
+		breathe()
+	end
+	while size < n do
+		local out, k, steps = table.create(n), 1, 0
+		for i = 1, n, size * 2 do
+			local x, xe = i, math.min(i + size - 1, n)
+			local y, ye = i + size, math.min(i + size * 2 - 1, n)
+			while x <= xe or y <= ye do
+				if y > ye or (x <= xe and not before(rows[y], rows[x])) then
+					out[k] = rows[x]
+					x += 1
+				else
+					out[k] = rows[y]
+					y += 1
+				end
+				k += 1
+				steps += 1
+				if steps % 1000 == 0 then
+					breathe()
+				end
+			end
+		end
+		rows = out
+		size *= 2
+	end
+	return rows
+end
+local function buildSorted(prof, base, useRowCache, breathe)
 	local eq = equipSet(base)
 	local rows = {}
-	if useRowCache and os.clock() - rowCacheAt > 600 then
+	if useRowCache and not breathe and os.clock() - rowCacheAt > 600 then
 		table.clear(rowCache) -- safety refresh every 10 min
 		rowCacheAt = os.clock()
 	end
-	for _, c in ipairs(prof.Inventory:GetChildren()) do
+	for i, c in ipairs(prof.Inventory:GetChildren()) do
 		local r = useRowCache and rowCache[c]
 		if not r then
-			r = fastItemData(c, eq, base)
+			r = newRow(c, eq, base)
 			if useRowCache then
 				rowCache[c] = r
 			end
 		end
 		rows[#rows + 1] = r
+		if breathe and i % 50 == 0 then
+			breathe()
+		end
 	end
-	local fav = {}
-	for _, d in ipairs(rows) do
-		fav[d] = d.item:GetAttribute('Favorited') and true or false
-	end
-	table.sort(rows, function(a, b)
-		if a.equipped and not b.equipped then
-			return true
-		end
-		if b.equipped and not a.equipped then
-			return false
-		end
-		if fav[a] and not fav[b] then
-			return true
-		end
-		if fav[b] and not fav[a] then
-			return false
-		end
-		if a.priority < b.priority then
-			return true
-		end
-		if a.priority > b.priority then
-			return false
-		end
-		if a.level < b.level then
-			return true
-		end
-		if a.level > b.level then
-			return false
-		end
-		return a.id > b.id
-	end)
-	return rows
+	return sortRows(rows, breathe)
 end
 
 -- Kept list for YOUR inventory. Any change to it (items in/out, Count/Upgrade/Skin values,
@@ -332,11 +370,17 @@ end
 local listVersion = 0
 local cached = { ver = -1, rows = nil, at = 0 }
 local watchConns = {}
-local function bump()
+local touched, touchedN = {}, 0 -- items added, removed or changed since the kept list was made
+local equipTouched = false
+local function touch(item)
+	if not touched[item] then
+		touched[item] = true
+		touchedN += 1
+	end
 	listVersion += 1
 end
-local function bumpAll()
-	table.clear(rowCache)
+local function bumpAll() -- something was equipped or taken off
+	equipTouched = true
 	listVersion += 1
 end
 -- Per-item connections (Dec 16 leak fix): kept by item and disconnected when the item leaves
@@ -359,7 +403,7 @@ local function watchItem(item)
 	itemConns[item] = list
 	local function dirty()
 		rowCache[item] = nil
-		listVersion += 1
+		touch(item)
 	end
 	list[#list + 1] = item.AttributeChanged:Connect(dirty)
 	list[#list + 1] = item.Changed:Connect(dirty)
@@ -386,13 +430,13 @@ local function startWatch()
 		watchItem(c)
 	end
 	watchConns[#watchConns + 1] = inv.ChildAdded:Connect(function(c)
-		bump()
+		touch(c)
 		watchItem(c)
 	end)
 	watchConns[#watchConns + 1] = inv.ChildRemoved:Connect(function(c)
 		dropItem(c)
 		rowCache[c] = nil
-		bump()
+		touch(c)
 	end)
 	for _, e in ipairs(eqf:GetChildren()) do
 		if e:IsA('ValueBase') then
@@ -420,33 +464,120 @@ local function stopWatch()
 		dropItem(item)
 	end
 	cached.rows = nil
+	shownList = nil
 	table.clear(rowCache)
 end
 g.SB2InvFixCacheStats = function()
 	return { version = listVersion, cachedVersion = cached.ver, rows = cached.rows and #cached.rows or 0, watching = watching, conns = #watchConns }
 end
 
-local function fastInventoryData(filter)
+-- Bring the kept list up to date. Few changes: take those rows out and slot the new ones in. Else: all again.
+local function refreshKept()
+	local eq = equipSet(MY)
+	if equipTouched then
+		for item, r in pairs(rowCache) do
+			local now = item.Parent == MY.Inventory and item:IsA('IntValue') and eq[item.Value] == true
+			if now ~= r.equipped then
+				rowCache[item] = nil
+				if not touched[item] then
+					touched[item] = true
+					touchedN += 1
+				end
+			end
+		end
+	end
+	local rows = cached.rows
+	if rows and touchedN <= 400 and os.clock() - cached.at < 600 then
+		local out = table.create(#rows)
+		for _, r in ipairs(rows) do
+			if not touched[r.item] then
+				out[#out + 1] = r
+			end
+		end
+		for item in pairs(touched) do
+			if item.Parent == MY.Inventory then
+				local new = rowCache[item] or newRow(item, eq, MY)
+				rowCache[item] = new
+				local lo, hi = 1, #out + 1
+				while lo < hi do
+					local mid = (lo + hi) // 2
+					if before(new, out[mid]) then
+						hi = mid
+					else
+						lo = mid + 1
+					end
+				end
+				table.insert(out, lo, new)
+			end
+		end
+		cached.rows = out
+		if #out ~= #MY.Inventory:GetChildren() then -- missed something: do it properly
+			cached.rows = nil
+		end
+	else
+		cached.rows = nil
+	end
+	if not cached.rows then
+		cached.rows = buildSorted(MY, MY, true)
+		cached.at = os.clock()
+	end
+	table.clear(touched)
+	touchedN = 0
+	equipTouched = false
+	cached.ver = listVersion
+end
+
+-- What each list handed out was made from, so StackItems can tell "same as last time".
+local madeFrom = setmetatable({}, { __mode = 'k' })
+local function filterKey(f)
+	if not f then
+		return 'all'
+	end
+	local t = { 'n=' .. tostring(f.name), 'e=' .. tostring(f.equipped) }
+	for _, k in ipairs({ 'class', 'includenames' }) do
+		local part = {}
+		for a, b in pairs(f[k] or {}) do
+			if b then
+				part[#part + 1] = tostring(a) .. '=' .. tostring(b)
+			end
+		end
+		table.sort(part)
+		t[#t + 1] = k .. ':' .. table.concat(part, ',')
+	end
+	return table.concat(t, '|')
+end
+
+local shownList -- the list last handed to the game's own inventory page
+local function fastInventoryData(filter, forPage)
 	local view = LP:GetAttribute('ViewingProfile')
 	local base = baseProfile()
 	local prof = view and RS.Profiles:FindFirstChild(view) or base
 	local sorted
 	if watching and prof == MY and base == MY then
-		-- safety: rebuild at least every 60s even if no change was seen
-		if cached.rows == nil or cached.ver ~= listVersion or os.clock() - cached.at > 60 then
-			cached.rows = buildSorted(prof, base, true)
-			cached.ver = listVersion
-			cached.at = os.clock()
+		-- safety: all again at least every 10 min even if no change was seen
+		if cached.rows == nil or cached.ver ~= listVersion or os.clock() - cached.at > 600 then
+			refreshKept()
 		end
 		sorted = cached.rows
 	else
 		sorted = buildSorted(prof, base, false) -- someone else's inventory: no keeping
+	end
+	-- the inventory page only reads its list: with nothing changed it can have the same one again
+	local key = sorted == cached.rows and filterKey(filter) or nil
+	if forPage and key and shownList and shownList.rows == sorted and shownList.key == key and not LP:GetAttribute('ViewingProfile') then
+		return shownList.out
 	end
 	-- Narrow + hand out copies (menus change row fields like count; the kept list stays clean).
 	local out = {}
 	for _, d in ipairs(sorted) do
 		if passesFilter(d, filter) then
 			out[#out + 1] = table.clone(d)
+		end
+	end
+	if key then
+		madeFrom[out] = { rows = sorted, key = key }
+		if forPage then
+			shownList = { rows = sorted, key = key, out = out }
 		end
 	end
 	return out
@@ -461,7 +592,9 @@ function Inv.GetItemData(item)
 end
 
 local function fastGet(filter)
-	local ok, rows = pcall(fastInventoryData, filter)
+	local src, name = debug.info(2, 'sn') -- who asks (not through pcall: that would count as a caller)
+	local forPage = name == 'buildInventoryList' and tostring(src):sub(-11) == 'Services.UI'
+	local ok, rows = pcall(fastInventoryData, filter, forPage)
 	if ok and rows then
 		return rows
 	end
@@ -477,15 +610,102 @@ if not g.SB2InvLockedOnlyHooked then
 	Inv.GetInventoryData = fastGet
 end
 
--- Cleanup and placement both stack the same list in the same frame; do it once.
-local lastIn, lastOut, lastPure, lastT = nil, nil, nil, 0
-function Inv.StackItems(owner, data)
-	if data == lastIn and lastOut and os.clock() - lastT < 1 then
-		owner.PureStack = lastPure
-		return lastOut
+-- The game's own rules for which items share a slot (a list of small functions inside StackItems).
+-- ItemEditor may sit on top of StackItems: go down to the game's one, and note its edits table.
+local rules, editor
+do
+	local f = O.StackItems
+	for _ = 1, 5 do
+		local ok, ups = pcall(debug.getupvalues, f)
+		if not ok then
+			break
+		end
+		local below
+		for _, u in pairs(ups) do
+			if type(u) == 'table' and type(u[1]) == 'function' and #u >= 5 then
+				rules = u
+			elseif type(u) == 'table' and type(rawget(u, 'overrides')) == 'table' then
+				editor = u
+			elseif type(u) == 'function' then
+				local okS, src = pcall(debug.info, u, 's')
+				if okS and tostring(src):find('Services.UI.Inventory', 1, true) then
+					below = u
+				end
+			end
+		end
+		if rules or not below then
+			break
+		end
+		f = below
 	end
-	local out = O.StackItems(owner, data)
-	lastIn, lastOut, lastPure, lastT = data, out, owner.PureStack, os.clock()
+end
+local function edited()
+	local e = editor or g.SB2ItemEditor
+	return type(e) == 'table' and type(e.overrides) == 'table' and next(e.overrides) ~= nil
+end
+-- Same result as the game's StackItems; the name an item stacks under is remembered per item.
+local function fastStack(data)
+	local out, pure, seen = {}, {}, {}
+	for i, v in ipairs(data) do
+		local kept = rowCache[v.item]
+		local id = kept and not v.equipped and kept._sid
+		if not id then
+			id = v.name
+			for _, rule in ipairs(rules) do
+				id = id .. (rule(v, seen) or '')
+			end
+			if kept and not v.equipped then
+				kept._sid = id
+			end
+		end
+		v.StackID = id
+		local s = out[id]
+		if s then
+			s.Count += 1
+			s.Index = i
+			local list = pure[id]
+			list[#list + 1] = v.item
+		else
+			out[id] = { Count = v.count, Data = v, Index = i }
+			pure[id] = { v.item }
+		end
+	end
+	return out, pure
+end
+local function copyLists(pure) -- the game's bulk delete takes items out of these: always give it its own
+	local c = {}
+	for id, list in pairs(pure) do
+		c[id] = table.clone(list)
+	end
+	return c
+end
+
+-- Cleanup and placement both stack the same list in the same frame, and most opens stack the same items as
+-- the open before: do it once.
+local last = {}
+function Inv.StackItems(owner, data)
+	local from = madeFrom[data]
+	local same = last.out and (data == last.data and os.clock() - last.t < 1 or from ~= nil and owner == last.owner and from.rows == last.rows and from.key == last.key)
+	if same and not (data ~= last.data and edited()) then
+		owner.PureStack = copyLists(last.pure)
+		last.data, last.t = data, os.clock()
+		return last.out
+	end
+	local out, pure
+	if from and rules and not edited() then
+		local ok
+		ok, out, pure = pcall(fastStack, data)
+		if not ok then
+			g.SB2InvFixStackError = out
+			out = nil
+		end
+	end
+	if not out then
+		out = O.StackItems(owner, data)
+		pure = owner.PureStack
+	end
+	last = { data = data, out = out, pure = pure, t = os.clock(), owner = owner, rows = from and from.rows, key = from and from.key }
+	owner.PureStack = copyLists(pure)
 	return out
 end
 
@@ -523,8 +743,16 @@ function Inv.IncrementInventoryPlacement(u68, u69, u70, u71)
 	u68.ActiveUpdateThread = task.defer(function()
 		asGame()
 		local stacks = Inv.StackItems(u68, u69)
-		local toParent = {}
+		local order = {}
 		for i, v in pairs(stacks) do
+			order[#order + 1] = { i, v }
+		end
+		table.sort(order, function(a, b)
+			return a[2].Index < b[2].Index
+		end)
+		local t0, shownAt = os.clock(), os.clock()
+		for at, pair in ipairs(order) do
+			local i, v = pair[1], pair[2]
 			local cur = u68.LastStack[i]
 			if not cur then
 				local Data = v.Data
@@ -536,30 +764,40 @@ function Inv.IncrementInventoryPlacement(u68, u69, u70, u71)
 				btn.Frame.Favorited.ImageTransparency = fav and 0 or 0.6
 				btn.Frame.Lock.Visible = locked
 				btn.Frame.Count.Text = v.Count > 1 and (v.Count or '') or ''
-				v.AfterParented = after
-				v.BTN = btn
-				u68.LastStack[i] = v
-				cur = v
+				-- its own record: the remembered list is shared between opens
+				cur = { Data = Data, Count = v.Count, Index = v.Index, AfterParented = after, BTN = btn }
+				u68.LastStack[i] = cur
 			end
-			cur.BTN.Name = v.Index
-			cur.BTN.LayoutOrder = v.Index
-			if not VIRT.inList(cur.BTN, u68.iFrame) then
-				table.insert(toParent, cur)
+			cur.Index = v.Index
+			local btn = cur.BTN
+			local name = tostring(v.Index)
+			if btn.Name ~= name then
+				btn.Name = name
 			end
-		end
-		table.sort(toParent, function(a, b)
-			return not (a and b) and true or a.Index < b.Index
-		end)
-		for i, v in ipairs(toParent) do
-			v.BTN.Parent = u68.iFrame
-			if v.AfterParented then
-				v.AfterParented()
+			if btn.LayoutOrder ~= v.Index then
+				btn.LayoutOrder = v.Index
 			end
-			if i % BATCH == 0 and total > 100 then
-				resize()
+			if not VIRT.inList(btn, u68.iFrame) then
+				if at <= SCREENFUL or cur.AfterParented or not VIRT.keep(btn, u68.iFrame) then
+					btn.Parent = u68.iFrame
+					if cur.AfterParented then
+						cur.AfterParented()
+					end
+				end
+			end
+			-- the first screenful goes in over a few frames, the rest slower; the list only catches up now and then
+			if os.clock() - t0 > (at > SCREENFUL and 0.004 or 0.012) then
+				if os.clock() - shownAt > 0.5 then
+					VIRT.refresh()
+					resize()
+					shownAt = os.clock()
+				end
 				task.wait()
+				asGame()
+				t0 = os.clock()
 			end
 		end
+		VIRT.refresh()
 		pcall(u71)
 		-- The resize callback reads UIGridLayout.AbsoluteContentSize, which only updates after
 		-- layout runs. Called right after parenting a batch it reads the old height, so the
@@ -813,6 +1051,10 @@ local function virtStop()
 		return btn.Parent == frame
 	end
 	VIRT.forget = function() end
+	VIRT.keep = function()
+		return false
+	end
+	VIRT.refresh = function() end
 end
 
 local function virtStart()
@@ -982,6 +1224,16 @@ local function virtStart()
 			safeUpdate()
 		end)
 	end
+
+	VIRT.keep = function(btn, frame)
+		if frame ~= List then
+			return false
+		end
+		addMember(btn)
+		parked[btn] = true
+		return true
+	end
+	VIRT.refresh = queue
 
 	-- last position seen while the canvas was at our full virtual height (see CanvasSize below)
 	local goodY = List.CanvasPosition.Y
@@ -1205,6 +1457,48 @@ g.SB2InvFixRestore = function()
 	g.SB2InvFixLoaded = nil
 	print('[InventoryLagFix] restored game originals')
 end
+
+-- After joining: get the list ready a little at a time (2 ms a frame), so the first open is quick too.
+task.spawn(function()
+	local mine = watchGen
+	local t0 = os.clock()
+	local function breathe()
+		if os.clock() - t0 > 0.002 then
+			task.wait()
+			t0 = os.clock()
+			if g.SB2InvFixWatchGen ~= mine then
+				error('stopped', 0)
+			end
+		end
+	end
+	local ok, err = pcall(function()
+		if not watching or baseProfile() ~= MY then
+			return
+		end
+		local ver = listVersion
+		local rows = buildSorted(MY, MY, true, breathe)
+		if cached.rows == nil then
+			-- anything that changed meanwhile is in "touched" and gets slotted in on the first open
+			cached.rows, cached.at, cached.ver = rows, os.clock(), ver
+			if rules then
+				local seen = {}
+				for i, r in ipairs(rows) do
+					if not r.equipped and not r._sid and rowCache[r.item] == r then
+						local id = r.name
+						for _, rule in ipairs(rules) do
+							id = id .. (rule(r, seen) or '')
+						end
+						r._sid = id
+					end
+					if i % 50 == 0 then
+						breathe()
+					end
+				end
+			end
+		end
+	end)
+	g.SB2InvFixReady = ok and os.clock() or err
+end)
 
 g.SB2InvFixLoaded = BUILD
 print('[InventoryLagFix] ' .. BUILD .. ' active')
