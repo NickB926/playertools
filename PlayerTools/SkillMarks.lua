@@ -2,7 +2,8 @@
 -- 1. SB2SkillReady: a skill on cooldown goes dark, and flashes once when it is ready again.
 -- 2. SB2SkillUsed: a gold frame around the skill killaura is hitting with. When that skill is not on your bar
 --    (killaura can use ones you do not have) its name shows above the bar instead.
-local VERSION = 'skill-marks-v1'
+--    While killaura is on with nothing to hit, a grey line above the bar says so.
+local VERSION = 'skill-marks-v2-idle'
 local G = getgenv()
 for _, k in ipairs({ 'SB2SkillReady', 'SB2SkillUsed' }) do
 	if type(G[k]) == 'table' and type(G[k].set) == 'function' then
@@ -132,7 +133,7 @@ local function mark(slot)
 	s.Parent = f
 	f.Parent = slot.Frame
 end
-local function say(bar, text)
+local function say(bar, text, color)
 	if not label or label.Parent ~= bar then
 		if label then
 			label:Destroy()
@@ -157,7 +158,7 @@ local function say(bar, text)
 	end
 	local skills = bar.Skills
 	label.Position = UDim2.new(0.5, 0, 1, -8 - skills.AbsoluteSize.Y)
-	label.Text = text
+	label.Text, label.TextColor3 = text, color or GOLD
 end
 local function draw()
 	local bar, skills = getBar()
@@ -174,6 +175,14 @@ local function draw()
 		if Used.shown then
 			Used.shown = false
 			clear(skills)
+		end
+		local lib = G.SB2PlayerToolsLibrary
+		local aura, pick = lib and lib.Toggles.AutoAttack, lib and lib.Options.KillauraHitAs
+		if aura and aura.Value then
+			say(bar, 'Killaura: ' .. tostring(pick and pick.Value or 'on') .. ' - nothing to hit', Color3.fromRGB(185, 186, 196))
+		elseif label then
+			label:Destroy()
+			label = nil
 		end
 		return
 	end

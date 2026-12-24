@@ -10602,8 +10602,9 @@ local ok, err = pcall(function()
 					Default = true,
 					Tooltip = 'Main switch: off puts the whole game menu back to normal. The toggles below are its parts. Only you see it.',
 				}, box)
-				part('MenuLookStyle', 'look', 'New tabs + colors', 'Icons on the tabs, black rows and one font on every page.')
-				part('MenuLookTravel', 'travel', 'New Travel page', 'Clearer floor cards, a mark on the floor you are on, and a cleaner friends list.')
+				part('MenuLookStyle', 'look', 'New tabs + colors', 'Icons on the tabs, black rows, a cleaner friends list and one font on every page.')
+				part('MenuLookSkills', 'skills', 'New Skills page', 'One font and one size for the skill names, also with New tabs + colors off.')
+				part('MenuLookTravel', 'travel', 'New Travel page', 'Clearer floor cards, and a mark on the floor you are on.')
 				part('MenuLookTags', 'tags', 'Floor numbers + friends on floors', 'Shows F1, F2... on each floor picture, and which friends are on it.')
 				part('MenuLookPlayers', 'players', 'New Players page', 'A card for everyone on the server: picture, level, who is a friend or in your party, and a menu with inventory and spectate.')
 				part('MenuLookSmooth', 'smooth', 'Open instantly, no blur', 'The menu appears right away. Sliding it in is what makes the game freeze when you open it.')

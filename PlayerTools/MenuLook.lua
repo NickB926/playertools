@@ -2,7 +2,7 @@
 -- Tabs get an icon and a gold line under the open one. Travel gets a floor search, readable names and a
 -- "You are here" mark. Every button is still the game's own: only looks change, and only on your screen.
 -- Kept light on purpose: nothing is added to inventory slots, that once stopped the inventory from loading.
-local VERSION = 'menu-look-v13-players'
+local VERSION = 'menu-look-v15-skills'
 local G = getgenv()
 if type(G.SB2MenuLook) == 'table' and type(G.SB2MenuLook.set) == 'function' then
 	pcall(G.SB2MenuLook.set, false)
@@ -10,7 +10,7 @@ end
 local PG = game:GetService('Players').LocalPlayer:WaitForChild('PlayerGui')
 local S = { version = VERSION, on = false }
 G.SB2MenuLook = S
--- each part has its own toggle: look, travel, tags, smooth, chat, players. Missing = on.
+-- each part has its own toggle: look, skills, travel, tags, smooth, chat, players. Missing = on.
 local PARTS = type(G.SB2MenuLookParts) == 'table' and G.SB2MenuLookParts or {}
 G.SB2MenuLookParts = PARTS
 local function has(part)
@@ -292,7 +292,7 @@ local function styleTravel(page)
 	on(friends.ChildAdded, countFriends)
 	on(friends.ChildRemoved, countFriends)
 	end
-	if not has('travel') then
+	if not (has('travel') and has('look')) then -- without the new colours the friends list stays the game's own too
 		return
 	end
 	set(side, { BackgroundColor3 = CARD, BackgroundTransparency = 0.65 })
@@ -433,7 +433,7 @@ local function stylePages(pages, alive)
 		waiting = false
 	end
 	for _, name in ipairs({ 'PlayerList', 'Skills', 'Quests', 'Stats', 'Settings', 'CashShop' }) do
-		local page = pages:FindFirstChild(name)
+		local page = has(name == 'Skills' and 'skills' or 'look') and pages:FindFirstChild(name) -- Skills has its own toggle
 		if page then
 			for _, o in ipairs(page:GetDescendants()) do
 				all[#all + 1] = { o, page }
@@ -775,7 +775,7 @@ function S.set(want)
 					{ 'look', styleTabs, mf }, { 'any', styleTravel, page }, { 'smooth', smooth, mf },
 					{ 'look', styleSorting, mf },
 					{ 'chat', chatUnder, mf },
-					{ 'look', stylePages, mf.TabFrames, function()
+					{ 'any', stylePages, mf.TabFrames, function()
 						return S.on and S.token == my
 					end },
 					{ 'players', stylePlayers, mf.TabFrames, function()

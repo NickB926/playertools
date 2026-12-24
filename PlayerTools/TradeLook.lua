@@ -1,9 +1,10 @@
--- TradeLook.lua: a cleaner trade window, in the style of the new game menu (MenuLook.lua).
--- Your items sit five to a row. Each offer is a tidy list: picture, name, rarity, how many. The newest is on top.
+-- TradeLook.lua: the game's own trade window, faster to use.
+-- It keeps SB2's look (gold lines, its font and its item rows). The same items share one row with how many. The newest is on top.
 -- It also says whether each side has confirmed or accepted, and warns when the other player takes something out.
+-- It sits above your skill bar, and Confirm / Accept say what they are waiting for after you click them.
 -- Every button is still the game's own. An offer row is only redrawn when it changes: the game threw away and
 -- rebuilt both lists on every click.
-local VERSION = 'trade-look-v7-count'
+local VERSION = 'trade-look-v15-sb2window'
 local G = getgenv()
 if type(G.SB2TradeLook) == 'table' and type(G.SB2TradeLook.set) == 'function' then
 	pcall(G.SB2TradeLook.set, false)
@@ -16,11 +17,11 @@ local S = { version = VERSION, on = false }
 G.SB2TradeLook = S
 
 local rgb = Color3.fromRGB
-local BACK, CARD, LINE = rgb(20, 20, 24), rgb(0, 0, 0), rgb(58, 58, 68)
-local TEXT, MUTED, GOLD, GREEN, RED = rgb(255, 255, 255), rgb(185, 186, 196), rgb(217, 166, 55), rgb(93, 202, 165), rgb(226, 92, 92)
-local TITLE = rgb(243, 207, 122)
-local FONT, BOLD = Font.fromEnum(Enum.Font.Gotham), Font.fromEnum(Enum.Font.GothamMedium)
-local ROW, SPACE = 60, 6
+local TEXT, GOLD, RED = rgb(255, 255, 255), Color3.fromHex('d3a039'), Color3.fromHex('e25c5c')
+-- the game's button colours and font
+local SB2_CONFIRM, SB2_ACCEPT, SB2_TEXT = Color3.fromHex('d3cd6e'), GOLD, Color3.fromHex('dfdfdf')
+local SB2_FONT = Font.new('rbxasset://fonts/families/Zekton.json')
+local ROW, SPACE = 64, 5
 
 local conns, made, changed = {}, {}, {}
 local function set(o, props)
@@ -50,15 +51,7 @@ local function add(class, parent, props)
 	made[#made + 1] = o
 	return o
 end
-local function hide(parent, names)
-	for _, o in ipairs(parent:GetChildren()) do
-		if names[o.Name] and o:IsA('GuiObject') then
-			set(o, { Visible = false })
-		end
-	end
-end
-
-local Trade, Inv, Slot, Theme, env, original, frame
+local Trade, Inv, Slot, env, original, frame
 local sides = {}
 local notice, noticeAt, cover, amount = nil, 0, nil, nil
 
@@ -94,66 +87,34 @@ end
 
 local function makeRow(side, item)
 	local d = Inv.GetItemData(item)
-	local color = Theme.rarityColors[d.rarity] or TEXT
-	if d.rarity == 'Burst' then
-		color = Theme.rarityBorderColors.Burst -- its own colour is almost black
-	end
-	local f = new('Frame', nil, {
-		Name = 'SB2Row', Size = UDim2.new(1, -6, 0, ROW), BackgroundColor3 = CARD, BackgroundTransparency = 0.15, BorderSizePixel = 0,
-		ZIndex = 4,
-	})
-	new('UICorner', f, { CornerRadius = UDim.new(0, 6) })
-	local stroke = new('UIStroke', f, { Color = LINE, Thickness = 1 })
-	local slot = side.template.ItemSlot:Clone()
-	slot.SizeConstraint = Enum.SizeConstraint.RelativeXY
-	slot.AnchorPoint = Vector2.new(0, 0.5)
-	slot.Position = UDim2.new(0, 6, 0.5, 0)
-	slot.Size = UDim2.fromOffset(ROW - 12, ROW - 12)
-	Slot.Set(slot, d)
-	for _, n in ipairs({ 'Level', 'Count', 'BoxShadow', 'IconBackground' }) do
-		local o = slot:FindFirstChild(n)
+	local f = side.template:Clone() -- the game's own row
+	f.Name, f.Visible = 'SB2Row', true
+	f.SizeConstraint = Enum.SizeConstraint.RelativeXY
+	f.Size = UDim2.new(1, 0, 0, ROW)
+	Slot.Set(f.ItemSlot, d)
+	for _, n in ipairs({ 'Level', 'Count', 'IconBackground' }) do
+		local o = f.ItemSlot:FindFirstChild(n)
 		if o then
 			o.Visible = false
 		end
 	end
-	slot.ZIndex += 5
-	for _, o in ipairs(slot:GetDescendants()) do
-		if o:IsA('GuiObject') then
-			o.ZIndex += 5
+	for _, n in ipairs({ 'Damage', 'CritChance' }) do
+		if f:FindFirstChild(n) then
+			f[n].Visible = false
 		end
 	end
-	slot.Parent = f
-	local x = ROW + 2
-	new('TextLabel', f, {
-		Name = 'ItemName', Position = UDim2.fromOffset(x, 5), Size = UDim2.new(1, -x - 28, 0, 32), BackgroundTransparency = 1,
-		Text = d.name, TextColor3 = TEXT, FontFace = BOLD, TextSize = 13, TextWrapped = true, ZIndex = 5,
-		TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Left,
-	})
-	new('TextLabel', f, {
-		Name = 'Rarity', Position = UDim2.new(0, x, 1, -21), Size = UDim2.new(1, -x - 44, 0, 14), BackgroundTransparency = 1,
-		Text = d.skin and 'Aura: ' .. d.skin.Name or ('%s%s'):format(d.rarity or '', (d.level or 0) > 0 and '  Lv. ' .. d.level or ''),
-		TextColor3 = d.skin and TITLE or color, FontFace = FONT, TextSize = 12, ZIndex = 5,
-		TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Left,
-	})
+	f.ItemName.Text = d.name
+	f.Rarity.Text = d.skin and 'Aura: ' .. d.skin.Name or ('%s%s'):format(d.rarity or '', (d.level or 0) > 0 and '  Lv. ' .. d.level or '')
+	local stroke = new('UIStroke', f, { Color = GOLD, Thickness = 2, Transparency = 1 })
 	local many = new('TextLabel', f, {
-		Name = 'Many', AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -8, 1, -6), Size = UDim2.fromOffset(40, 16),
-		BackgroundTransparency = 1, Text = '', TextColor3 = GOLD, FontFace = BOLD, TextSize = 14, ZIndex = 5,
+		Name = 'Many', AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -8, 1, -8), Size = UDim2.fromOffset(44, 18),
+		BackgroundTransparency = 1, Text = '', TextColor3 = GOLD, FontFace = SB2_FONT, TextSize = 18, ZIndex = 5,
 		TextXAlignment = Enum.TextXAlignment.Right,
 	})
 	local row = { frame = f, stroke = stroke, many = many, name = d.name, n = 0, items = {} }
+	local b = f.Cancel
+	b.Visible = side.mine
 	if side.mine then
-		local b = new('TextButton', f, {
-			Name = 'Cancel', AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -5, 0, 5), Size = UDim2.fromOffset(20, 20),
-			BackgroundColor3 = LINE, BackgroundTransparency = 0.4, BorderSizePixel = 0, Text = 'X', TextColor3 = MUTED, FontFace = BOLD,
-			TextSize = 11, AutoButtonColor = false, ZIndex = 10,
-		})
-		new('UICorner', b, { CornerRadius = UDim.new(0, 5) })
-		b.MouseEnter:Connect(function()
-			b.BackgroundColor3, b.TextColor3 = RED, TEXT
-		end)
-		b.MouseLeave:Connect(function()
-			b.BackgroundColor3, b.TextColor3 = LINE, MUTED
-		end)
 		b.MouseButton1Click:Connect(function()
 			local q = G.SB2TradeQueue
 			if queue() then
@@ -173,13 +134,45 @@ local function makeRow(side, item)
 end
 
 local function flash(row, color)
-	row.stroke.Color, row.stroke.Thickness = color, 2
-	TS:Create(row.stroke, TweenInfo.new(1.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Color = LINE, Thickness = 1 }):Play()
+	row.stroke.Color, row.stroke.Transparency = color, 0
+	TS:Create(row.stroke, TweenInfo.new(1.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Transparency = 1 }):Play()
 end
 
+-- The game ignores Accept for 5 seconds after a click (Confirm: 2), even when the trade changed in between and the
+-- button is back. This clears that, so a click on a button you can see always counts. It never clicks for you.
+local function unlock(name)
+	for _, c in ipairs(type(getconnections) == 'function' and getconnections(frame[name].MouseButton1Down) or {}) do
+		local ok, f = pcall(function()
+			return c.Function
+		end)
+		if ok and type(f) == 'function' and debug.info(f, 's'):find('Services.UI.Trade', 1, true) then
+			pcall(debug.setupvalue, f, 2, false)
+		end
+	end
+end
+local clicked -- { 'Confirm' or 'Accept', when }: you clicked it, the server has not answered yet
+local function mine(t)
+	return t.Requester == LP and 'Requester' or 'Partner', t.Requester == LP and 'Partner' or 'Requester'
+end
+
+local stopSeen
 local function footer()
 	if not notice then
 		return
+	end
+	local t, status = current(), nil
+	if t then
+		local me, them = mine(t)
+		if clicked and t[me .. clicked[1] .. 'ed'] then
+			clicked = nil
+		end
+		if clicked then
+			status = clicked[1] == 'Accept' and 'Accepting...' or 'Confirming...'
+		elseif t[me .. 'Accepted'] or t[me .. 'Confirmed'] and not t[them .. 'Confirmed'] then
+			status = 'Waiting for them'
+		elseif not frame.Confirm.Visible and not frame.Accept.Visible then
+			status = 'Nothing offered yet'
+		end
 	end
 	local q = queue()
 	local waiting = q and q.waiting or 0
@@ -187,12 +180,18 @@ local function footer()
 		notice.Text, notice.TextColor3 = S.warning, RED
 	elseif q and q.stopped and os.clock() - q.stopped < 6 then
 		notice.Text, notice.TextColor3 = 'The game is not answering, try again', RED
+		if stopSeen ~= q.stopped then -- take the words away again
+			stopSeen = q.stopped
+			task.delay(6.1, footer)
+		end
 	else
 		notice.Text = ''
 	end
+	frame.Title.TextTransparency = notice.Text ~= '' and 1 or 0 -- warnings show in its place
 	-- no confirming a half finished offer
-	cover.Visible = waiting > 0 and (frame.Confirm.Visible or frame.Accept.Visible)
-	cover.Text = waiting .. ' to go...'
+	local toGo = waiting > 0 and (frame.Confirm.Visible or frame.Accept.Visible)
+	cover.Visible = toGo or status ~= nil
+	cover.Text = toGo and waiting .. ' to go...' or status or ''
 end
 
 local function drawSide(side, items, coins, fresh)
@@ -270,14 +269,14 @@ local function drawSide(side, items, coins, fresh)
 		if row.n ~= n then
 			row.many.Text = n > 1 and 'x' .. n or ''
 			if not fresh then
-				flash(row, n > row.n and GREEN or RED)
+				flash(row, n > row.n and GOLD or RED)
 			end
 			row.n = n
 		end
 		local coming = gr.coming or 0
 		if row.coming ~= coming then
 			row.coming = coming
-			row.many.TextColor3 = coming > 0 and MUTED or GOLD -- grey until all of them have arrived
+			row.many.TextColor3 = coming > 0 and SB2_TEXT or GOLD -- white until all of them have arrived
 		end
 		row.frame.LayoutOrder = -gr.last
 		if row.frame.Parent ~= side.list then
@@ -306,11 +305,62 @@ end
 local function chip(side, confirmed, accepted)
 	local text = accepted and 'Accepted' or confirmed and 'Confirmed' or 'Choosing'
 	side.chip.Text = text
-	side.chip.TextColor3 = accepted and rgb(8, 45, 34) or confirmed and rgb(43, 31, 5) or MUTED
-	side.chip.BackgroundColor3 = accepted and GREEN or confirmed and GOLD or LINE
+	side.chip.TextColor3 = (accepted or confirmed) and rgb(0, 0, 0) or SB2_TEXT
+	side.chip.BackgroundColor3 = accepted and SB2_ACCEPT or confirmed and SB2_CONFIRM or rgb(0, 0, 0)
 end
 
 local shownTrade
+local function onClick(name)
+	return function()
+		local q, t = queue(), current()
+		if not t or (q and q.waiting or 0) > 0 then
+			return
+		end
+		local my = { name, os.clock() }
+		clicked = my
+		footer()
+		task.delay(3, function() -- no answer: give the button back instead of leaving nothing to click
+			if clicked ~= my or not frame then
+				return
+			end
+			clicked = nil
+			local now = current()
+			if now and now.TradeUID == t.TradeUID and frame.Parent.Visible then
+				local me, them = mine(now)
+				unlock(name)
+				if name == 'Accept' and now[me .. 'Confirmed'] and now[them .. 'Confirmed'] and not now[me .. 'Accepted'] then
+					frame.Accept.Visible = true
+				end
+				S.warning, noticeAt = 'No answer, click ' .. name .. ' again', os.clock()
+				task.delay(8.1, footer)
+			end
+			footer()
+		end)
+	end
+end
+
+-- keep the window above the skill bar
+local base
+local function lift()
+	if not base or not frame then
+		return
+	end
+	local ui = frame.Parent
+	local pui = ui.Parent
+	local bar = pui:FindFirstChild('HotkeyBar')
+	local skills = bar and bar:FindFirstChild('Skills')
+	local up = 0
+	if skills and skills.AbsoluteSize.Y > 0 then
+		local top = pui.AbsolutePosition.Y + base.Y.Scale * pui.AbsoluteSize.Y + base.Y.Offset - ui.AnchorPoint.Y * ui.AbsoluteSize.Y
+		local bottom = top + ui.AbsoluteSize.Y
+		up = math.clamp(bottom - (skills.AbsolutePosition.Y - 36), 0, math.max(0, top - 8))
+	end
+	local pos = base - UDim2.fromOffset(0, math.ceil(up))
+	if ui:GetAttribute('Position') ~= pos then
+		ui:SetAttribute('Position', pos) -- the game slides the window to here when it opens
+		ui.Position = pos
+	end
+end
 local function draw()
 	local t = current()
 	if not t then
@@ -319,7 +369,12 @@ local function draw()
 	local fresh = shownTrade ~= t.TradeUID
 	shownTrade = t.TradeUID
 	if fresh then
-		S.warning = nil
+		S.warning, clicked = nil, nil
+	end
+	for _, name in ipairs({ 'Confirm', 'Accept' }) do
+		if frame[name].Visible and not (clicked and clicked[1] == name) then
+			unlock(name)
+		end
 	end
 	local iAsked = t.Requester == LP
 	local me, them = iAsked and 'Requester' or 'Partner', iAsked and 'Partner' or 'Requester'
@@ -352,8 +407,8 @@ end
 local function velBox(vel)
 	local theirs = vel.TextBox
 	local box = add('TextBox', vel, {
-		Position = theirs.Position, Size = theirs.Size, BackgroundTransparency = 1, Text = theirs.Text, TextColor3 = TEXT, FontFace = BOLD,
-		TextSize = 13, ClearTextOnFocus = true, ZIndex = 12, TextXAlignment = theirs.TextXAlignment,
+		Position = theirs.Position, Size = theirs.Size, BackgroundTransparency = 1, Text = theirs.Text, TextColor3 = TEXT, FontFace = SB2_FONT,
+		TextSize = 14, ClearTextOnFocus = true, ZIndex = 12, TextXAlignment = theirs.TextXAlignment,
 	})
 	set(theirs, { TextTransparency = 1, TextEditable = false })
 	local function show()
@@ -374,51 +429,17 @@ local function velBox(vel)
 	end)
 end
 
-local LINES = {
-	Bottom = true, Top = true, FadeLeft = true, FadeRight = true, UnderLine = true, NameLine = true, TitleFade = true, NameFade = true,
-	BottomFade = true,
-}
-local function button(b, color, text)
-	set(b, {
-		BackgroundColor3 = color, TextColor3 = text, FontFace = BOLD, TextScaled = false, TextSize = 13, BorderSizePixel = 0,
-		Size = UDim2.new(b.Size.X.Scale, b.Size.X.Offset, 0, 24), Position = b.Position + UDim2.fromOffset(b.Position.X.Offset == 0 and 7 or 6, -4),
-	})
-	hide(b, { Shadow = true, Bar = true })
-	add('UICorner', b, { CornerRadius = UDim.new(0, 5) })
-end
-
 local function style(ui)
 	local inv = ui.TradeInventory
 	frame = ui.TradeFrame
-	hide(inv, LINES)
-	hide(frame, LINES)
-	for _, panel in ipairs({ inv.TabFrames, frame }) do
-		set(panel, { BackgroundColor3 = BACK, BackgroundTransparency = 0.06 })
-		add('UICorner', panel, { CornerRadius = UDim.new(0, 8) })
-		add('UIStroke', panel, { Color = LINE, Thickness = 1 })
-	end
-	-- your items: five to a row
-	local gl = inv.TabFrames.InventoryFrame.Inventory.List.UIGridLayout
-	set(gl, { CellPadding = UDim2.fromScale(0.014, 0.0126), CellSize = UDim2.fromScale(0.187, 0.1683) })
-	local short = { ['1HSword'] = '1H', ['2HSword'] = '2H' }
-	for _, b in ipairs(inv.ItemSorting.Buttons:GetChildren()) do
-		if b:IsA('TextButton') then
-			set(b, { FontFace = BOLD, TextScaled = false, TextSize = 12, TextColor3 = TEXT, BackgroundTransparency = 0.15, Text = short[b.Name] or b.Text })
-			add('UICorner', b, { CornerRadius = UDim.new(0, 5) })
-		end
-	end
 	local search = inv.ItemSorting.SearchFrame
-	set(search, { BackgroundColor3 = CARD, BackgroundTransparency = 0.15 })
-	set(search.SearchBox, { FontFace = FONT, TextSize = 14 })
-	set(search.Clear, { FontFace = BOLD, TextColor3 = MUTED })
-	hide(search.ImageLabel, { ImageLabel = true })
 	set(search.SearchBox, { Size = search.SearchBox.Size - UDim2.fromOffset(98, 0) })
 	amount = add('TextBox', search, {
-		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -40, 0.5, 0), Size = UDim2.fromOffset(92, 25), BackgroundColor3 = LINE,
-		BackgroundTransparency = 0.3, BorderSizePixel = 0, Text = '', PlaceholderText = 'How many', PlaceholderColor3 = MUTED,
-		TextColor3 = TITLE, FontFace = BOLD, TextSize = 12, ClearTextOnFocus = true, ZIndex = 3,
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -40, 0.5, 0), Size = UDim2.fromOffset(92, 25), BackgroundColor3 = rgb(0, 0, 0),
+		BackgroundTransparency = 0.4, BorderSizePixel = 0, Text = '', PlaceholderText = 'How many', PlaceholderColor3 = SB2_TEXT,
+		TextColor3 = GOLD, FontFace = SB2_FONT, TextSize = 14, ClearTextOnFocus = true, ZIndex = 3,
 	})
-	add('UICorner', amount, { CornerRadius = UDim.new(0, 5) })
+	add('UICorner', amount, { CornerRadius = UDim.new(0.15, 0) })
 	local box = amount
 	conns[#conns + 1] = box:GetPropertyChangedSignal('Text'):Connect(function()
 		local digits = box.Text:gsub('%D', ''):sub(1, 3)
@@ -431,71 +452,51 @@ local function style(ui)
 	end)
 
 	-- the two offers
-	set(frame.Title, { FontFace = BOLD, TextColor3 = TITLE, TextSize = 15, Position = UDim2.new(0.25, 0, 0, 5) })
-	set(frame.Middle, { BackgroundColor3 = LINE, Size = UDim2.new(0, 1, 1, -36), Position = UDim2.new(0.5, 0, 0, 30) })
 	local template = PG.CardinalUI.PlayerUI.Templates.TradeTemplate
 	for i, side in ipairs({ frame.YourFrame, frame.PartnerFrame }) do
 		local s = { mine = i == 1, list = side.List, rows = {}, template = template }
 		sides[i] = s
 		local name = side[i == 1 and 'YourName' or 'PartnerName']
-		set(name, {
-			AnchorPoint = Vector2.zero, Position = UDim2.new(0, 10, 0, -25), Size = UDim2.new(1, -90, 0, 20), FontFace = BOLD, TextColor3 = TEXT,
-			TextScaled = false, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-		})
+		set(name, { Size = UDim2.new(1, -84, 0, 20) }) -- room for the tag
 		if s.mine then
 			set(name, { TextTransparency = 1 })
 			s.title = add('TextLabel', side, {
-				Position = name.Position, Size = name.Size, BackgroundTransparency = 1, Text = 'Your Offer', TextColor3 = TEXT, FontFace = BOLD,
-				TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 5,
+				Position = name.Position, Size = name.Size, BackgroundTransparency = 1, Text = 'Your Offer', TextColor3 = TEXT, FontFace = SB2_FONT,
+				TextSize = 18, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 5,
 			})
 		end
-		s.chip = add('TextLabel', side, {
-			AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, -24), Size = UDim2.fromOffset(68, 18), BackgroundColor3 = LINE,
-			BorderSizePixel = 0, Text = 'Choosing', TextColor3 = MUTED, FontFace = BOLD, TextSize = 11, ZIndex = 5,
+		s.chip = add('TextLabel', side, { -- on the side of the middle line
+			AnchorPoint = Vector2.new(s.mine and 1 or 0, 0), Position = UDim2.new(s.mine and 1 or 0, s.mine and -7 or 8, 0, -24), Size = UDim2.fromOffset(70, 18),
+			BorderSizePixel = 0, Text = 'Choosing', TextColor3 = SB2_TEXT, BackgroundColor3 = rgb(0, 0, 0), FontFace = SB2_FONT, TextSize = 13, ZIndex = 5,
 		})
-		add('UICorner', s.chip, { CornerRadius = UDim.new(0, 5) })
-		set(side.List, { ScrollBarImageColor3 = LINE })
-		set(side.List.UIListLayout, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, SPACE), HorizontalAlignment = Enum.HorizontalAlignment.Center })
-		add('UIPadding', side.List, { PaddingTop = UDim.new(0, 2) })
+		add('UICorner', s.chip, { CornerRadius = UDim.new(0.2, 0) })
+		set(side.List.UIListLayout, { SortOrder = Enum.SortOrder.LayoutOrder })
 		local vel = side.Currency
-		set(vel, { FontFace = BOLD, TextSize = 13, TextColor3 = GOLD, Position = vel.Position + UDim2.fromOffset(i == 1 and 14 or 9, 0) })
-		set(vel.TextBox, { FontFace = BOLD, TextSize = 13, BackgroundColor3 = CARD, BackgroundTransparency = 0.15 })
-		add('UICorner', vel.TextBox, { CornerRadius = UDim.new(0, 4) })
 		if i == 1 then
 			velBox(vel)
 		end
-		local tax = vel.TextBox:FindFirstChild('Tax')
-		if tax then
-			set(tax, { FontFace = FONT, TextColor3 = MUTED, TextSize = 11, BackgroundTransparency = 1 })
-			hide(tax, { Edge = true })
-		end
 	end
-	button(frame.Confirm, GOLD, rgb(43, 31, 5))
-	button(frame.Accept, GREEN, rgb(8, 45, 34))
-	button(frame.Cancel, rgb(150, 48, 48), TEXT)
 	notice = add('TextLabel', frame, {
-		Position = UDim2.new(0.5, 8, 1, -28), Size = UDim2.new(0.5, -16, 0, 24), BackgroundTransparency = 1, Text = '', TextColor3 = MUTED,
-		FontFace = BOLD, TextSize = 12, ZIndex = 7, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.new(0, 10, 0, 2), Size = UDim2.new(1, -20, 0, 20), BackgroundTransparency = 1, Text = '', TextColor3 = RED,
+		FontFace = SB2_FONT, TextSize = 18, ZIndex = 7, TextTruncate = Enum.TextTruncate.AtEnd,
 	})
 	cover = add('TextButton', frame, { -- lies over Confirm / Accept while items are on their way
-		Position = frame.Confirm.Position, Size = frame.Confirm.Size, BackgroundColor3 = LINE, BorderSizePixel = 0, AutoButtonColor = false,
-		Text = '', TextColor3 = MUTED, FontFace = BOLD, TextSize = 12, ZIndex = 20, Visible = false, Active = true,
+		Position = frame.Confirm.Position, Size = frame.Confirm.Size, BackgroundColor3 = rgb(0, 0, 0), BorderSizePixel = 0, AutoButtonColor = false,
+		Text = '', TextColor3 = SB2_TEXT, FontFace = SB2_FONT, TextSize = 14, ZIndex = 20, Visible = false, Active = true,
 	})
-	add('UICorner', cover, { CornerRadius = UDim.new(0, 5) })
+	add('UICorner', cover, { CornerRadius = UDim.new(0.2, 0) })
 
-	-- "... wants to trade with you"
-	local ask = ui.Parent.HUD:FindFirstChild('TradeRequest')
-	if ask then
-		hide(ask, LINES)
-		set(ask, { BackgroundColor3 = BACK, BackgroundTransparency = 0.06 })
-		add('UICorner', ask, { CornerRadius = UDim.new(0, 6) })
-		add('UIStroke', ask, { Color = LINE, Thickness = 1 })
-		set(ask.PlayerText, { FontFace = BOLD, TextSize = 13 })
-		for name, c in pairs({ Accept = { GREEN, rgb(8, 45, 34) }, Decline = { rgb(150, 48, 48), TEXT } }) do
-			set(ask[name], { BackgroundColor3 = c[1], TextColor3 = c[2], FontFace = BOLD, TextSize = 12 })
-			add('UICorner', ask[name], { CornerRadius = UDim.new(0, 5) })
-		end
+	for _, name in ipairs({ 'Confirm', 'Accept' }) do
+		conns[#conns + 1] = frame[name].MouseButton1Down:Connect(onClick(name))
 	end
+	base = ui:GetAttribute('Position') or ui.Position
+	local bar = ui.Parent:FindFirstChild('HotkeyBar')
+	local skills = bar and bar:FindFirstChild('Skills')
+	if skills then
+		conns[#conns + 1] = skills:GetPropertyChangedSignal('AbsolutePosition'):Connect(lift)
+	end
+	conns[#conns + 1] = ui:GetPropertyChangedSignal('AbsoluteSize'):Connect(lift)
+	lift()
 end
 
 local function undo()
@@ -505,6 +506,11 @@ local function undo()
 	for _, c in ipairs(conns) do
 		c:Disconnect()
 	end
+	if base and frame then
+		frame.Parent:SetAttribute('Position', base)
+		frame.Parent.Position = base
+	end
+	base, clicked = nil, nil
 	for _, side in ipairs(sides) do
 		for _, row in pairs(side.rows) do
 			row.frame:Destroy()
@@ -563,7 +569,7 @@ function S.set(want)
 			end
 		until ui and ui.Enabled
 		local home = RS.CardinalClient.MainModule.Services.UI
-		Trade, Inv, Slot, Theme = require(home.Trade), require(home.Inventory), require(home.ItemSlot), require(home.Theme)
+		Trade, Inv, Slot = require(home.Trade), require(home.Inventory), require(home.ItemSlot)
 		env = getfenv(Trade.OnTradeChanged)
 		G.SB2TradeListOrig = G.SB2TradeListOrig or env.buildTradeList
 		original = G.SB2TradeListOrig
