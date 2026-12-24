@@ -1,5 +1,5 @@
 {
-    "version":  "1.0.90",
+    "version":  "1.0.91",
     "message":  "Auto swing works again: a game update had broken it.",
     "files":  [
                   "PlayerTools/AntiFling.lua",
@@ -142,5 +142,5 @@
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
               ],
-    "build":  "20261224073447"
+    "build":  "20261224080000"
 }
