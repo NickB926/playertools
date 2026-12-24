@@ -66,6 +66,9 @@ end
 
 -- Same skip rules as the kill aura (TerrorRules: masks first, no Terror while marked).
 local function skipByHook(mob)
+	if g.SB2SkipRifts == true and mob.Name == 'Rift' then -- Farm > Wave Defense > Leave rifts alone
+		return true
+	end
 	local hook = g.SB2MobSkipHook
 	if type(hook) ~= 'function' then
 		return false

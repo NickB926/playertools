@@ -3085,7 +3085,7 @@ return function(env)
 		setCustomStatus('Deleted: ' .. pick)
 	end)
 
-	task.defer(function()
+	task.delay(0.6, function() -- not in the same frame as the rest of the start
 		refreshPlayers()
 		refreshTitles()
 		local store = loadStore()

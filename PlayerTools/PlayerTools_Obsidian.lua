@@ -11751,7 +11751,9 @@ local ok, err = pcall(function()
 		end
 
 		local getMobRoot = function(mob)
-			if not mob or not mob.Parent then
+			-- Models only. Some floors keep plain folders in workspace.Mobs ("Chest" on floor 4): that one
+			-- counted as a chest, folders have no PrimaryPart, and the error stopped killaura on every pass.
+			if not mob or not mob.Parent or not mob:IsA('Model') then
 				return nil
 			end
 			local root = mob:FindFirstChild('HumanoidRootPart')
@@ -11819,6 +11821,10 @@ local ok, err = pcall(function()
 				return true
 			end
 			if string.find(name, 'gorilla berserker', 1, true) then
+				return true
+			end
+			-- Farm > Wave Defense > Leave rifts alone
+			if name == 'rift' and getgenv().SB2SkipRifts == true then
 				return true
 			end
 			-- Live per-mob skip rules from other modules (e.g. SpookyFloat's Terror rules).
@@ -15089,6 +15095,15 @@ local ok, err = pcall(function()
 			end
 			return false, 'WaveKillTarget.lua not found or failed to load'
 		end
+		WdBox:AddToggle('SkipRifts', {
+			Text = 'Leave rifts alone',
+			Default = false,
+			Tooltip = 'Killaura does not hit the rifts, and auto dodge does not teleport into them (you stay in the middle). The wave only ends once someone else breaks them.',
+		}):OnChanged(function(value)
+			getgenv().SB2SkipRifts = value == true
+		end)
+		getgenv().SB2SkipRifts = isToggleOn('SkipRifts') == true
+
 		if not tryLoadWaveKillTargetModule() then
 			pcall(function()
 				WdBox:AddLabel(
@@ -30687,18 +30702,29 @@ local ok, err = pcall(function()
 					return n
 				end
 				local function listUnboxables()
-					local i, seen, out = inv(), {}, {}
+					-- One pass over the inventory. (It used to count each kind with its own pass and look
+					-- every item up again: 0.4 s frozen at start with 22,700 items.)
+					local i, counts, out = inv(), {}, {}
 					if not i then return out end
 					for _, c in ipairs(i:GetChildren()) do
-						if not seen[c.Name] and isUnboxable(c.Name) then
-							seen[c.Name] = true
-							out[#out + 1] = c.Name
+						local name = c.Name
+						local n = counts[name]
+						if n == nil then
+							n = isUnboxable(name) and 0 or false
+							counts[name] = n
+							if n then
+								out[#out + 1] = name
+							end
+						end
+						if n then
+							local cv = c:FindFirstChild('Count')
+							counts[name] = n + (cv and tonumber(cv.Value) or 1)
 						end
 					end
 					table.sort(out)
 					local vals = {}
 					for _, n in ipairs(out) do
-						vals[#vals + 1] = ('%s (%d)'):format(n, countOf(n))
+						vals[#vals + 1] = ('%s (%d)'):format(n, counts[n])
 					end
 					return vals
 				end
@@ -30887,14 +30913,24 @@ local ok, err = pcall(function()
 			return database and database:FindFirstChild('Items')
 		end
 
+		-- Same answer for every copy of an item, so look each name up once.
+		local rarityTypeCache = {}
 		local function getItemRarityAndType(item)
+			local name = item.Name
+			local hit = rarityTypeCache[name]
+			if hit then
+				return hit[1], hit[2]
+			end
 			local itemsDb = getItemsDatabase()
-			local db = itemsDb and itemsDb:FindFirstChild(item.Name)
+			local db = itemsDb and itemsDb:FindFirstChild(name)
 			if not db then
 				return nil, nil
 			end
 			local rarity = db:FindFirstChild('Rarity') and db.Rarity.Value or nil
 			local typ = db:FindFirstChild('Type') and db.Type.Value or nil
+			if rarity ~= nil and typ ~= nil then
+				rarityTypeCache[name] = { rarity, typ }
+			end
 			return rarity, typ
 		end
 
@@ -31016,14 +31052,20 @@ local ok, err = pcall(function()
 		local upgradeLabels = {}
 		local upgradeSearchToken = 0
 
-		local function refreshUpgradeNameList(query, silent)
-			table.clear(upgradeLabelMap)
-			table.clear(upgradeLabels)
+		local function refreshUpgradeNameList(query, silent, token) -- token: build it in small slices (used at start)
 			query = string.lower(tostring(query or ''):gsub('^%s+', ''):gsub('%s+$', ''))
 			local inv = getInventoryFolder()
 			local best = {} -- name -> { rarity, upgrade, maxUp }
 			if inv then
+				local sliceAt = os.clock()
 				for _, item in ipairs(inv:GetChildren()) do
+					if token and os.clock() - sliceAt > 0.003 then
+						task.wait()
+						if token ~= upgradeSearchToken then
+							return -- a search or refresh ran meanwhile
+						end
+						sliceAt = os.clock()
+					end
 					if query == '' or string.find(string.lower(item.Name), query, 1, true) then
 						local okUp, rarity, upgrade, maxUp = canUpgradeItem(item)
 						if okUp then
@@ -31039,6 +31081,11 @@ local ok, err = pcall(function()
 					end
 				end
 			end
+			if token == nil then
+				upgradeSearchToken += 1 -- stop a sliced build that is still running
+			end
+			table.clear(upgradeLabelMap)
+			table.clear(upgradeLabels)
 			local names = {}
 			for name in pairs(best) do
 				names[#names + 1] = name
@@ -31123,7 +31170,7 @@ local ok, err = pcall(function()
 				local token = upgradeSearchToken
 				task.delay(0.12, function()
 					if token == upgradeSearchToken then
-						refreshUpgradeNameList(value, true)
+						refreshUpgradeNameList(value, true, token)
 					end
 				end)
 			end,
@@ -31160,8 +31207,9 @@ local ok, err = pcall(function()
 			refreshUpgradeNameList(getUpgradeItemQuery(), false)
 		end)
 
-		task.defer(function()
-			refreshUpgradeNameList('', true)
+		-- Not needed in the first seconds: with 22,700 items these two lists froze the start for 0.8 s.
+		task.delay(4, function()
+			refreshUpgradeNameList('', true, upgradeSearchToken)
 		end)
 
 		local remoteUpgradeBusy = false
@@ -31750,15 +31798,21 @@ local ok, err = pcall(function()
 			return out
 		end
 
-		local function refreshDismantleNameList(query, silent)
-			table.clear(dismantleLabelMap)
-			table.clear(dismantleLabels)
+		local function refreshDismantleNameList(query, silent, token) -- token: build it in small slices (used at start)
 			query = string.lower(tostring(query or ''):gsub('^%s+', ''):gsub('%s+$', ''))
 			local inv = getInventoryFolder()
 			local equipped = equippedIdSet()
 			local counts = {}
 			if inv then
+				local sliceAt = os.clock()
 				for _, item in ipairs(inv:GetChildren()) do
+					if token and os.clock() - sliceAt > 0.003 then
+						task.wait()
+						if token ~= dismantleSearchToken then
+							return -- a search or refresh ran meanwhile
+						end
+						sliceAt = os.clock()
+					end
 					local ok, rarity, typ = canDismantleItem(item, equipped)
 					if ok then
 						if query == '' or string.find(string.lower(item.Name), query, 1, true) then
@@ -31772,6 +31826,11 @@ local ok, err = pcall(function()
 					end
 				end
 			end
+			if token == nil then
+				dismantleSearchToken += 1 -- stop a sliced build that is still running
+			end
+			table.clear(dismantleLabelMap)
+			table.clear(dismantleLabels)
 			local names = {}
 			for name in pairs(counts) do
 				names[#names + 1] = name
@@ -31829,7 +31888,7 @@ local ok, err = pcall(function()
 				local token = dismantleSearchToken
 				task.delay(0.12, function()
 					if token == dismantleSearchToken then
-						refreshDismantleNameList(value, true)
+						refreshDismantleNameList(value, true, token)
 					end
 				end)
 			end,
@@ -32004,8 +32063,9 @@ local ok, err = pcall(function()
 			end)
 		end)
 
-		task.defer(function()
-			refreshDismantleNameList('', true)
+		-- Not needed in the first seconds: with 22,700 items these two lists froze the start for 0.8 s.
+		task.delay(4, function()
+			refreshDismantleNameList('', true, dismantleSearchToken)
 		end)
 
 		-- Item editor (PlayerTools/ItemEditor.lua): visual-only name / rarity / level / stats
@@ -32910,7 +32970,7 @@ local ok, err = pcall(function()
 				Library:Notify('Missing PlayerTools/ClearVelChat.lua', 5)
 			end
 		end
-		task.defer(function()
+		task.delay(1.3, function() -- not in the same frame as the rest of the start
 			if fileOn() then
 				apply(true)
 			end
@@ -32980,7 +33040,7 @@ local ok, err = pcall(function()
 				Library:Notify('Missing PlayerTools/BossFxLite.lua', 5)
 			end
 		end
-		task.defer(function()
+		task.delay(1, function() -- not in the same frame as the rest of the start
 			if fileOn() then
 				apply(true)
 			end

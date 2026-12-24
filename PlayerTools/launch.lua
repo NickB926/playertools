@@ -185,4 +185,23 @@ do
 	end
 end
 warn('[PlayerTools] launching Ataraxia')
-return run(appPath)
+-- Reading and compiling the big script is one job, running it is another: a frame in between, so the
+-- game does not stand still for both at once. The loading flag stops a second copy from starting.
+do
+	local g = getgenv()
+	g.SB2PlayerToolsLoading = true
+	g.SB2PlayerToolsLoadingSince = os.clock()
+	local fn, err = compile(readfile(appPath), appPath)
+	if not fn then
+		g.SB2PlayerToolsLoading = false
+		error('[PlayerTools] compile failed (' .. appPath .. '): ' .. tostring(err))
+	end
+	-- (the unload flag may still be set from an earlier Unload: only one set during this frame counts)
+	local before = g.SB2PlayerToolsManualUnload
+	task.wait()
+	if g.SB2PlayerToolsManualUnload and not before then
+		g.SB2PlayerToolsLoading = false
+		return
+	end
+	return fn()
+end

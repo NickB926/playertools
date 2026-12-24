@@ -6308,6 +6308,12 @@ return function(env)
 				getgenv().SB2RiftStand = nil
 				return false
 			end
+			-- "Leave rifts alone" is on: no trips to the portals, stay in the middle.
+			if getgenv().SB2SkipRifts == true then
+				getgenv().SB2RiftCycleIdx = nil
+				getgenv().SB2RiftStand = nil
+				return false
+			end
 			if getgenv().SB2DodgeRiftStand ~= false then
 				local ok, busy = pcall(M.riftStand, hrp, now)
 				if ok and busy then
@@ -7718,7 +7724,7 @@ return function(env)
 				local mobs = workspace:FindFirstChild('Mobs')
 				local list = {}
 				for _, m in ipairs(mobs and mobs:GetChildren() or {}) do
-					if m:GetAttribute('Died') ~= true then
+					if m:IsA('Model') and m:GetAttribute('Died') ~= true then
 						local p = m.PrimaryPart or m:FindFirstChild('HumanoidRootPart')
 						if p then
 							list[#list + 1] = { name = m.Name, d = (p.Position - pos).Magnitude }
