@@ -2,6 +2,8 @@
 	BetweenModTools.lua — the "Players" tab of AutoBetween.lua (Pyrixl).
 	  • Spectate / Spectate (stream) / Inventory: same behaviour as PlayerTools.
 	  • Join user: sends the mod command JoinUser;<name>.
+	  • Load profile: sends CreateProfile;<name>, which loads the profile of someone who is not in
+	    this server, then shows their inventory.
 	  • Check ban time: turns the name into a user id and sends GetBanTimeLeft;<id>. The game
 	    answers in chat; the answer is copied into the menu.
 	  • Ban: sends TotalBanByName;<name>;10y;exploiting after a second confirming click.
@@ -291,8 +293,13 @@ return function(ctx)
 	local invName
 	local function profileOf(name)
 		local folder = ctx.ReplicatedStorage:FindFirstChild('Profiles')
-		local profile = folder and folder:FindFirstChild(name)
-		return profile and profile:FindFirstChild('Inventory') and profile or nil
+		local low = string.lower(name)
+		for _, profile in ipairs(folder and folder:GetChildren() or {}) do
+			if string.lower(profile.Name) == low and profile:FindFirstChild('Inventory') then
+				return profile
+			end
+		end
+		return nil
 	end
 	local function pointInventoryAt(profile)
 		if not profile then
@@ -322,12 +329,12 @@ return function(ctx)
 	local function startInventory()
 		local want = rawTarget()
 		local plr = want ~= '' and findPlayer(want) or nil
-		local profile = plr and plr ~= LocalPlayer and profileOf(plr.Name)
+		local profile = want ~= '' and plr ~= LocalPlayer and string.lower(want) ~= string.lower(LocalPlayer.Name) and profileOf(want)
 		if not profile then
-			notify(want == '' and 'Pick a player first' or ('No inventory for ' .. want .. ' (they have to be in this server)'))
+			notify(want == '' and 'Pick a player first' or ('No inventory for ' .. want .. ' (if they are not in this server, press Load profile first)'))
 		elseif pointInventoryAt(profile) then
-			invName = plr.Name
-			notify('Open (or reopen) your inventory in-game to see ' .. plr.Name .. "'s items")
+			invName = profile.Name
+			notify('Open (or reopen) your inventory in-game to see ' .. profile.Name .. "'s items")
 			return
 		else
 			notify("Inventory viewing isn't ready yet, try again in a few seconds")
@@ -374,6 +381,100 @@ return function(ctx)
 		local ok, err = runCommand('JoinUser;' .. name)
 		notify(ok and ('Sent JoinUser;' .. name) or ('Join failed: ' .. tostring(err)))
 	end)
+
+	-- CreateProfile puts the player's profile in ReplicatedStorage.Profiles, where Inventory finds it.
+	local profileButton
+	local loadingProfile = false
+	profileButton = ModBox:AddButton({
+		Text = 'Load profile',
+		Tooltip = 'Sends CreateProfile for someone who is not in this server, then shows their items in your inventory menu.',
+		Func = function()
+			if loadingProfile then
+				return
+			end
+			local raw = rawTarget()
+			if raw == '' then
+				return notify('Pick or type a username first')
+			elseif not validName(raw) then
+				return notify('"' .. raw .. '" is not a valid username')
+			elseif string.lower(raw) == string.lower(LocalPlayer.Name) then
+				return notify("That's you, your profile is already loaded")
+			end
+			local function show()
+				if invToggle.Value then
+					startInventory()
+				else
+					invToggle:SetValue(true)
+				end
+			end
+			if profileOf(raw) then -- in this server, or loaded before
+				return show()
+			end
+			loadingProfile = true
+			profileButton.Text = 'Loading ' .. raw .. '...'
+			local answer
+			local con
+			local function finish(text)
+				if con then
+					con:Disconnect()
+				end
+				loadingProfile = false
+				if running then
+					profileButton.Text = 'Load profile'
+					if text then
+						notify(text, 8)
+					end
+				end
+			end
+			local id, name
+			pcall(function()
+				id = Players:GetUserIdFromNameAsync(raw)
+				name = Players:GetNameFromUserIdAsync(id)
+			end)
+			if not (id and name and validName(name)) then
+				return finish('Could not find "' .. raw .. '" on Roblox. Nothing was sent.')
+			end
+			con = ctx.ReplicatedStorage.Event.OnClientEvent:Connect(function(kind, data)
+				if kind ~= 'UI' or type(data) ~= 'table' or data[1] ~= 'Chat' then
+					return
+				end
+				for k = 3, 6 do -- 2 is the kind of line
+					local low = type(data[k]) == 'string' and string.lower(data[k]) or ''
+					if string.find(low, string.lower(name), 1, true) or string.find(low, 'profile', 1, true) then
+						answer = data[k]
+					end
+				end
+			end)
+			local ok, err = runCommand('CreateProfile;' .. name)
+			if not ok then
+				return finish('Load profile failed to send: ' .. tostring(err))
+			end
+			local started = os.clock()
+			local profile
+			while running and not profile and os.clock() - started < 10 do
+				task.wait(0.1)
+				profile = profileOf(name)
+			end
+			if not running then
+				return finish()
+			elseif not profile then
+				return finish('No profile came for ' .. name .. (answer and ('. The game said: ' .. answer) or '. Look in the game chat.'))
+			end
+			local count = -1 -- a big inventory arrives in pieces
+			while running and os.clock() - started < 20 do
+				local now = #profile.Inventory:GetChildren()
+				if now == count then
+					break
+				end
+				count = now
+				task.wait(0.5)
+			end
+			finish(name .. "'s profile is loaded (" .. #profile.Inventory:GetChildren() .. ' items)')
+			if running and string.lower(rawTarget()) == string.lower(raw) then
+				show()
+			end
+		end,
+	})
 
 	-- GetBanTimeLeft only takes a user id. The server answers with a chat line,
 	-- Event('UI', { 'Chat', 'ImageAndText', 'NickB925 is not banned!', <image> }).

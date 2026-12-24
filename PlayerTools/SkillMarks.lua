@@ -3,7 +3,7 @@
 -- 2. SB2SkillUsed: a gold frame around the skill killaura is hitting with. When that skill is not on your bar
 --    (killaura can use ones you do not have) its name shows above the bar instead.
 --    While killaura is on with nothing to hit, a grey line above the bar says so.
-local VERSION = 'skill-marks-v2-idle'
+local VERSION = 'skill-marks-v3-right'
 local G = getgenv()
 for _, k in ipairs({ 'SB2SkillReady', 'SB2SkillUsed' }) do
 	if type(G[k]) == 'table' and type(G[k].set) == 'function' then
@@ -157,7 +157,15 @@ local function say(bar, text, color)
 		label.Parent = bar
 	end
 	local skills = bar.Skills
-	label.Position = UDim2.new(0.5, 0, 1, -8 - skills.AbsoluteSize.Y)
+	local rows = G.SB2SkillBarRows
+	if type(rows) == 'table' and rows.on and rows.vertical then -- a column on the right: above it, growing to the left
+		local at = skills.Position
+		label.AnchorPoint = Vector2.new(1, 1)
+		label.Position = at - UDim2.fromOffset(0, skills.Size.Y.Offset / 2 + 18)
+	else
+		label.AnchorPoint = Vector2.new(0.5, 1)
+		label.Position = UDim2.new(0.5, 0, 1, -8 - skills.AbsoluteSize.Y)
+	end
 	label.Text, label.TextColor3 = text, color or GOLD
 end
 local function draw()

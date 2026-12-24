@@ -7311,6 +7311,158 @@ local ok, err = pcall(function()
 		return nil
 	end
 
+	-- fast blitz: others see every weapon, your own screen stays smooth
+	-- One swap every 0.15 s: measured Dec 24, quicker ones get skipped by the server (0.1 s: 17 of 20 arrived, 0.05 s: 13).
+	-- While it runs the swapped weapons are taken off your screen (unless show), and what listens to your weapon changing (inventory
+	-- lag fix, dye tool...) is paused: that was most of the lag. Both are put back at the end, also after an error.
+	PT.fastBlitz = function(list, previousItem, onStep, show, fast)
+		-- fast: more get skipped, but more get through each second; the skipped ones go again
+		local gaps = fast and { fast, fast, fast, 0.15, 0.25 } or { 0.15, 0.25, 0.25 }
+		local userId = tostring(Players.LocalPlayer.UserId)
+		local catalog = PT.loadWeaponLengthCatalog()
+		local arrived, pending, hiding = {}, 0, not show
+		local holder, watch
+		local function follow() -- the holder is a new one after you respawn
+			local items = workspace:FindFirstChild('CharacterItems')
+			local now = items and items:FindFirstChild(userId)
+			if now == holder then
+				return
+			end
+			if watch then
+				watch:Disconnect()
+				watch = nil
+			end
+			holder = now
+			if now then
+				watch = now.ChildAdded:Connect(function(w)
+					local name = w.Name == 'RightWeapon' and w:GetAttribute('Name')
+					if not name then
+						return
+					end
+					arrived[name] = true
+					local entry = catalog[name]
+					if hiding and entry ~= nil then -- one without a recorded length stays, it gets measured
+						task.defer(function()
+							if hiding then
+								pcall(function()
+									w.Parent = nil
+								end)
+							end
+						end)
+					end
+				end)
+			end
+		end
+		local paused = {}
+		local function pause()
+			local profile = PT.myProfileFolder()
+			local right = profile and profile:FindFirstChild('Equip') and profile.Equip:FindFirstChild('Right')
+			if not (right and previousItem and type(getconnections) == 'function') then
+				return -- without a weapon to go back to, they have to see the last one
+			end
+			for _, signal in ipairs({ right.Changed, right:GetPropertyChangedSignal('Value') }) do
+				for _, conn in ipairs(getconnections(signal)) do
+					if pcall(function()
+						conn:Disable()
+					end) then
+						paused[#paused + 1] = conn
+					end
+				end
+			end
+		end
+		local function resume()
+			for _, conn in ipairs(paused) do
+				pcall(function()
+					conn:Enable()
+				end)
+			end
+			table.clear(paused)
+		end
+		local function send(item)
+			local t0 = os.clock()
+			while pending >= 30 and os.clock() - t0 < 5 do -- the server is behind
+				task.wait()
+			end
+			pending += 1
+			task.spawn(function()
+				PT.equipMyWeapon(item)
+				pending -= 1
+			end)
+		end
+		local caught, missed = 0, 0
+		local ok, err = pcall(function()
+			pause()
+			local todo = list
+			for pass, gap in ipairs(gaps) do
+				for i, item in ipairs(todo) do
+					if not PT.blitzWeaponsRunning then
+						break
+					end
+					follow()
+					if onStep then
+						pcall(onStep, i, #todo, item.Name, pass)
+					end
+					local t0 = os.clock()
+					send(item)
+					if catalog[item.Name] == nil then
+						local tool = PT.waitForMyWeaponTool(item.Name, 1.6)
+						if tool then
+							PT.rememberMeasuredTool(item.Name, tool)
+						end
+					end
+					task.wait(math.max(0, gap - (os.clock() - t0)))
+				end
+				local t0 = os.clock()
+				while pending > 0 and os.clock() - t0 < 3 do
+					task.wait()
+				end
+				task.wait(0.4) -- the last ones are still on their way
+				local again = {}
+				for _, item in ipairs(todo) do
+					if not arrived[item.Name] then
+						again[#again + 1] = item
+					end
+				end
+				todo = again
+				if #todo == 0 or not PT.blitzWeaponsRunning then
+					break
+				end
+			end
+		end)
+		for _, item in ipairs(list) do
+			if arrived[item.Name] then
+				caught += 1
+			else
+				missed += 1
+			end
+		end
+		hiding = false
+		resume()
+		if previousItem then
+			for _ = 1, 3 do
+				PT.equipMyWeapon(previousItem)
+				local t0, back = os.clock(), false
+				while not back and os.clock() - t0 < 1.5 do
+					follow()
+					local w = holder and holder:FindFirstChild('RightWeapon')
+					back = w ~= nil and w:GetAttribute('Name') == previousItem.Name
+					task.wait()
+				end
+				if back then
+					break
+				end
+			end
+		end
+		if watch then
+			watch:Disconnect()
+		end
+		if not ok then
+			warn('[Blitz] ' .. tostring(err))
+		end
+		return caught, missed
+	end
+	-- end of fast blitz
+
 	PT.readPlayerMobKills = function(playerOrName)
 		local name = PT.resolveProfileName(playerOrName)
 			or (typeof(playerOrName) == 'Instance' and playerOrName.Name)
@@ -8523,6 +8675,17 @@ local ok, err = pcall(function()
 	end)
 	-- 'Copy recorded lengths' and 'Re-measure my scythes' buttons removed (Dec 15)
 	PT.blitzStatus = PT.PlayersBox:AddLabel('Blitz: idle')
+	PT.PlayersBox:AddDropdown('BlitzSpeed', {
+		Text = 'Blitz speed',
+		Values = { 'Max', 'Normal' },
+		Default = 'Max',
+		Tooltip = 'Max: 20 swaps a second are sent, the server skips some and those are tried again. Normal: about 7 a second, almost none skipped. Counts from the next blitz.',
+	})
+	PT.PlayersBox:AddToggle('BlitzShow', {
+		Text = 'See the weapons while blitzing',
+		Default = true,
+		Tooltip = 'Off: the weapons are hidden on your screen while it runs, which is lighter on your PC. Others see them either way. Counts from the next blitz.',
+	})
 	PT.PlayersBox:AddToggle('BlitzWeapons', { Text = 'Blitz my weapons' }):OnChanged(function(value)
 		if not value then
 			PT.blitzWeaponsRunning = false
@@ -8532,6 +8695,13 @@ local ok, err = pcall(function()
 			return
 		end
 		if PT.blitzWeaponsRunning then
+			return
+		end
+		if PT.blitzFinishing then
+			Library:Notify('Still putting your weapon back, try again in a moment.', 3)
+			task.defer(function()
+				Toggles.BlitzWeapons:SetValue(false)
+			end)
 			return
 		end
 		task.spawn(function()
@@ -8547,33 +8717,28 @@ local ok, err = pcall(function()
 			local profile = PT.myProfileFolder()
 			local previousId = profile and profile:FindFirstChild('Equip') and profile.Equip:FindFirstChild('Right') and profile.Equip.Right.Value
 			local previousItem = PT.myInventoryItemById(previousId)
-			PT.blitzWeaponsRunning = true
-			Library:Notify(('Hold onto your butt. Trying on %d weapons.'):format(#list))
-			local caught, missed = 0, 0
-			for i, item in ipairs(list) do
-				if not PT.blitzWeaponsRunning or not isToggleOn('BlitzWeapons') then
-					break
+			PT.blitzWeaponsRunning, PT.blitzFinishing = true, true
+			local tries = {} -- not the one in your hand: equipping it again changes nothing
+			for _, item in ipairs(list) do
+				if not PT.blitzSkipWeaponName(item.Name) and not (previousItem and item.Name == previousItem.Name) then
+					tries[#tries + 1] = item
 				end
-				if PT.blitzSkipWeaponName(item.Name) then
-					continue
-				end
+			end
+			Library:Notify(('Hold onto your butt. Trying on %d weapons.'):format(#tries))
+			local okRun, caught, missed = pcall(PT.fastBlitz, tries, previousItem, function(i, n, name, pass)
 				if PT.blitzStatus then
-					PT.blitzStatus.Text = ('Blitz %d/%d · %s'):format(i, #list, item.Name)
+					PT.blitzStatus.Text = ('Blitz %d/%d%s · %s'):format(i, n, pass > 1 and ' (again)' or '', name)
 				end
-				local fired = PT.equipMyWeapon(item)
-				local tool = fired and PT.waitForMyWeaponTool(item.Name, 1.6) or nil
-				if tool then
-					PT.rememberMeasuredTool(item.Name, tool)
-					blitzKnown.mark(item.Name)
-					caught = caught + 1
-				else
-					missed = missed + 1
-				end
+			end, isToggleOn('BlitzShow'), not (Options.BlitzSpeed and Options.BlitzSpeed.Value == 'Normal') and 0.05 or nil)
+			PT.blitzWeaponsRunning, PT.blitzFinishing = false, false
+			if not okRun then
+				warn('[Blitz] ' .. tostring(caught))
+				caught, missed = 0, #tries
 			end
-			PT.blitzWeaponsRunning = false
-			if previousItem then
-				PT.equipMyWeapon(previousItem)
+			for _, item in ipairs(tries) do
+				blitzKnown.names[item.Name] = true
 			end
+			blitzKnown.save()
 			Library:Notify(('Closet sprint done. Caught %d, missed %d. Your old weapon is back.'):format(caught, missed))
 			if Toggles.BlitzWeapons and isToggleOn('BlitzWeapons') then
 				Toggles.BlitzWeapons:SetValue(false)
@@ -10509,6 +10674,33 @@ local ok, err = pcall(function()
 				Default = true,
 				Tooltip = 'Shows every skill you have in two rows, instead of only 12 in one line. Skills without a key come last and can be clicked. Hold a skill and drag it to move it.',
 			}, ChatBox)
+			ChatBox:AddToggle('SkillBarVertical', {
+				Text = 'Skill bar on the right side',
+				Default = true,
+				Tooltip = 'Skills at the bottom right, in two rows or two columns with a line between them. Drag the line to move the whole bar, double-click it to put it back. The small tab at the edge slides it away. Off: the bar is at the bottom.',
+			}):OnChanged(function(on)
+				getgenv().SB2SkillBarVertical = on == true
+				local s = getgenv().SB2SkillBarRows
+				if type(s) == 'table' and type(s.setVertical) == 'function' then
+					task.spawn(s.setVertical, on == true)
+				end
+			end)
+			getgenv().SB2SkillBarPick = function(v) -- the small button on the bar itself
+				Options.SkillBarDirection:SetValue(v)
+			end
+			ChatBox:AddDropdown('SkillBarDirection', {
+				Text = 'Right side skill bar',
+				Values = { 'Horizontal', 'Vertical', 'Block' },
+				Default = 'Horizontal',
+				Tooltip = 'Horizontal: two rows. Vertical: two columns. Block: three columns, shorter and wider. Only when the skill bar is on the right side.',
+			}):OnChanged(function(v)
+				local down, block = v == 'Vertical' or v == 'Block', v == 'Block'
+				getgenv().SB2SkillBarDown, getgenv().SB2SkillBarBlock = down, block
+				local s = getgenv().SB2SkillBarRows
+				if type(s) == 'table' and type(s.setDown) == 'function' then
+					task.spawn(s.setDown, down, block)
+				end
+			end)
 			-- PlayerTools/SkillBarChat.lua
 			moduleToggle('SkillBarChat', 'SkillBarChat.lua', 'SB2SkillBarChat', {
 				Text = 'Keep skill bar off the chat',
@@ -10559,9 +10751,9 @@ local ok, err = pcall(function()
 				end
 			end)
 			ChatBox:AddToggle('SkillBarDrag', {
-				Text = 'Drag skills to reorder',
+				Text = 'Drag skills to move them',
 				Default = true,
-				Tooltip = 'Hold a skill on the skill bar for a moment, then drag it where you want. Works with one or two rows. Off: the bar is locked, your order stays.',
+				Tooltip = 'Drag a skill on the skill bar where you want it. Off: the bar is locked, your order stays.',
 			}):OnChanged(function(on)
 				getgenv().SB2SkillBarDrag = on == true
 				local s = getgenv().SB2SkillBarRows
@@ -10669,6 +10861,11 @@ local ok, err = pcall(function()
 			PT.addMenuLook(SelfTab:AddRightGroupbox('Game menu'))
 			-- the corners of the screen: PlayerTools/HudLook.lua + PartyLook.lua
 			PT.addScreenLook = function(box)
+				moduleToggle('HideScreenKey', 'HideScreen.lua', 'SB2HideScreen', {
+					Text = 'F8 hides everything',
+					Default = true,
+					Tooltip = 'For recording: F8 hides all windows, buttons, bars, chat and tracers. Players and the names above their heads stay. F8 again brings it all back.',
+				}, box)
 				moduleToggle('HudLook', 'HudLook.lua', 'SB2HudLook', {
 					Text = 'Real health + boost numbers',
 					Default = true,
@@ -32260,6 +32457,83 @@ local ok, err = pcall(function()
 			refreshDismantleNameList('', true, dismantleSearchToken)
 		end)
 
+		-- PlayerTools/VisualAmounts.lua: more of every item you have, only on your screen
+		;(function()
+			local Box = InvTab:AddLeftGroupbox('Visual amounts')
+			if not Box then
+				return
+			end
+			local function api()
+				if type(getgenv().SB2VisualAmounts) ~= 'table' and isfile('PlayerTools/VisualAmounts.lua') then
+					pcall(function()
+						(loadstring or load)(readfile('PlayerTools/VisualAmounts.lua'), '=VisualAmounts')()
+					end)
+				end
+				local s = getgenv().SB2VisualAmounts
+				return type(s) == 'table' and s or nil
+			end
+			Box:AddInput('VisualAmount', {
+				Text = 'Add this many of every item',
+				Default = '100000',
+				Placeholder = '100000',
+				Finished = false,
+				ClearTextOnFocus = false,
+				Tooltip = 'Added to the number on every item you already have. No new items.',
+			}):OnChanged(function(v)
+				local s = api()
+				if s then
+					s.setAmount((tostring(v or ''):gsub('[^%d]', '')))
+				end
+			end)
+			Box:AddToggle('VisualAmounts', {
+				Text = 'Show the extra amounts',
+				Default = false,
+				Tooltip = 'Only you see it, and only in your inventory and on the item card. Trades, selling and crafting use your real amounts.',
+			}):OnChanged(function(on)
+				local s = api()
+				if s then
+					s.setAmount((tostring(Options.VisualAmount and Options.VisualAmount.Value or ''):gsub('[^%d]', '')))
+					s.set(on == true)
+				elseif on then
+					Library:Notify('VisualAmounts.lua not found in PlayerTools.', 4)
+				end
+			end)
+			Box:AddButton({
+				Text = 'Make real copies',
+				Tooltip = 'Fake items instead of bigger numbers, that many of every item you have. Stops by itself when it has used 2 GB of memory.',
+				Func = function()
+					local each = tonumber((tostring(Options.VisualAmount and Options.VisualAmount.Value or ''):gsub('[^%d]', '')))
+					if not each or each < 1 then
+						Library:Notify('Type an amount first.', 4)
+						return
+					end
+					if not isfile('FakeInventory.lua') then
+						Library:Notify('FakeInventory.lua not found.', 4)
+						return
+					end
+					if Toggles.VisualAmounts then
+						Toggles.VisualAmounts:SetValue(false)
+					end
+					Library:Notify('Making the copies in the background...', 5)
+					task.spawn(function()
+						local ok, err = pcall(function()
+							(loadstring or load)(readfile('FakeInventory.lua'), '=FakeInventory')(nil, each)
+						end)
+						local f = getgenv().SB2Fake
+						Library:Notify(ok and f and ('Copies ready: ' .. #f.Inventory:GetChildren() .. ' items') or ('No copies: ' .. tostring(err or 'see the console')), 6)
+					end)
+				end,
+			})
+			Box:AddButton({
+				Text = 'Remove the copies',
+				Func = function()
+					if getgenv().SB2FakeOff then
+						task.spawn(getgenv().SB2FakeOff)
+					end
+				end,
+			})
+		end)()
+
 		-- Item editor (PlayerTools/ItemEditor.lua): visual-only name / rarity / level / stats
 		-- for items in YOUR inventory screen. Nothing is sent to the server.
 		;(function()
@@ -33969,6 +34243,9 @@ local ok, err = pcall(function()
 		end
 		if type(getgenv().SB2ItemEditor) == 'table' and type(getgenv().SB2ItemEditor.stop) == 'function' then
 			pcall(getgenv().SB2ItemEditor.stop)
+		end
+		if type(getgenv().SB2VisualAmounts) == 'table' then
+			pcall(getgenv().SB2VisualAmounts.set, false)
 		end
 		if type(getgenv().SB2AutoBoost) == 'table' and getgenv().SB2AutoBoost.loop then
 			pcall(task.cancel, getgenv().SB2AutoBoost.loop)

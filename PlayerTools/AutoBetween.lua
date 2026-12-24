@@ -8,7 +8,7 @@
 	    wave, the Rift wave, the Bob wave, the Wisp wave and on Rubricatus (see "Auto ResetMobs" below).
 	    v26: also on every new group of mobs that spawns in a run, and only while everyone in the
 	    server is whitelisted.
-	  • Players tab: spectate, view inventory, join user, ban time, ban (BetweenModTools.lua).
+	  • Players tab: spectate, view inventory, join user, load profile, ban time, ban (BetweenModTools.lua).
 	Needs in workspace/PlayerTools: AtaraxiaLibrary.lua, BetweenParty.lua, AutoFloorDodge.lua,
 	BetweenModTools.lua (without it only the Players tab is missing).
 	Autoload: autoexec/02_autobetween.lua (Pyrixl only; any other account refuses to load it).

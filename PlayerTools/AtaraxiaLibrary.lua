@@ -431,6 +431,88 @@ function Library:Toggle(force)
 	end
 end
 
+-- Four-petal mark on the pill (no remote asset).
+local function makeMark(parent, x, y, size, z)
+	local mark = Instance.new('Frame')
+	mark.Name = 'Mark'
+	mark.BackgroundTransparency = 1
+	mark.Size = UDim2.fromOffset(size, size)
+	mark.Position = UDim2.fromOffset(x, y)
+	mark.ZIndex = z
+	mark.Parent = parent
+	for i = 0, 3 do
+		local turn = math.rad(i * 90)
+		local petal = Instance.new('Frame')
+		petal.BackgroundColor3 = C.text
+		petal.BorderSizePixel = 0
+		petal.Size = UDim2.fromScale(0.3, 0.44)
+		petal.AnchorPoint = Vector2.new(0.5, 0.5)
+		-- Rotation turns a frame around its own middle, so each petal is also moved out from the centre.
+		petal.Position = UDim2.fromScale(0.5 + math.sin(turn) * 0.28, 0.5 - math.cos(turn) * 0.28)
+		petal.Rotation = i * 90
+		petal.ZIndex = z + 1
+		petal.Parent = mark
+		local c = Instance.new('UICorner')
+		c.CornerRadius = UDim.new(1, 0)
+		c.Parent = petal
+	end
+	return mark
+end
+
+-- Black hole beside the title: a black disc with a thin ring and a streak of light across the front (no remote asset).
+-- Animated: a bright spot runs around the ring, the glow breathes and the streak rocks a little.
+local function makeHole(header, x, y, size)
+	local box = Instance.new('Frame')
+	box.Name = 'Hole'
+	box.BackgroundTransparency = 1
+	box.Position = UDim2.fromOffset(x, y)
+	box.Size = UDim2.fromOffset(size, size)
+	box.ZIndex = 2
+	box.Parent = header
+	local function round(w, h, color, clear, z)
+		local d = Instance.new('Frame')
+		d.AnchorPoint = Vector2.new(0.5, 0.5)
+		d.Position = UDim2.fromScale(0.5, 0.5)
+		d.Size = UDim2.fromScale(w, h)
+		d.BackgroundColor3 = color
+		d.BackgroundTransparency = clear
+		d.BorderSizePixel = 0
+		d.ZIndex = z
+		d.Parent = box
+		local c = Instance.new('UICorner')
+		c.CornerRadius = UDim.new(1, 0)
+		c.Parent = d
+		return d
+	end
+	local function loop(o, seconds, back, goal) -- forever; ends when the window is destroyed
+		local style = back and Enum.EasingStyle.Sine or Enum.EasingStyle.Linear
+		TweenService:Create(o, TweenInfo.new(seconds, style, Enum.EasingDirection.InOut, -1, back), goal):Play()
+	end
+	local outer = round(0.88, 0.88, C.text, 0.94, 2)
+	local inner = round(0.74, 0.74, C.text, 0.88, 3)
+	loop(outer, 1.8, true, { BackgroundTransparency = 0.82, Size = UDim2.fromScale(1, 1) })
+	loop(inner, 1.8, true, { BackgroundTransparency = 0.72 })
+	local hole = round(0.6, 0.6, Color3.new(0, 0, 0), 0, 5)
+	local ring = Instance.new('UIStroke')
+	ring.Color = C.text
+	ring.Thickness = 1.5
+	ring.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	ring.Parent = hole
+	local spot = Instance.new('UIGradient')
+	spot.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.4, 0.2), NumberSequenceKeypoint.new(1, 0.8) })
+	spot.Parent = ring
+	loop(spot, 3, false, { Rotation = 360 })
+	local streak = round(1.25, 0.09, C.text, 0, 6)
+	streak.Rotation = -20
+	local fade = Instance.new('UIGradient')
+	fade.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0), NumberSequenceKeypoint.new(0.7, 0), NumberSequenceKeypoint.new(1, 1),
+	})
+	fade.Parent = streak
+	loop(streak, 2.6, true, { Rotation = -8 })
+	return box
+end
+
 local function makeShowPill(gui, title)
 	local pill = Instance.new('TextButton')
 	pill.Name = 'ShowPill'
@@ -448,26 +530,7 @@ local function makeShowPill(gui, title)
 	corner(pill, 24)
 	hairline(pill, 24)
 
-	-- Four-petal mark (no remote asset).
-	local mark = Instance.new('Frame')
-	mark.Name = 'Mark'
-	mark.BackgroundTransparency = 1
-	mark.Size = UDim2.fromOffset(22, 22)
-	mark.Position = UDim2.fromOffset(14, 13)
-	mark.ZIndex = 201
-	mark.Parent = pill
-	for i = 0, 3 do
-		local petal = Instance.new('Frame')
-		petal.BackgroundColor3 = C.text
-		petal.BorderSizePixel = 0
-		petal.Size = UDim2.fromOffset(6, 10)
-		petal.AnchorPoint = Vector2.new(0.5, 1)
-		petal.Position = UDim2.fromScale(0.5, 0.5)
-		petal.Rotation = i * 90
-		petal.ZIndex = 202
-		petal.Parent = mark
-		corner(petal, 3)
-	end
+	makeMark(pill, 14, 13, 22, 201)
 
 	mkLabel(pill, tostring(title or 'Ataraxia'), {
 		font = Enum.Font.SourceSansBold,
@@ -3382,11 +3445,12 @@ function Library:CreateWindow(info)
 	hLine.BorderSizePixel = 0
 	hLine.Parent = header
 
+	makeHole(header, 13, 10, 32)
 	mkLabel(header, tostring(info.Title or 'Ataraxia'), {
 		font = Enum.Font.SourceSansBold,
 		size = 22,
-		size2 = UDim2.new(1, -120, 0, 24),
-		pos = UDim2.fromOffset(16, 6),
+		size2 = UDim2.new(1, -160, 0, 24),
+		pos = UDim2.fromOffset(56, 6),
 	})
 	do
 		local sub = tostring(info.Footer or '')
@@ -3399,8 +3463,8 @@ function Library:CreateWindow(info)
 			font = Enum.Font.SourceSans,
 			size = 14,
 			color = C.muted,
-			size2 = UDim2.new(1, -120, 0, 16),
-			pos = UDim2.fromOffset(16, 30),
+			size2 = UDim2.new(1, -160, 0, 16),
+			pos = UDim2.fromOffset(56, 30),
 		})
 		if typeof(subLbl) == 'Instance' and subLbl:IsA('TextLabel') then
 			subLbl.TextScaled = true

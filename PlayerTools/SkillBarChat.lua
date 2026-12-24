@@ -1,7 +1,7 @@
 -- SkillBarChat.lua: the skill bar is centered and grows both ways, so with many skills it covers the chat.
 -- This slides it right, only as far as it has to, and back when there is room again.
 -- It is hidden while a window that reaches down to it is open (trade, upgrade, dismantle, crystal forge).
-local VERSION = 'skillbar-chat-v3-toggle'
+local VERSION = 'skillbar-chat-v4-right'
 local G = getgenv()
 if type(G.SB2SkillBarChat) == 'table' and type(G.SB2SkillBarChat.set) == 'function' then
 	pcall(G.SB2SkillBarChat.set, false)
@@ -70,6 +70,11 @@ function update()
 	end
 	watch(pui)
 	skills.Visible = not windowOpen(pui) -- the inner frame: the game uses the bar's own Visible
+	local rows = G.SB2SkillBarRows
+	if type(rows) == 'table' and rows.on and rows.vertical then -- on the right side: nowhere near the chat
+		put(bar, 0)
+		return
+	end
 	local left, right = math.huge, -math.huge
 	for _, s in ipairs(skills:GetChildren()) do
 		if s:IsA('GuiObject') and s.Visible then

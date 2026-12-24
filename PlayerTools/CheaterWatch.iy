@@ -8,7 +8,8 @@
                   (never below what their walk speed or a roll gives)
       hops      — several instant jumps of 30+ studs in a short time (dodge scripts)
       hit range — hits landing on mobs 40+ studs away (each mob keeps a damage total per
-                  player). Guns, meteors, summons and companions are left out.
+                  player). Guns, meteors, summons and companions are left out,
+                  and so are mobs with an undead next to them while Summon Undead is on.
       fly       — a measured floor is far below, held 2.4s
                   (Watch me: PlatformStand hover also counts; works while alone)
 
@@ -20,6 +21,8 @@
     own game hitched are ignored. So is the move to a crystal right after a respawn, unless
     it ends back where that player was before they respawned and they did not use a
     Resurrection Crystal (everyone's crystal count is visible, so a use shows as a drop). Does not punish anyone.
+    Laggy players (position arrives a few times a second) are judged by what fits in the time
+    between two updates, Shadow Steps included, and need longer in the air to count as flying.
     Pill: CD on the shared dock. Click opens the list.
 ]]
 
@@ -89,6 +92,15 @@ local HOP_COUNT = 4
 local SELF_HOP_STUDS = 12 -- your own position has no network lag in it
 local CATCHUP_SEC = 3 -- frozen up to this long, then a jump they could have walked: their lag
 local HOP_WINDOW = 90
+-- Laggy players: their position comes in a few times a second instead of every frame, and their Shadow
+-- Step casts often never get here. Measured Dec 24: Icyunspeakable 0.4s between updates, others every frame.
+local LAGGY_GAP = 0.2 -- this long between two moves counts as a late one
+local LAGGY_MOVES = 12 -- look at this many moves, half of them late = laggy
+local LAGGY_FIRST = 5 -- enough moves to say so for someone new
+local LAGGY_KEEP = 30 -- stays laggy this long after
+local LAGGY_FLY = 4 -- laggy: in the air this many times longer before it counts
+local STEP_EVERY = 0.3 -- fastest chain of Shadow Steps seen, seconds per cast
+local LAGGY_SUM, LAGGY_SUM_SEC = 4000, 10 -- never excuse more studs than this in that many seconds
 local HIT_FAR = 40 -- studs from the edge of the mob
 local HIT_NEAR = 20 -- being this close lately explains burns and lag
 local HIT_NEAR_SEC = 4
@@ -96,6 +108,8 @@ local HIT_COUNT = 5
 local HIT_WINDOW = 15
 local HIT_EVERY = 0.2
 local RANGED_SEC = 12 -- hits this soon after a ranged skill are not judged
+local UNDEAD_NEAR = 30 -- an undead this close to the mob explains the hit
+local UNDEAD_SEC = 4 -- so does one that was there, or a caster who stopped, this recently
 local COMPANION_SEC = 0.6 -- companions act every couple of seconds, so only skip hits right then
 local GROUP_SEC = 0.5 -- 3+ people landing within this time is a game teleport
 
@@ -523,6 +537,63 @@ local function stepReach(char)
 	return (80 + walk * 0.9) * 1.15
 end
 
+-- called with every move of a player: how long after the one before it came
+local function trackLag(life, gap, far, now)
+	if gap > 3 or gap >= LAGGY_GAP and far >= HOP_STUDS then -- stood still, or a jump: standing and jumping is what a script does, no proof of lag
+		return
+	end
+	local late = life.late or {}
+	life.late = late
+	table.insert(late, 1, gap >= LAGGY_GAP)
+	late[LAGGY_MOVES + 1] = nil
+	if #late >= LAGGY_FIRST then
+		local n = 0
+		for _, yes in ipairs(late) do
+			n += yes and 1 or 0
+		end
+		if n * 2 >= #late then
+			life.laggyAt = now
+		end
+	end
+end
+
+local function isLaggy(life, now)
+	return life ~= nil and life.laggyAt ~= nil and now - life.laggyAt <= LAGGY_KEEP
+end
+
+local function knowsStep(plr)
+	local profiles = ReplicatedStorage:FindFirstChild('Profiles')
+	local profile = profiles and profiles:FindFirstChild(plr.Name)
+	local skills = profile and profile:FindFirstChild('Skills')
+	return skills ~= nil and skills:FindFirstChild('Shadow Step') ~= nil
+end
+
+-- can a laggy player have gone this far in this time: walking and rolling, or with Shadow Steps we never saw?
+local function lagExcuse(life, far, seconds, steps, reach, walk, now)
+	local can = walk * SPEED_ROOM * seconds + 10
+	if steps then
+		can = math.max(can, (math.ceil(seconds / STEP_EVERY) + 1) * reach)
+	end
+	if far > can then
+		return false
+	end
+	local list, sum = life.excused or {}, far
+	life.excused = list
+	for i = #list, 1, -1 do
+		if now - list[i][1] > LAGGY_SUM_SEC then
+			table.remove(list, i)
+		else
+			sum += list[i][2]
+		end
+	end
+	if sum > LAGGY_SUM then
+		return false
+	end
+	list[#list + 1] = { now, far }
+	return true
+end
+state.lagTest = { track = trackLag, laggy = isLaggy, excuse = lagExcuse } -- only for checking the rule
+
 local function trackLife(plr, char, pos, now)
 	local life = lives[plr.UserId]
 	if not life then
@@ -620,6 +691,11 @@ local function endSlide(plr, slide, now)
 			why = 'shadow step chain'
 		end
 	end
+	if not why and reason == 'teleport' and plr ~= LocalPlayer and isLaggy(life, now)
+		and lagExcuse(life, far, seconds + math.min(frozen, CATCHUP_SEC), knowsStep(plr), stepReach(life.char), gameSpeed(life.char), now)
+	then
+		why = 'laggy'
+	end
 	local jump = { name = plr.Name, from = slide.from, to = slide.to, door = why or false, reason = reason, at = now, seconds = seconds }
 	if not why and reason ~= 'teleport' then
 		backs[#backs + 1] = { plr = plr, at = now, jump = jump }
@@ -694,6 +770,7 @@ local lagUntil = 0
 local RANGED = { 'pistol', 'rifle', 'meteor', 'summon', 'blast', 'domain', 'lightning', 'nuke' }
 local rangedAt = {}
 local companionAt = {}
+local undeadAt = {} -- Summon Undead: when each player last had theirs out
 local mobHits = setmetatable({}, { __mode = 'k' })
 local hitsAt = 0
 
@@ -765,6 +842,24 @@ local function checkHits(now)
 			people[#people + 1] = { plr = plr, pos = root.Position }
 		end
 	end
+	-- Summon Undead: the game tags the caster's character and every undead. They fight until the
+	-- caster runs out of stamina, so time since the cast says nothing.
+	local undead
+	for _, char in ipairs(CollectionService:GetTagged('SummoningUndead')) do
+		undeadAt[char.Name] = now
+	end
+	for name, at in pairs(undeadAt) do
+		if now - at > UNDEAD_SEC then
+			undeadAt[name] = nil
+		elseif not undead then
+			undead = {}
+			for _, model in ipairs(CollectionService:GetTagged('SummonUndead')) do
+				if model:IsA('Model') and model:IsDescendantOf(workspace) then
+					undead[#undead + 1] = model:GetPivot().Position
+				end
+			end
+		end
+	end
 	for _, mob in ipairs(folder:GetChildren()) do
 		local entity = mob:IsA('Model') and mob:FindFirstChild('Entity')
 		local health = entity and entity:FindFirstChild('Health')
@@ -776,6 +871,15 @@ local function checkHits(now)
 				mobHits[mob] = known
 			end
 			local cf, size
+			if undead then
+				cf, size = mob:GetBoundingBox()
+				for _, pos in ipairs(undead) do
+					if edgeDistance(cf, size, pos) <= UNDEAD_NEAR then
+						known.undead = now
+						break
+					end
+				end
+			end
 			for _, row in ipairs(people) do
 				local mine = health:FindFirstChild(row.plr.Name)
 				if not cf then
@@ -792,6 +896,7 @@ local function checkHits(now)
 					and now - (known.near[row.plr.UserId] or -1e9) > HIT_NEAR_SEC
 					and now - (rangedAt[row.plr.Name] or -1e9) > RANGED_SEC
 					and now - (companionAt[row.plr.Name] or -1e9) > COMPANION_SEC
+					and not (undeadAt[row.plr.Name] and now - (known.undead or -1e9) <= UNDEAD_SEC)
 					and now >= lagUntil
 				then
 					noteFarHit(row.plr, gap, now)
@@ -879,7 +984,9 @@ local function step(dt)
 							refreshSelfLine()
 						end
 					end
-					checkFakeFall(plr, prev, hum, pos, now)
+					if selfWatch or not isLaggy(lives[plr.UserId], now) then -- a late position looks just like hanging in the air
+						checkFakeFall(plr, prev, hum, pos, now)
+					end
 					local slide = prev.slide
 					if prev.movedAt == nil then
 						prev.movedAt = now
@@ -891,6 +998,7 @@ local function step(dt)
 						prev.slide = slide
 					end
 					if dist > 0.05 then
+						trackLag(lives[plr.UserId], now - prev.movedAt, dist, now)
 						prev.movedAt = now
 					end
 					if slide and (now - slide.lastAt >= SLIDE_CALM or now - slide.startedAt >= SLIDE_MAX) then
@@ -930,7 +1038,7 @@ local function step(dt)
 							prev.flyLatch = false
 						elseif seenLong and (hovering or (gap ~= nil and gap > clear)) then
 							prev.airHold = (prev.airHold or 0) + dt
-							if prev.airHold >= FLY_HOLD then
+							if prev.airHold >= FLY_HOLD * (not selfWatch and isLaggy(lives[plr.UserId], now) and LAGGY_FLY or 1) then
 								airborne[#airborne + 1] = plr
 							end
 						else

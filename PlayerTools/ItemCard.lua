@@ -7,9 +7,11 @@
 -- never takes locked or equipped ones).
 -- The card is only as tall as what is in it, and it follows changes (an aura put on, a copy traded away) while open.
 -- On someone else's item only the info and Origin / Aura lines show: the rest cannot work there.
--- A dye and a blessing / curse are small circles next to the rarity: point at one (or tap it) to see its details.
+-- An aura, a dye and a blessing / curse are small circles under the X: point at one (or tap it) to see its details, and
+-- to take the aura or dye off. Lock and Favorite are the small lock and star. Only the main button is filled gold.
+-- Equip, Lock, Favorite, Remove Aura and the like leave it open; X or closing the inventory closes it.
 -- If anything goes wrong it puts the game's own window back.
-local VERSION = 'item-card-v10-icons'
+local VERSION = 'item-card-v12-stays-open'
 local G = getgenv()
 if type(G.SB2ItemCard) == 'table' and type(G.SB2ItemCard.set) == 'function' then
 	pcall(G.SB2ItemCard.set, false)
@@ -27,12 +29,13 @@ local BACK, LINE, BUTTON = rgb(12, 12, 12), Color3.fromHex('d3a039'), Color3.fro
 local TEXT, MUTED, GOLD, GREEN, RED = rgb(255, 255, 255), rgb(205, 205, 205), Color3.fromHex('d3a039'), rgb(150, 230, 150), rgb(255, 130, 130)
 local DELETE, TITLE = Color3.fromHex('b83d3d'), Color3.fromHex('ffd062')
 local BLACK, DARK, PICKED = rgb(0, 0, 0), 0.5, rgb(110, 82, 26) -- DARK: how see-through a black box is
--- names and buttons in the game's font, small text in the one it uses for small text
-local FONT, BOLD = Font.new('rbxasset://fonts/families/SourceSansPro.json', Enum.FontWeight.SemiBold), Font.new('rbxasset://fonts/families/Zekton.json')
+-- everything in the game's own font
+local FONT = Font.new('rbxasset://fonts/families/Zekton.json')
+local BOLD = FONT
 local FADE = NumberSequence.new({ -- see-through at both ends, like the game's lines
 	NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0), NumberSequenceKeypoint.new(0.75, 0), NumberSequenceKeypoint.new(1, 1),
 })
-local W, H, PAD, TOP = 540, 390, 16, 128
+local W, H, PAD, TOP = 540, 398, 16, 128
 local RIGHT = 302 -- where the buttons start
 
 -- which button goes where; anything not listed is an info line (Origin, Aura, whose inventory)
@@ -41,12 +44,23 @@ local MAIN = {
 	['Unequip'] = true, ['Apply Aura'] = true, ['Apply Dye'] = true,
 }
 local SMALL = {
-	['Lock'] = true, ['Unlock'] = true, ['Favorite'] = true, ['Unfavorite'] = true, ['Wear as vanity'] = true,
-	['Remove Aura'] = true, ['Remove Vanity'] = true, ['Remove Dye'] = true,
+	['Wear as vanity'] = true,
 }
+local CORNER = { -- the small star and lock next to the X: the game's own pictures, and whether it is on now
+	['Lock'] = { 691319439, false }, ['Unlock'] = { 691319439, true }, ['Favorite'] = { 5078542968, false }, ['Unfavorite'] = { 5078542968, true },
+}
+local REMOVE = { ['Remove Aura'] = 'skin', ['Remove Vanity'] = 'skin', ['Remove Dye'] = 'dye' } -- these go in the circles' popups
+
+-- the game closes its window after these too; the card opens again on the same item (Use, Apply and Delete lead somewhere else)
+local STAY = { ['Equip Right'] = true, ['Equip Left'] = true, ['Equip'] = true, ['Wear'] = true, ['Mount'] = true, ['Unequip'] = true }
+for _, list in ipairs({ SMALL, CORNER, REMOVE }) do
+	for text in pairs(list) do
+		STAY[text] = true
+	end
+end
 
 local conns, made, changed = {}, {}, {}
-local fitHeight, tagsOf, drawCopies
+local fitHeight, tagsOf, drawCopies, dress, stayOpen
 local Bless
 local env, original, Theme, Inv, UI, holder, card, head
 local function set(o, props)
@@ -234,23 +248,24 @@ local function style()
 	end
 	head = {}
 	head.name = add('TextLabel', card, {
-		Position = UDim2.fromOffset(126, PAD - 2), Size = UDim2.new(1, -126 - 52, 0, 42), BackgroundTransparency = 1, TextColor3 = TEXT,
+		Position = UDim2.fromOffset(126, 22), Size = UDim2.new(1, -126 - 124, 0, 42), BackgroundTransparency = 1, TextColor3 = TEXT,
 		FontFace = BOLD, TextSize = 22, TextWrapped = true, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 7,
 		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center, Text = '',
 	})
 	head.kind = add('TextLabel', card, {
-		Position = UDim2.fromOffset(126, 60), Size = UDim2.new(1, -126 - PAD, 0, 18), BackgroundTransparency = 1, TextColor3 = MUTED,
+		Position = UDim2.fromOffset(126, 70), Size = UDim2.new(1, -126 - PAD, 0, 18), BackgroundTransparency = 1, TextColor3 = MUTED,
 		FontFace = FONT, TextSize = 17, RichText = true, ZIndex = 7, TextXAlignment = Enum.TextXAlignment.Left, Text = '',
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
-	head.chips = add('Frame', card, {
-		Position = UDim2.fromOffset(126, 86), Size = UDim2.new(1, -126 - PAD, 0, 22), BackgroundTransparency = 1, ZIndex = 7, ClipsDescendants = true,
+	head.icons = add('Frame', card, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 8 })
+	head.tip = add('TextLabel', card, { -- what the star or lock does, while you point at it
+		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -PAD - 34, 0, 44), Size = UDim2.fromOffset(0, 22), AutomaticSize = Enum.AutomaticSize.X,
+		BackgroundColor3 = BACK, BorderSizePixel = 0, FontFace = FONT, TextSize = 14, TextColor3 = TEXT, Text = '', ZIndex = 45, Visible = false,
 	})
-	new('UIListLayout', head.chips, {
-		FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder,
-	})
+	new('UIPadding', head.tip, { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) })
+	new('UIStroke', head.tip, { Color = LINE, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
 	head.dots = add('Frame', card, {
-		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -PAD, 0, 56), Size = UDim2.fromOffset(60, 26), BackgroundTransparency = 1, ZIndex = 8,
+		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -PAD, 0, 66), Size = UDim2.fromOffset(94, 26), BackgroundTransparency = 1, ZIndex = 8,
 	})
 	new('UIListLayout', head.dots, {
 		FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Right, Padding = UDim.new(0, 8),
@@ -271,7 +286,12 @@ local function style()
 			BorderSizePixel = 0, AutoButtonColor = false, Text = 'Stats', TextColor3 = TEXT, FontFace = BOLD, TextSize = 15, ZIndex = 8,
 			Visible = false,
 		})
-		new('UICorner', t, { CornerRadius = UDim.new(0, 3) })
+		t.BackgroundTransparency = 1
+		head[n .. 'Line'] = new('Frame', t, { -- under the open one
+			AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.fromScale(0.5, 1), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = LINE,
+			BorderSizePixel = 0, ZIndex = 8,
+		})
+		new('UIGradient', head[n .. 'Line'], { Transparency = FADE })
 		head[n .. 'Tab'] = t
 		conns[#conns + 1] = t.Activated:Connect(function()
 			S.tab = n
@@ -318,20 +338,13 @@ local function style()
 	end
 	conns[#conns + 1] = holder:GetPropertyChangedSignal('AbsoluteSize'):Connect(fit)
 	fit()
-end
-
-local function chip(text, color, order)
-	local c = new('TextLabel', head.chips, {
-		Name = 'Chip', Size = UDim2.fromOffset(0, 22), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = BLACK, BackgroundTransparency = DARK, BorderSizePixel = 0,
-		Text = text, TextColor3 = color, FontFace = BOLD, TextSize = 14, ZIndex = 7, LayoutOrder = order,
-	})
-	new('UICorner', c, { CornerRadius = UDim.new(0, 3) })
-	new('UIPadding', c, { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) })
+	stayOpen()
 end
 
 -- The game's own dye and blessing boxes, moved out of the stats list into popups on two small circles.
 local POPUP_Z = 40
-local function dots()
+local function dots(d, remove)
+	head.tip.Visible = false
 	for _, o in ipairs(S.popups or {}) do
 		o:Destroy()
 	end
@@ -349,9 +362,17 @@ local function dots()
 			boxes[#boxes + 1] = { box = o, icon = icon, dye = icon.Name == 'Dyed' }
 		end
 	end
+	if d.skin then
+		local ref, art = d.skin, nil
+		for _, n in ipairs({ 'Icon', 'Image', 'Texture', 'Decal' }) do
+			local v = ref:FindFirstChild(n)
+			art = art or v and v:IsA('ValueBase') and tostring(v.Value) or v and v:IsA('Decal') and v.Texture or nil
+		end
+		table.insert(boxes, 1, { skin = ref.Name, art = art })
+	end
 	for i, e in ipairs(boxes) do
 		local box, gap = e.box, nil
-		for _, o in ipairs(card.Stats:GetChildren()) do -- the empty space above it goes too
+		for _, o in ipairs(box and card.Stats:GetChildren() or {}) do -- the empty space above it goes too
 			if o.Name == 'StatSpacing' and o.Visible and o.LayoutOrder <= box.LayoutOrder and (not gap or o.LayoutOrder > gap.LayoutOrder) then
 				gap = o
 			end
@@ -361,11 +382,21 @@ local function dots()
 		end
 		local dot = new('TextButton', head.dots, {
 			Name = 'Dot', Size = UDim2.fromOffset(26, 26), BackgroundColor3 = BLACK, BorderSizePixel = 0, AutoButtonColor = false, Text = '',
-			ZIndex = 8, LayoutOrder = e.dye and 2 or 1,
+			ZIndex = 8, LayoutOrder = e.skin and 1 or e.dye and 3 or 2,
 		})
 		new('UICorner', dot, { CornerRadius = UDim.new(1, 0) })
 		local ring = new('UIStroke', dot, { Color = LINE, Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
-		local pic = e.icon:Clone()
+		local pic
+		if e.icon then
+			pic = e.icon:Clone()
+		elseif e.art and e.art ~= '' then
+			pic = Instance.new('ImageLabel')
+			pic.BackgroundTransparency, pic.ScaleType = 1, Enum.ScaleType.Fit
+			pic.Image = tonumber(e.art) and 'rbxassetid://' .. e.art or e.art
+		else
+			pic = Instance.new('TextLabel')
+			pic.BackgroundTransparency, pic.Text, pic.TextColor3, pic.FontFace, pic.TextSize = 1, 'A', TITLE, BOLD, 14
+		end
 		for _, o in ipairs(pic:GetChildren()) do
 			if o:IsA('UIAspectRatioConstraint') then
 				o:Destroy()
@@ -376,7 +407,7 @@ local function dots()
 		pic.Parent = dot
 
 		local pop = new('Frame', card, {
-			Name = 'SB2CardPopup', AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -PAD, 0, 88), Size = UDim2.fromOffset(278, 0),
+			Name = 'SB2CardPopup', AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -PAD, 0, 96), Size = UDim2.fromOffset(278, 0),
 			AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = BACK, BorderSizePixel = 0, ZIndex = POPUP_Z, Visible = false,
 		})
 		new('UICorner', pop, { CornerRadius = UDim.new(0, 8) })
@@ -384,8 +415,15 @@ local function dots()
 		new('UIPadding', pop, {
 			PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6),
 		})
+		new('UIListLayout', pop, { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder })
+		if not box then
+			box = new('TextLabel', pop, {
+				Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, FontFace = FONT, TextSize = 16,
+				TextColor3 = TITLE, TextWrapped = true, Text = e.skin, ZIndex = 1,
+			})
+		end
 		box.Parent = pop
-		box.Position = UDim2.new()
+		box.Position, box.LayoutOrder = UDim2.new(), 1
 		for _, o in ipairs(box:GetDescendants()) do
 			if o:IsA('GuiObject') then
 				o.ZIndex += POPUP_Z
@@ -393,20 +431,44 @@ local function dots()
 		end
 		box.ZIndex += POPUP_Z
 		S.popups[i] = pop
+		local off = remove[e.skin and 'skin' or e.dye and 'dye' or '']
+		if off then -- the game's own button; it asks nothing, so it is in here and not on the circle
+			dress(off, 0, 0, 100, 28, BLACK, TEXT, 'line')
+			off.Size, off.LayoutOrder, off.TextSize, off.Parent = UDim2.new(1, 0, 0, 28), 2, 15, pop
+			for _, o in ipairs(off:GetDescendants()) do
+				if o:IsA('GuiObject') then
+					o.ZIndex += POPUP_Z
+				end
+			end
+			off.ZIndex += POPUP_Z
+		end
+		local over = 0
 		local function show(on)
 			for _, o in ipairs(S.popups) do
 				o.Visible = on and o == pop
 			end
 			ring.Color = on and TITLE or LINE
 		end
-		dot.MouseEnter:Connect(function()
+		local function enter()
+			over += 1
 			show(true)
-		end)
-		dot.MouseLeave:Connect(function()
-			show(false)
-		end)
+		end
+		local function leave() -- time to get from the circle into the popup
+			over += 1
+			local my = over
+			task.delay(0.25, function()
+				if over == my and pop.Parent and pop.Visible then
+					show(false)
+				end
+			end)
+		end
+		dot.MouseEnter:Connect(enter)
+		dot.MouseLeave:Connect(leave)
+		pop.MouseEnter:Connect(enter)
+		pop.MouseLeave:Connect(leave)
 		dot.Activated:Connect(function(input) -- phones have no hover
 			if input and input.UserInputType == Enum.UserInputType.Touch then
+				over += 1
 				show(not S.tapped)
 				S.tapped = not S.tapped
 			end
@@ -446,9 +508,9 @@ function S.showTab()
 	local copies = many and S.tab == 'copies'
 	head.statsTab.Visible, head.copiesTab.Visible = many, many
 	for tab, open in pairs({ [head.statsTab] = not copies, [head.copiesTab] = copies }) do
-		tab.BackgroundColor3, tab.BackgroundTransparency = open and GOLD or BLACK, open and 0 or DARK
-		tab.TextColor3 = open and BLACK or TEXT
+		tab.TextColor3 = open and TITLE or MUTED
 	end
+	head.statsLine.Visible, head.copiesLine.Visible = not copies, copies
 	head.copiesTab.Text = 'Copies (' .. commas(S.total) .. ')'
 	local top = many and TOP + 34 or TOP
 	card.Stats.Position = UDim2.fromOffset(PAD, top)
@@ -495,12 +557,74 @@ local function lookUp(groups)
 	end
 end
 
+-- the item on the card, or another copy when that one is gone
+local function current()
+	local item = S.data and S.data.item
+	if not item or item.Parent then
+		return item
+	end
+	for _, it in ipairs(S.home and S.home:GetChildren() or {}) do
+		if it.Name == item.Name then
+			return it
+		end
+	end
+end
+
+-- S.keep: when a button in STAY was pressed. The next close is then the game's, not yours.
+function stayOpen()
+	local page = holder.Parent
+	local main = page:FindFirstAncestor('MainFrame')
+	local function pageOpen()
+		return page.Visible and (not main or main.Visible)
+	end
+	conns[#conns + 1] = holder:GetPropertyChangedSignal('Visible'):Connect(function()
+		if holder.Visible then
+			return
+		end
+		task.defer(function() -- after every other handler of the same click, still before the next frame
+			local at = S.keep
+			if not S.on or not at or holder.Visible then
+				return
+			end
+			S.keep = nil
+			local item = os.clock() - at < 10 and pageOpen() and current()
+			if item then
+				if type(setthreadidentity) == 'function' then
+					pcall(setthreadidentity, 2)
+				end
+				S.show(item)
+			end
+		end)
+	end)
+	for _, o in ipairs({ page, main }) do
+		conns[#conns + 1] = o:GetPropertyChangedSignal('Visible'):Connect(function()
+			if not pageOpen() then
+				S.keep = nil
+				if holder.Visible then
+					pcall(env.cancelInspect)
+				end
+			end
+		end)
+	end
+end
+local function onPress(b, stay)
+	local function press()
+		S.keep = stay and os.clock() or nil
+	end
+	b.MouseButton1Click:Connect(press) -- both: whichever the game uses, this one is there in time
+	b.Activated:Connect(press)
+end
+
 -- a short summary of everything the card shows; when it changes, the card is drawn again
 local function markOf()
 	local d = S.data
 	local t = { tostring(d.item.Parent) }
 	for i, it in ipairs(S.watch) do
 		t[i + 1] = it.Parent and keyOf(it) or 'gone'
+	end
+	local prof = d.item.Parent and d.item.Parent.Parent
+	for _, e in ipairs(prof and prof:FindFirstChild('Equip') and prof.Equip:GetChildren() or {}) do
+		t[#t + 1] = e.Name .. '=' .. (e:IsA('ValueBase') and tostring(e.Value) or '') -- Equip turns into Unequip
 	end
 	return table.concat(t, ';') .. (S.added or 0)
 end
@@ -534,16 +658,7 @@ local function follow(d, groups)
 		while S.on and S.token == my and holder.Visible do
 			task.wait(0.4)
 			if S.on and S.token == my and holder.Visible and not S.busy and S.mark ~= markOf() then
-				local item = S.data.item
-				if not item.Parent then -- this copy left: go to another one, or close
-					item = nil
-					for _, it in ipairs(S.home and S.home:GetChildren() or {}) do
-						if it.Name == S.data.item.Name then
-							item = it
-							break
-						end
-					end
-				end
+				local item = current() -- this copy left: go to another one, or close
 				if item then
 					S.show(item)
 				else
@@ -824,7 +939,9 @@ function drawCopies(d)
 end
 
 -- The game tints its buttons gold again on every hover, so the colour you see is a plate behind the (see-through) button.
-local function dress(b, x, y, w, h, color, text, left)
+-- look: 'line' = black with a thin outline, 'text' = only words, otherwise filled
+function dress(b, x, y, w, h, color, text, look, edge)
+	local left = look == 'text'
 	for _, o in ipairs(b:GetChildren()) do
 		if o:IsA('UITextSizeConstraint') or o:IsA('UIStroke') then
 			o:Destroy()
@@ -839,13 +956,21 @@ local function dress(b, x, y, w, h, color, text, left)
 	b.TextTruncate = Enum.TextTruncate.AtEnd
 	b.TextXAlignment = left and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
 	if left then
-		new('UIPadding', b, { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 8) })
+		new('UIPadding', b, { PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 2) })
+		b.MouseEnter:Connect(function()
+			b.TextColor3 = TITLE
+		end)
+		b.MouseLeave:Connect(function()
+			b.TextColor3 = text
+		end)
+		return
 	end
 	local plate = new('Frame', b, {
-		Name = 'Plate', Size = left and UDim2.new(1, 18, 1, 0) or UDim2.fromScale(1, 1), Position = UDim2.fromOffset(left and -10 or 0, 0),
-		BackgroundColor3 = color, BackgroundTransparency = left and DARK or 0, BorderSizePixel = 0, ZIndex = 7,
+		Name = 'Plate', Size = UDim2.fromScale(1, 1), BackgroundColor3 = color, BackgroundTransparency = look == 'line' and DARK or 0, BorderSizePixel = 0, ZIndex = 7,
 	})
-	if not left then -- the darker edge under SB2's buttons
+	if look == 'line' then
+		new('UIStroke', plate, { Color = edge or LINE, Thickness = 1, Transparency = 0.35 })
+	else -- the darker edge under SB2's buttons
 		new('Frame', plate, {
 			AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = BLACK,
 			BackgroundTransparency = 0.7, BorderSizePixel = 0, ZIndex = 7,
@@ -863,29 +988,36 @@ local function dress(b, x, y, w, h, color, text, left)
 	end)
 end
 
--- the game's own star and lock pictures, only the ones that are true
-local function marks(item)
-	local show = {}
-	if item:GetAttribute('Favorited') then
-		show[#show + 1] = 5078542968
-	end
-	if item:GetAttribute('Locked') then
-		show[#show + 1] = 691319439
-	end
-	if #show == 0 then
+-- the star and lock next to the X: bright when on. The button on top is the game's own; without one it only shows.
+local function corner(x, id, on, b)
+	local pic = new('ImageLabel', b or head.icons, {
+		Size = UDim2.fromOffset(22, 22), Position = b and UDim2.fromOffset(2, 3) or UDim2.fromOffset(x + 2, PAD + 3), BackgroundTransparency = 1,
+		Image = 'rbxassetid://' .. id, ImageTransparency = on and 0 or 0.65, ScaleType = Enum.ScaleType.Fit, ZIndex = 9,
+	})
+	if not b then
 		return
 	end
-	local c = new('Frame', head.chips, {
-		Name = 'Chip', Size = UDim2.fromOffset(#show * 20 + 8, 22), BackgroundColor3 = BLACK, BackgroundTransparency = DARK, BorderSizePixel = 0,
-		ZIndex = 7, LayoutOrder = 3,
-	})
-	new('UICorner', c, { CornerRadius = UDim.new(0, 3) })
-	for i, id in ipairs(show) do
-		new('ImageLabel', c, {
-			Position = UDim2.fromOffset(4 + (i - 1) * 20, 1), Size = UDim2.fromOffset(20, 20), BackgroundTransparency = 1,
-			Image = 'rbxassetid://' .. id, ScaleType = Enum.ScaleType.Fit, ZIndex = 8,
-		})
+	local says = b.Text
+	b:RemoveTag('ScaledText')
+	b.AnchorPoint, b.SizeConstraint = Vector2.zero, Enum.SizeConstraint.RelativeXY
+	b.Position, b.Size = UDim2.fromOffset(x, PAD), UDim2.fromOffset(26, 28)
+	b.BackgroundTransparency, b.BorderSizePixel, b.ZIndex = 1, 0, 8
+	b.TextTransparency, b.TextStrokeTransparency = 1, 1
+	for _, o in ipairs(b:GetChildren()) do
+		if o:IsA('UIStroke') then
+			o:Destroy()
+		end
 	end
+	b.MouseEnter:Connect(function()
+		pic.ImageTransparency = on and 0 or 0.25
+		head.tip.Text, head.tip.Visible = says, true
+	end)
+	b.MouseLeave:Connect(function()
+		pic.ImageTransparency = on and 0 or 0.65
+		if head and head.tip.Text == says then
+			head.tip.Visible = false
+		end
+	end)
 end
 
 local function draw(d)
@@ -899,26 +1031,38 @@ local function draw(d)
 		color = Theme.rarityBorderColors.Burst or color -- its own colour is almost black
 	end
 	head.name.Text = d.name
-	local kind = { ('<font color="#%s">%s</font>'):format(color:ToHex(), d.rarity or ''), d.classname }
+	local kind = { ('<font color="#%s">%s</font>'):format(color:ToHex(), d.rarity or '') }
 	if (tonumber(d.level) or 0) > 0 then
 		kind[#kind + 1] = 'Lv. ' .. d.level
 	end
-	head.kind.Text = table.concat(kind, '  ·  ')
-	for _, o in ipairs(head.chips:GetChildren()) do
-		if o.Name == 'Chip' then
-			o:Destroy()
+	if viewing then
+		kind[#kind + 1] = safe(prof.Name) .. ' has ' .. commas(own)
+	else
+		local more = G.SB2VisualAmounts -- made-up amounts (VisualAmounts.lua), only on your screen
+		local shown = own + (type(more) == 'table' and type(more.extra) == 'function' and more.extra() or 0)
+		if shown > 1 then
+			kind[#kind + 1] = 'x' .. commas(shown)
 		end
 	end
 	if d.equipped then
-		chip('Equipped', GREEN, 1)
+		kind[#kind + 1] = ('<font color="#%s">Equipped</font>'):format(GREEN:ToHex())
 	end
-	chip(viewing and prof.Name .. ' has ' .. commas(own) or 'You own ' .. commas(own), TEXT, 2)
-	marks(d.item)
-	if d.skin then
-		chip('Aura: ' .. d.skin.Name, TITLE, 5)
+	head.kind.Text = table.concat(kind, '  ·  ')
+	head.icons:ClearAllChildren()
+	local remove = {}
+	for _, b in ipairs(card.Buttons:GetChildren()) do
+		local what = b:IsA('TextButton') and not viewing and REMOVE[b.Text]
+		if what then
+			remove[what] = b
+			onPress(b, true) -- it moves into a popup, so the loop below does not see it
+		end
 	end
-
-	dots()
+	dots(d, remove)
+	for _, b in pairs(remove) do -- nothing to put it in: an ordinary button
+		if b.Parent == card.Buttons then
+			b:SetAttribute('SB2Loose', true)
+		end
+	end
 	-- stats: the game's own lines, one quiet size
 	local any = false
 	for _, o in ipairs(card.Stats:GetChildren()) do
@@ -930,7 +1074,7 @@ local function draw(d)
 				t:SetAttribute('ViewportScale', nil)
 				t.TextScaled, t.TextSize, t.FontFace = false, t == v and 16 or 17, t == v and BOLD or FONT
 			end
-			o.Size, o.TextColor3 = UDim2.new(1, 0, 0, 25), MUTED
+			o.Size, o.TextColor3 = UDim2.new(1, 0, 0, 26), MUTED
 			if v then
 				v.Text = commas(v.Text)
 			end
@@ -961,15 +1105,19 @@ local function draw(d)
 	local main, small, info, delete, close = {}, {}, {}, nil, nil
 	for _, b in ipairs(card.Buttons:GetChildren()) do
 		if b:IsA('TextButton') and b.Name ~= 'SB2Card' then
+			onPress(b, STAY[b.Text])
 			if b.Text == 'Cancel' then
 				close = b
-			elseif viewing and (b.Text == 'Delete' or MAIN[b.Text] or SMALL[b.Text]) then
+			elseif viewing and (b.Text == 'Delete' or MAIN[b.Text] or SMALL[b.Text] or CORNER[b.Text] or REMOVE[b.Text]) then
 				b.Visible = false
 			elseif b.Text == 'Delete' then
 				delete = b
 			elseif MAIN[b.Text] then
 				main[#main + 1] = b
-			elseif SMALL[b.Text] then
+			elseif CORNER[b.Text] then
+				local c = CORNER[b.Text]
+				corner(W - PAD - 28 - (c[1] == 5078542968 and 36 or 66), c[1], c[2], b)
+			elseif SMALL[b.Text] or b:GetAttribute('SB2Loose') then
 				small[#small + 1] = b
 			elseif d.skin and b.Text:find('^Aura:') then
 				b.Visible = false -- the chip at the top says it already
@@ -978,12 +1126,19 @@ local function draw(d)
 			end
 		end
 	end
+	if viewing then
+		for attr, at in pairs({ Favorited = { 36, 5078542968 }, Locked = { 66, 691319439 } }) do
+			if d.item:GetAttribute(attr) then
+				corner(W - PAD - 28 - at[1], at[2], true)
+			end
+		end
+	end
 	local w, y = W - RIGHT - PAD, TOP
 	local half = (w - 6) / 2
-	local function pairs2(list, h, back, ink)
+	local function pairs2(list, h, first)
 		for i, b in ipairs(list) do
 			local last = i == #list and i % 2 == 1
-			dress(b, RIGHT + (i % 2 == 0 and half + 6 or 0), y, last and w or half, h, back, ink)
+			dress(b, RIGHT + (i % 2 == 0 and half + 6 or 0), y, last and w or half, h, first and i == 1 and GOLD or BLACK, first and i == 1 and BLACK or TEXT, not (first and i == 1) and 'line' or nil)
 			if #b.Text > 13 and not last then
 				b.TextSize = 14
 			end
@@ -992,14 +1147,14 @@ local function draw(d)
 			end
 		end
 	end
-	pairs2(main, 38, GOLD, BLACK)
-	pairs2(small, 32, BUTTON, TEXT)
+	pairs2(main, 38, true)
+	pairs2(small, 32)
 	for _, b in ipairs(info) do
-		dress(b, RIGHT, y, w, 24, BLACK, MUTED, true)
+		dress(b, RIGHT, y, w, 24, BLACK, MUTED, 'text')
 		y += 28
 	end
 	if delete then
-		dress(delete, RIGHT, y, w, 32, DELETE, BLACK)
+		dress(delete, RIGHT, y, w, 32, BLACK, RED, 'line', DELETE)
 	end
 	S.delete = delete
 	S.rightEnd = delete and math.min(y + 42, H - PAD) or y - 6
@@ -1011,6 +1166,7 @@ local function draw(d)
 		close = new('TextButton', card.Buttons, { Text = 'X', AutoButtonColor = false })
 		S.close = close
 		close.Activated:Connect(function()
+			S.keep = nil
 			env.cancelInspect()
 		end)
 	end
@@ -1122,6 +1278,9 @@ function S.set(want)
 			env.inspectInventoryItem = function(d)
 				if type(setthreadidentity) == 'function' then
 					pcall(setthreadidentity, 2) -- the game's own level, or its code will not load
+				end
+				if not S.picking then
+					S.keep = nil -- you opened another item
 				end
 				original(d)
 				local fine, why = pcall(draw, d)
