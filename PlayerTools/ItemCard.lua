@@ -8,8 +8,9 @@
 -- The card is only as tall as what is in it, and it follows changes (an aura put on, a copy traded away) while open.
 -- On someone else's item only the info and Origin / Aura lines show: the rest cannot work there.
 -- A dye and a blessing / curse are small circles next to the rarity: point at one (or tap it) to see its details.
+-- Equip, Lock, Favorite, Remove Aura and the like leave it open; X or closing the inventory closes it.
 -- If anything goes wrong it puts the game's own window back.
-local VERSION = 'item-card-v10-icons'
+local VERSION = 'item-card-v11-stays-open'
 local G = getgenv()
 if type(G.SB2ItemCard) == 'table' and type(G.SB2ItemCard.set) == 'function' then
 	pcall(G.SB2ItemCard.set, false)
@@ -45,8 +46,14 @@ local SMALL = {
 	['Remove Aura'] = true, ['Remove Vanity'] = true, ['Remove Dye'] = true,
 }
 
+-- the game closes its window after these too; the card opens again on the same item (Use, Apply and Delete lead somewhere else)
+local STAY = { ['Equip Right'] = true, ['Equip Left'] = true, ['Equip'] = true, ['Wear'] = true, ['Mount'] = true, ['Unequip'] = true }
+for text in pairs(SMALL) do
+	STAY[text] = true
+end
+
 local conns, made, changed = {}, {}, {}
-local fitHeight, tagsOf, drawCopies
+local fitHeight, tagsOf, drawCopies, stayOpen
 local Bless
 local env, original, Theme, Inv, UI, holder, card, head
 local function set(o, props)
@@ -318,6 +325,7 @@ local function style()
 	end
 	conns[#conns + 1] = holder:GetPropertyChangedSignal('AbsoluteSize'):Connect(fit)
 	fit()
+	stayOpen()
 end
 
 local function chip(text, color, order)
@@ -495,12 +503,74 @@ local function lookUp(groups)
 	end
 end
 
+-- the item on the card, or another copy when that one is gone
+local function current()
+	local item = S.data and S.data.item
+	if not item or item.Parent then
+		return item
+	end
+	for _, it in ipairs(S.home and S.home:GetChildren() or {}) do
+		if it.Name == item.Name then
+			return it
+		end
+	end
+end
+
+-- S.keep: when a button in STAY was pressed. The next close is then the game's, not yours.
+function stayOpen()
+	local page = holder.Parent
+	local main = page:FindFirstAncestor('MainFrame')
+	local function pageOpen()
+		return page.Visible and (not main or main.Visible)
+	end
+	conns[#conns + 1] = holder:GetPropertyChangedSignal('Visible'):Connect(function()
+		if holder.Visible then
+			return
+		end
+		task.defer(function() -- after every other handler of the same click, still before the next frame
+			local at = S.keep
+			if not S.on or not at or holder.Visible then
+				return
+			end
+			S.keep = nil
+			local item = os.clock() - at < 10 and pageOpen() and current()
+			if item then
+				if type(setthreadidentity) == 'function' then
+					pcall(setthreadidentity, 2)
+				end
+				S.show(item)
+			end
+		end)
+	end)
+	for _, o in ipairs({ page, main }) do
+		conns[#conns + 1] = o:GetPropertyChangedSignal('Visible'):Connect(function()
+			if not pageOpen() then
+				S.keep = nil
+				if holder.Visible then
+					pcall(env.cancelInspect)
+				end
+			end
+		end)
+	end
+end
+local function onPress(b, stay)
+	local function press()
+		S.keep = stay and os.clock() or nil
+	end
+	b.MouseButton1Click:Connect(press) -- both: whichever the game uses, this one is there in time
+	b.Activated:Connect(press)
+end
+
 -- a short summary of everything the card shows; when it changes, the card is drawn again
 local function markOf()
 	local d = S.data
 	local t = { tostring(d.item.Parent) }
 	for i, it in ipairs(S.watch) do
 		t[i + 1] = it.Parent and keyOf(it) or 'gone'
+	end
+	local prof = d.item.Parent and d.item.Parent.Parent
+	for _, e in ipairs(prof and prof:FindFirstChild('Equip') and prof.Equip:GetChildren() or {}) do
+		t[#t + 1] = e.Name .. '=' .. (e:IsA('ValueBase') and tostring(e.Value) or '') -- Equip turns into Unequip
 	end
 	return table.concat(t, ';') .. (S.added or 0)
 end
@@ -534,16 +604,7 @@ local function follow(d, groups)
 		while S.on and S.token == my and holder.Visible do
 			task.wait(0.4)
 			if S.on and S.token == my and holder.Visible and not S.busy and S.mark ~= markOf() then
-				local item = S.data.item
-				if not item.Parent then -- this copy left: go to another one, or close
-					item = nil
-					for _, it in ipairs(S.home and S.home:GetChildren() or {}) do
-						if it.Name == S.data.item.Name then
-							item = it
-							break
-						end
-					end
-				end
+				local item = current() -- this copy left: go to another one, or close
 				if item then
 					S.show(item)
 				else
@@ -961,6 +1022,7 @@ local function draw(d)
 	local main, small, info, delete, close = {}, {}, {}, nil, nil
 	for _, b in ipairs(card.Buttons:GetChildren()) do
 		if b:IsA('TextButton') and b.Name ~= 'SB2Card' then
+			onPress(b, STAY[b.Text])
 			if b.Text == 'Cancel' then
 				close = b
 			elseif viewing and (b.Text == 'Delete' or MAIN[b.Text] or SMALL[b.Text]) then
@@ -1011,6 +1073,7 @@ local function draw(d)
 		close = new('TextButton', card.Buttons, { Text = 'X', AutoButtonColor = false })
 		S.close = close
 		close.Activated:Connect(function()
+			S.keep = nil
 			env.cancelInspect()
 		end)
 	end
@@ -1122,6 +1185,9 @@ function S.set(want)
 			env.inspectInventoryItem = function(d)
 				if type(setthreadidentity) == 'function' then
 					pcall(setthreadidentity, 2) -- the game's own level, or its code will not load
+				end
+				if not S.picking then
+					S.keep = nil -- you opened another item
 				end
 				original(d)
 				local fine, why = pcall(draw, d)
