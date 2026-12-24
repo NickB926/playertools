@@ -5,7 +5,7 @@
 	Translate, or to MyMemory (free, no key) while Google refuses; lines that already look English, and gamer slang, are not sent.
 	  getgenv().SB2ChatTranslate.set(true/false)
 ]]
-local VERSION = 'chat-translate-v34-kunin'
+local VERSION = 'chat-translate-v36-alert'
 local G = getgenv()
 if type(G.SB2ChatTranslate) == 'table' and type(G.SB2ChatTranslate.set) == 'function' then
 	pcall(G.SB2ChatTranslate.set, false)
@@ -47,7 +47,8 @@ bosses floor wave waves dungeon raid sword swords armor shield skill skills crys
 common uncommon burst arcadia between spooky terror kraken atheon rubricatus fuck fucking fuckin fucked shit shitty
 damn ass bitch crazy insane broken lag laggy lagging hacker hacker hacking cheater cheating exploit exploiter ban
 banned goat goated legit cool wanna gimme cuz cus coz bc w l k kk e f mb my yall aint oop oops ah ahh aw eh er hm hmm
-hmmm aww oww awww likely busy responding folks base based damage oracle primordial title merchant value edition scythe duality selling buying item items inventory weapon weapons craft crafting reaper rob ms mr pump pumps yato agp something again remind huh uh uhh um umm ooh ohh haha hahaha hehe hah ha heh wee]]):gmatch('%S+') do
+hmmm aww oww awww likely busy responding folks base based damage oracle primordial title merchant value edition scythe duality selling buying item items inventory weapon weapons craft crafting reaper rob ms mr pump pumps yato agp something again remind huh uh uhh um umm ooh ohh haha hahaha hehe hah ha heh wee
+merry christmas xmas happy holiday holidays eve santa gift gifts spare dang icic welp already here]]):gmatch('%S+') do
 	WORDS[w] = true
 end
 -- words Spanish / Portuguese players use just as much say nothing about the language
@@ -78,7 +79,7 @@ local SLANG = {
 	['check ko'] = 'let me check', ['sge pug flex'] = 'go on, keep flexing', ['pug flex'] = 'keep flexing', ['pati sa alt mo'] = 'on your alt too', ['galing mo'] = "you're so good", ['ang galing mo'] = "you're so good", ['ang galing'] = 'so good', oy = 'hey', oyy = 'hey', akina = 'give it here',
 	['oum sge'] = 'yeah ok', ['oum'] = 'yeah', ['sge'] = 'ok',
 	-- Bisaya
-	yawa = 'damn', ['bebe nemo'] = 'your babe', ['kunin mo'] = 'take it', ['kunin mo na'] = 'take it now', ['aguy ka'] = 'ouch', aguy = 'ouch', atay = 'damn', ['wako kaila ana pre'] = "I don't know that one, bro", ['say lain dia sword pre'] = 'what other swords are there, bro?', ['palantawa kobi nakay bob dira'] = 'let me see it, you have a BoB there', ['bebe nimo'] = 'your babe', ['wako kaila ana'] = "I don't know that one", ['unsay naa'] = 'what do you have?', ['unsa naa'] = 'what do you have?', nyahaha = 'hahaha',
+	yawa = 'damn', ['bebe nemo'] = 'your babe', ['maligayang pasko'] = 'merry Christmas', ['merry christmas po'] = 'merry Christmas', ['pamasko po'] = 'any Christmas gift for me?', ['ano daw'] = 'what did they say?', ['ano raw'] = 'what did they say?', ano = 'what?', ['kunin mo'] = 'take it', ['kunin mo na'] = 'take it now', ['aguy ka'] = 'ouch', aguy = 'ouch', atay = 'damn', ['wako kaila ana pre'] = "I don't know that one, bro", ['say lain dia sword pre'] = 'what other swords are there, bro?', ['palantawa kobi nakay bob dira'] = 'let me see it, you have a BoB there', ['bebe nimo'] = 'your babe', ['wako kaila ana'] = "I don't know that one", ['unsay naa'] = 'what do you have?', ['unsa naa'] = 'what do you have?', nyahaha = 'hahaha',
 	['title gani'] = 'the title, I said',
 	['kani ba'] = 'this one?', ['kana ba'] = 'that one?', kani = 'this one', kana = 'that one',
 	['gamay ra'] = 'just a little / low', ['ahh gamay ra'] = 'ahh just a little / low', ['gamay ra lage'] = "it's really low",
@@ -167,7 +168,7 @@ local TL_SURE, TL_MAYBE = {}, {}
 for w in ([[naka paldo ako ikaw mga yung kasi hindi wala meron bakit saan sino paano kuya salamat talaga pala naman
 nakuha nakakuha pahingi penge pwede magkano kayo tayo niya natin dito dyan lods tangina putangina gago ayaw ulit muna
 sige sobrang sobra nun diba sge oum mahal itsura yun iyon ilan akina gaga paldogs edi tas tapos makukuha makuha kukunin garapal kano omsim kotong tong pang pangbenta kagabi kahapon mamaya bukas ngayon kanina angas napanalunan nanalo panalo binigay bigay kanino sakin sayo galing akin iyo
-tol utol pare tropa bilis hirap astig ganda malas swerte kelan kailan ganun ganyan nyo ninyo]]):gmatch('%S+') do
+tol utol pare tropa bilis hirap astig ganda malas swerte kelan kailan ganun ganyan nyo ninyo ninang ninong pamasko namamasko maligayang pasko]]):gmatch('%S+') do
 	TL_SURE[w] = true
 end
 for w in ([[ng ang lang ko mo ka ba na sa po din rin daw sana tara ano oo kay si lakas grabe galing nasa may]]):gmatch('%S+') do
@@ -277,6 +278,7 @@ local function foreign(text, speaker)
 		return true
 	end
 	local low = text:lower():gsub("['’]", '')
+	low = low:gsub('%f[%a]x[%s%-]*mas?%f[%A]', 'xmas') -- "merry x ma": English, not Tagalog "ma" = mom
 	local total, known, both = 0, 0, 0
 	for w in low:gmatch('[%a\128-\255]+') do
 		local ascii = w:match('^%a+$')
@@ -648,6 +650,10 @@ local function handle(sc, row, token)
 	logLine(speaker, text, out)
 	if out and S.on and S.token == token then
 		addLine(sc, row, out)
+		local alert = G.SB2ChatAlert -- your alert words count in the English too
+		if type(alert) == 'table' and type(alert.check) == 'function' then
+			pcall(alert.check, tostring(speaker), text, out)
+		end
 	end
 end
 

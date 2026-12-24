@@ -10515,6 +10515,49 @@ local ok, err = pcall(function()
 				Default = true,
 				Tooltip = 'With many skills equipped the skill bar grows over the chat. This slides it to the right just enough to clear it.',
 			}, ChatBox)
+			-- PlayerTools/SkillMarks.lua (both)
+			moduleToggle('SkillReady', 'SkillMarks.lua', 'SB2SkillReady', {
+				Text = 'Dim skills on cooldown',
+				Default = true,
+				Tooltip = 'A skill on cooldown goes dark, and flashes once when it is ready again.',
+			}, ChatBox)
+			moduleToggle('SkillUsed', 'SkillMarks.lua', 'SB2SkillUsed', {
+				Text = 'Mark the skill killaura uses',
+				Default = true,
+				Tooltip = 'Gold frame around the skill killaura is hitting with. If it is not on your bar, its name shows above the bar.',
+			}, ChatBox)
+			-- PlayerTools/ChatAlert.lua
+			moduleToggle('ChatAlert', 'ChatAlert.lua', 'SB2ChatAlert', {
+				Text = 'Chat alerts',
+				Default = true,
+				Tooltip = 'A notification and a sound when someone says your name or one of your words in the chat, also when it was in another language.',
+			}, ChatBox)
+			ChatBox:AddToggle('ChatAlertMyName', {
+				Text = 'Alert on my name',
+				Default = true,
+				Tooltip = 'Your username, also without the numbers at the end, and your display name.',
+			}):OnChanged(function(on)
+				getgenv().SB2ChatAlertMyName = on == true
+				local s = getgenv().SB2ChatAlert
+				if type(s) == 'table' then
+					s.myName = on == true
+				end
+			end)
+			ChatBox:AddInput('ChatAlertWords', {
+				Text = 'Alert words',
+				Default = '',
+				Placeholder = 'trade, raid, boss',
+				Finished = false,
+				ClearTextOnFocus = false,
+				AllowEmpty = true,
+				Tooltip = 'Words that give a chat alert, with a comma between them. Only whole words count.',
+			}):OnChanged(function(v)
+				getgenv().SB2ChatAlertWords = tostring(v or '')
+				local s = getgenv().SB2ChatAlert
+				if type(s) == 'table' and type(s.setWords) == 'function' then
+					s.setWords(v)
+				end
+			end)
 			ChatBox:AddToggle('SkillBarDrag', {
 				Text = 'Drag skills to reorder',
 				Default = true,
@@ -10567,6 +10610,42 @@ local ok, err = pcall(function()
 				part('MenuLookChat', 'chat', 'Chat behind the menu', 'The menu covers the chat instead of the chat covering the menu.')
 			end
 			PT.addMenuLook(SelfTab:AddRightGroupbox('Game menu'))
+			-- the corners of the screen: PlayerTools/HudLook.lua + PartyLook.lua
+			PT.addScreenLook = function(box)
+				moduleToggle('HudLook', 'HudLook.lua', 'SB2HudLook', {
+					Text = 'New health + boost corner',
+					Default = true,
+					Tooltip = 'Health and stamina bars with the real numbers, level, XP, and boost time as hours and minutes. Only you see it.',
+				}, box)
+				box:AddDropdown('HudLookStyle', {
+					Text = 'Corner look',
+					Values = { 'Panel', 'Slim', 'Bars' },
+					Default = 'Panel',
+					Tooltip = 'Panel: one dark card. Slim: numbers above thin bars. Bars: thick bars with the numbers on them.',
+				}):OnChanged(function(v)
+					local s = getgenv().SB2HudLook
+					if type(s) == 'table' and type(s.setStyle) == 'function' then
+						s.setStyle(v)
+					end
+				end)
+				task.defer(function()
+					local s = getgenv().SB2HudLook
+					if type(s) == 'table' and type(s.setStyle) == 'function' and Options.HudLookStyle then
+						s.setStyle(Options.HudLookStyle.Value)
+					end
+				end)
+				moduleToggle('BossLook', 'BossLook.lua', 'SB2BossLook', {
+					Text = 'New boss bars',
+					Default = true,
+					Tooltip = 'Wide boss bars in the top middle with the real HP. Your party list stays up during a boss, the game hides it.',
+				}, box)
+				moduleToggle('PartyLook', 'PartyLook.lua', 'SB2PartyLook', {
+					Text = 'New party list',
+					Default = true,
+					Tooltip = 'Cleaner party list with working health bars (the game\'s own are always empty). Leave and Kick ask once more first.',
+				}, box)
+			end
+			PT.addScreenLook(SelfTab:AddRightGroupbox('Health, bosses + party'))
 			-- the trade window: PlayerTools/TradeLook.lua + TradeQueue.lua (its lag fix is in InventoryLagFix.lua)
 			PT.addTradeWindow = function(box)
 				moduleToggle('TradeLook', 'TradeLook.lua', 'SB2TradeLook', {
@@ -14712,6 +14791,8 @@ local ok, err = pcall(function()
 			return not p.plain and use or nil
 		end
 
+		combatState.used = {} -- [skill] = when killaura last hit with it ('' = a plain hit); SkillMarks.lua shows it
+		getgenv().SB2KillauraUsed = combatState.used
 		local fireMobAttack = function(mob, attackName)
 			if not mob or not mob.Parent or shouldSkipMob(mob) then
 				return false
@@ -14765,6 +14846,7 @@ local ok, err = pcall(function()
 				end
 			end
 			combatState.sentAt[mob] = sentNow
+			combatState.used[tag or ''] = sentNow
 
 			-- Wind Blast in Killaura: for ~2.6s after a Wind Blast cast the server takes
 			-- 'Wind Blast'-tagged hits (~2.4M each vs ~2.2M CTS, ~1M plain). Tag is dead outside it.
@@ -15841,6 +15923,7 @@ local ok, err = pcall(function()
 			end
 			for mob in combatState.fastMobs do
 				if mob.Parent and not isDeadMob(mob) then
+					combatState.used['Arch Lightning'] = os.clock()
 					pcall(function()
 						-- The game's own function always has this server's key. The saved copy went
 						-- stale on NickB926 (2026-12-22) and every fast hit was refused.
@@ -23828,6 +23911,58 @@ local ok, err = pcall(function()
 					pcall(writefile, RETRY_FILE, on and 'true' or 'false')
 				end
 			end)
+			-- Run counter + stop after X runs (PlayerTools/SpookyRuns.lua). Its own file remembers the count.
+			;(function()
+				if not (type(isfile) == 'function' and isfile('PlayerTools/SpookyRuns.lua')) then
+					return
+				end
+				pcall(function()
+					(loadstring or load)(readfile('PlayerTools/SpookyRuns.lua'), '=SpookyRuns')()
+				end)
+				local runs = getgenv().SB2SpookyRuns
+				if type(runs) ~= 'table' or type(runs.blocked) ~= 'function' then
+					return
+				end
+				SpookyBox:AddToggle('SpookyRunCounter', {
+					Text = 'Run counter',
+					Default = true,
+					Tooltip = 'Small box in the Spooky Dungeon with your finished runs, and how long they take. Drag it anywhere. Keeps counting when you change server.',
+				}):OnChanged(function(on)
+					runs.set(on == true)
+				end)
+				SpookyBox:AddToggle('SpookyStopRuns', {
+					Text = 'Stop after this many runs',
+					Default = runs.stop,
+					Tooltip = 'Auto retry and the Ignitus start stop when the number below is reached. Turning it on starts the count at 0. Reset the count to go again.',
+				}):OnChanged(function(on)
+					if getgenv().SB2ConfigLoading == true and (on == true) ~= runs.stop then
+						task.delay(2, function() -- a profile load is not your choice: put back what you had
+							if Toggles.SpookyStopRuns then
+								Toggles.SpookyStopRuns:SetValue(runs.stop)
+							end
+						end)
+						return
+					end
+					runs.setStop(on == true)
+				end)
+				SpookyBox:AddInput('SpookyRunGoal', {
+					Text = 'Runs',
+					Default = tostring(runs.goal),
+					Numeric = true,
+					Finished = true,
+					Placeholder = '50',
+				}):OnChanged(function(v)
+					if getgenv().SB2ConfigLoading ~= true then
+						runs.setGoal(v)
+					end
+				end)
+				SpookyBox:AddButton('Reset run counter', function()
+					runs.reset()
+				end)
+				task.defer(function()
+					runs.set(Toggles.SpookyRunCounter == nil or Toggles.SpookyRunCounter.Value == true)
+				end)
+			end)()
 			-- Auto party (PlayerTools/SpookyParty.lua): make a Spooky Dungeon party when you have
 			-- none, and keep it Public.
 			local function partyApi()

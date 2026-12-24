@@ -8,7 +8,7 @@
 	v2: optional auto retry in the Spooky Dungeon (Retry + Start, 3s after the rewards screen).
 	  getgenv().SB2DungeonEndGround.dropNow() / .setAutoRetry(true/false) / .unload()
 ]]
-local VERSION = 'dungeon-end-ground-v8-rewardsretry'
+local VERSION = 'dungeon-end-ground-v9-runs'
 local G = getgenv()
 if type(G.SB2DungeonEndGround) == 'table' and type(G.SB2DungeonEndGround.unload) == 'function' then
 	pcall(G.SB2DungeonEndGround.unload)
@@ -150,9 +150,15 @@ local function clickButton(btn)
 	return fired
 end
 
+-- Auto retry is on, and the number of runs picked in SpookyRuns.lua is not done yet
+local function wanted()
+	local r = G.SB2SpookyRuns
+	return S.autoRetry and not (type(r) == 'table' and type(r.blocked) == 'function' and r.blocked())
+end
+
 local retrying = false
 local function autoRetry()
-	if retrying or not S.autoRetry or game.PlaceId ~= SPOOKY_PLACE then
+	if retrying or not wanted() or game.PlaceId ~= SPOOKY_PLACE then
 		return
 	end
 	retrying = true
@@ -160,7 +166,7 @@ local function autoRetry()
 		task.wait(tonumber(S.retryDelay) or 0.3)
 		local t0 = os.clock()
 		local presses = 0
-		while S.alive and S.autoRetry and os.clock() - t0 < 45 do
+		while S.alive and wanted() and os.clock() - t0 < 45 do
 			if strangersHere() then
 				print('[DungeonEndGround] auto retry paused: non-whitelisted player in server')
 				break
@@ -186,10 +192,10 @@ local function autoRetry()
 				if presses == 0 and type(sp) == 'table' and type(sp.ready) == 'function' and not sp.ready() then
 					local w0 = os.clock()
 					print('[DungeonEndGround] waiting for the Public Spooky party before Start')
-					while os.clock() - w0 < (tonumber(S.partyWaitMax) or 12) and not sp.ready() and S.autoRetry do
+					while os.clock() - w0 < (tonumber(S.partyWaitMax) or 12) and not sp.ready() and wanted() do
 						task.wait(0.2)
 					end
-					if not S.autoRetry then
+					if not wanted() then
 						break
 					end
 				end
@@ -257,7 +263,7 @@ local rewardsIdleSince = nil
 local wasShown = rewardsShown()
 task.spawn(function()
 	while S.alive do
-		if S.autoRetry and not S.noIdleStart and game.PlaceId == SPOOKY_PLACE and not retrying and startScreenIdle() then
+		if wanted() and not S.noIdleStart and game.PlaceId == SPOOKY_PLACE and not retrying and startScreenIdle() then
 			idleSince = idleSince or os.clock()
 			if os.clock() - idleSince >= (tonumber(S.startIdleDelay) or 1) then
 				idleSince = nil
@@ -267,7 +273,7 @@ task.spawn(function()
 		else
 			idleSince = nil
 		end
-		if S.autoRetry and game.PlaceId == SPOOKY_PLACE and not retrying and stuckNoScreen() then
+		if wanted() and game.PlaceId == SPOOKY_PLACE and not retrying and stuckNoScreen() then
 			stuckSince = stuckSince or os.clock()
 			if os.clock() - stuckSince >= 5 then
 				stuckSince = nil
@@ -283,7 +289,7 @@ task.spawn(function()
 		-- v8: the game flashes the rewards screen at the START of a run too, so "it just appeared"
 		-- could already be used up when the real one shows at the end, and Retry never got pressed.
 		-- Now also: rewards up, no countdown, no run timer (run over) for 1.5s -> Retry + Start.
-		if shown and S.autoRetry and game.PlaceId == SPOOKY_PLACE and not retrying and not countdownOn()
+		if shown and wanted() and game.PlaceId == SPOOKY_PLACE and not retrying and not countdownOn()
 			and workspace:GetAttribute('DungeonTimeLimitFormatted') == nil
 		then
 			rewardsIdleSince = rewardsIdleSince or os.clock()

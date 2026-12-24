@@ -15,7 +15,7 @@
 	  'side' (default): stays in one place; drag it anywhere, the spot is remembered.
 	  'above': over that mob, sliding along the screen edge when the mob is out of view.
 ]]
-local BUILD = 'freeze-timers-v7-place'
+local BUILD = 'freeze-timers-v8-party'
 local G = getgenv()
 if type(G.SB2FreezeTimersUnload) == 'function' then
 	pcall(G.SB2FreezeTimersUnload)
@@ -311,7 +311,13 @@ local function place()
 		view = workspace.CurrentCamera.ViewportSize
 	end
 	local at = spot or Vector2.new(view.X - W - 16, view.Y * 0.36)
-	frame.Position = UDim2.fromOffset(math.clamp(at.X, 0, math.max(0, view.X - W)), math.clamp(at.Y, 0, math.max(0, view.Y - H)))
+	local x, y = math.clamp(at.X, 0, math.max(0, view.X - W)), at.Y
+	-- the party list (PartyLook.lua) in the top right pushes it down while it is there
+	local bottom = G.SB2PartyBottom or 0
+	if bottom > 0 and x + W > view.X - 236 then
+		y = math.max(y, bottom + game:GetService('GuiService'):GetGuiInset().Y + 6)
+	end
+	frame.Position = UDim2.fromOffset(x, math.clamp(y, 0, math.max(0, view.Y - H)))
 end
 place()
 track(gui:GetPropertyChangedSignal('AbsoluteSize'):Connect(place))
@@ -332,7 +338,7 @@ track(UserInputService.InputEnded:Connect(function(input)
 	if drag and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
 		drag = nil
 		if spot then
-			spot = Vector2.new(frame.Position.X.Offset, frame.Position.Y.Offset)
+			spot = Vector2.new(math.max(0, frame.Position.X.Offset), math.max(0, spot.Y))
 			pcall(writefile, POS_FILE, ('%d,%d'):format(spot.X, spot.Y))
 		end
 	end
@@ -397,6 +403,9 @@ track(RunService.Heartbeat:Connect(function()
 	end
 	local _, part = mobPos(mob)
 	current = mob
+	if not drag then
+		place()
+	end
 	gui.Enabled = G.SB2FreezeTimersOn ~= false
 	local h = healthOf(mob)
 	local now = os.clock()

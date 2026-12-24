@@ -24,7 +24,7 @@
 --     time in the background, new slots a few per frame.
 -- Any error falls back to the game's original function. getgenv().SB2InvFixRestore() undoes it.
 
-local BUILD = 'invlagfix-v21-many'
+local BUILD = 'invlagfix-v24-huge'
 local g = getgenv()
 
 -- On/off switch (PlayerTools > Inventory > "Inventory lag fix"), saved for every account.
@@ -395,6 +395,7 @@ end
 -- attributes like Favorited/Locked/blessing) or to your equipment marks it stale.
 local listVersion = 0
 local cached = { ver = -1, rows = nil, at = 0 }
+local shownList -- the list last handed to the game's own inventory page
 local keptFor -- the list last handed to the trade window
 local watchConns = {}
 local touched, touchedN = {}, 0 -- items added, removed or changed since the kept list was made
@@ -499,7 +500,41 @@ g.SB2InvFixCacheStats = function()
 	return { version = listVersion, cachedVersion = cached.ver, rows = cached.rows and #cached.rows or 0, watching = watching, conns = #watchConns }
 end
 
--- Bring the kept list up to date. Few changes: take those rows out and slot the new ones in. Else: all again.
+local BIG, countedAt = 20000, 0
+local function tooOld() -- safety: everything again now and then, even if no change was seen
+	return os.clock() - cached.at > (cached.rows and #cached.rows >= BIG and 3600 or 600)
+end
+-- put new rows in their place in a sorted list
+local function slotIn(rows, new)
+	if #new <= 50 then
+		for _, r in ipairs(new) do
+			local lo, hi = 1, #rows + 1
+			while lo < hi do
+				local mid = (lo + hi) // 2
+				if before(r, rows[mid]) then
+					hi = mid
+				else
+					lo = mid + 1
+				end
+			end
+			table.insert(rows, lo, r)
+		end
+		return rows
+	end
+	table.sort(new, before)
+	local out, j = table.create(#rows + #new), 1
+	for _, r in ipairs(rows) do
+		while new[j] and before(new[j], r) do
+			out[#out + 1] = new[j]
+			j += 1
+		end
+		out[#out + 1] = r
+	end
+	table.move(new, j, #new, #out + 1, out)
+	return out
+end
+
+-- Bring the kept list up to date. Take the changed rows out and slot the new ones in; too many changes: all again.
 local function refreshKept()
 	local eq = equipSet(MY)
 	if equipTouched then
@@ -515,32 +550,34 @@ local function refreshKept()
 		end
 	end
 	local rows = cached.rows
-	if rows and touchedN <= 400 and os.clock() - cached.at < 600 then
+	if rows and touchedN <= math.max(400, #rows / 4) and not tooOld() then
 		local out = table.create(#rows)
 		for _, r in ipairs(rows) do
 			if not touched[r.item] then
 				out[#out + 1] = r
 			end
 		end
+		local new = {}
 		for item in pairs(touched) do
 			if item.Parent == MY.Inventory then
-				local new = rowCache[item] or newRow(item, eq, MY)
-				rowCache[item] = new
-				local lo, hi = 1, #out + 1
-				while lo < hi do
-					local mid = (lo + hi) // 2
-					if before(new, out[mid]) then
-						hi = mid
-					else
-						lo = mid + 1
-					end
-				end
-				table.insert(out, lo, new)
+				local row = rowCache[item] or newRow(item, eq, MY)
+				rowCache[item] = row
+				new[#new + 1] = row
 			end
 		end
+		out = slotIn(out, new)
 		cached.rows = out
-		if #out ~= #MY.Inventory:GetChildren() then -- missed something: do it properly
-			cached.rows = nil
+		-- counting a huge inventory takes a while by itself: not on every new item
+		if #out < BIG or os.clock() - countedAt > 60 then
+			countedAt = os.clock()
+			if #out ~= #MY.Inventory:GetChildren() then -- missed something: do it properly
+				cached.rows = nil
+			end
+		end
+		if cached.rows and shownList and shownList.delta then -- what the open page still has to take in
+			for item in pairs(touched) do
+				shownList.delta[item] = true
+			end
 		end
 	else
 		cached.rows = nil
@@ -548,6 +585,9 @@ local function refreshKept()
 	if not cached.rows then
 		cached.rows = buildSorted(MY, MY, true)
 		cached.at = os.clock()
+		if shownList then
+			shownList.delta = nil
+		end
 	end
 	table.clear(touched)
 	touchedN = 0
@@ -934,7 +974,81 @@ if ForgeMod and O.ForgeCount and Restrict then
 	end)
 end
 
-local shownList -- the list last handed to the game's own inventory page
+-- One new item used to rebuild every row and stack of the open page (300,000 items: over a second). This takes the
+-- list and the stacks it already shows and changes only what is different. nil = build it the normal way.
+local last = {} -- the newest stacks (Inv.StackItems below)
+local function patchShown(sorted, key, filter)
+	local kept = shownList
+	local set, was = kept.delta, kept.stacks
+	if not (set and was) or PICK.edited() then
+		return nil
+	end
+	local n = 0
+	for _ in pairs(set) do
+		n += 1
+	end
+	if n == 0 or n > 2000 then
+		return nil
+	end
+	local new, hit = {}, {}
+	for item in pairs(set) do
+		local row = item.Parent == MY.Inventory and rowCache[item]
+		if row and row.equipped then
+			return nil
+		end
+		if row and passesFilter(row, filter) then
+			local v = table.clone(row)
+			local id = row._sid
+			if not id then
+				id = v.name
+				for _, rule in ipairs(PICK.rules) do
+					id = id .. (rule(v, {}) or '')
+				end
+				row._sid = id
+			end
+			v.StackID, v._sid = id, id
+			hit[id] = true
+			new[#new + 1] = v
+		end
+	end
+	local out = table.create(#kept.out + #new)
+	for _, v in ipairs(kept.out) do
+		if not set[v.item] then
+			out[#out + 1] = v
+		elseif v.equipped or not v.StackID then
+			return nil
+		else
+			hit[v.StackID] = true
+		end
+	end
+	out = slotIn(out, new)
+	-- the stacks these items were or are in get filled again; the others only get their new place
+	local stacks, pure = was.out, was.pure
+	for id in pairs(hit) do
+		stacks[id], pure[id] = nil, nil
+	end
+	for i, v in ipairs(out) do
+		local id = v.StackID
+		local s = stacks[id]
+		if not s then
+			stacks[id] = { Count = v.count, Data = v, Index = i }
+			pure[id] = { v.item }
+		else
+			s.Index = i
+			if hit[id] then
+				s.Count += 1
+				local list = pure[id]
+				list[#list + 1] = v.item
+			end
+		end
+	end
+	madeFrom[out] = { rows = sorted, key = key }
+	shownList = { rows = sorted, key = key, out = out, stacks = was, delta = {} }
+	last = { data = out, out = stacks, pure = pure, t = os.clock(), owner = was.owner, rows = sorted, key = key }
+	g.SB2InvFixPatched = (g.SB2InvFixPatched or 0) + 1
+	return out
+end
+
 local function fastInventoryData(filter, forPage, forTrade, forPick)
 	local view = LP:GetAttribute('ViewingProfile')
 	local base = baseProfile()
@@ -945,7 +1059,7 @@ local function fastInventoryData(filter, forPage, forTrade, forPick)
 	local sorted
 	if watching and prof == MY and base == MY then
 		-- safety: all again at least every 10 min even if no change was seen
-		if cached.rows == nil or cached.ver ~= listVersion or os.clock() - cached.at > 600 then
+		if cached.rows == nil or cached.ver ~= listVersion or tooOld() then
 			refreshKept()
 		end
 		sorted = cached.rows
@@ -956,6 +1070,15 @@ local function fastInventoryData(filter, forPage, forTrade, forPick)
 	local key = sorted == cached.rows and not forTrade and not forPick and filterKey(filter) or nil
 	if forPage and key and shownList and shownList.rows == sorted and shownList.key == key and not LP:GetAttribute('ViewingProfile') then
 		return shownList.out
+	end
+	if forPage and key and shownList and shownList.key == key and not LP:GetAttribute('ViewingProfile') then
+		local ok, out = pcall(patchShown, sorted, key, filter)
+		if ok and out then
+			return out
+		elseif not ok then
+			g.SB2InvFixPatchError = out
+			last = {} -- its stacks may be half changed
+		end
 	end
 	-- trade window: while your inventory stays the same, the same rows again with their counts put back
 	-- (the game lowers the counts of what is already in the offer)
@@ -994,7 +1117,7 @@ local function fastInventoryData(filter, forPage, forTrade, forPick)
 	if key then
 		madeFrom[out] = { rows = sorted, key = key }
 		if forPage then
-			shownList = { rows = sorted, key = key, out = out }
+			shownList = { rows = sorted, key = key, out = out, delta = {} }
 		end
 	end
 	return out
@@ -1068,7 +1191,7 @@ local function edited()
 	local e = editor or g.SB2ItemEditor
 	return type(e) == 'table' and type(e.overrides) == 'table' and next(e.overrides) ~= nil
 end
-PICK.edited = edited
+PICK.edited, PICK.rules = edited, rules or {}
 -- Same result as the game's StackItems; the name an item stacks under is remembered per item.
 local function fastStack(data)
 	local out, pure, seen = {}, {}, {}
@@ -1107,8 +1230,7 @@ local function copyLists(pure) -- the game's bulk delete takes items out of thes
 end
 
 -- Cleanup and placement both stack the same list in the same frame, and most opens stack the same items as
--- the open before: do it once.
-local last = {}
+-- the open before: do it once. (`last` is up at patchShown)
 function Inv.StackItems(owner, data)
 	local from = madeFrom[data]
 	local same = last.out and (data == last.data and os.clock() - last.t < 1 or from ~= nil and owner == last.owner and from.rows == last.rows and from.key == last.key)
@@ -1131,6 +1253,9 @@ function Inv.StackItems(owner, data)
 		pure = owner.PureStack
 	end
 	last = { data = data, out = out, pure = pure, t = os.clock(), owner = owner, rows = from and from.rows, key = from and from.key }
+	if from and shownList and shownList.out == data then
+		shownList.stacks = rules and not edited() and last or nil
+	end
 	owner.PureStack = copyLists(pure)
 	return out
 end
@@ -1797,7 +1922,17 @@ local function listStart(TV, scroll, owner, stats)
 			tradeOff[#tradeOff + 1] = c
 		end
 	end
-	local busy, i0, i1 = false, 1, 0
+	-- Rows r0..r1 are in the list. What is on screen goes in at once; the two rows beyond it on each side come
+	-- one per frame (a row of new slots costs the game 3-5 ms), and only rows that change are touched.
+	local busy, r0, r1, colsWas, stepping = false, 0, -1, 0, false
+	local function putRow(r, cols, parent)
+		for i = r * cols + 1, math.min(#TV.order, (r + 1) * cols) do
+			local b = TV.order[i]
+			if b.Parent ~= parent then
+				b.Parent = parent
+			end
+		end
+	end
 	function TV.update()
 		if busy or TV.list ~= list or not list.Parent then
 			return
@@ -1829,19 +1964,66 @@ local function listStart(TV, scroll, owner, stats)
 			if scroll.CanvasSize ~= canvas then
 				scroll.CanvasSize = canvas
 			end
-			local y = scroll.CanvasPosition.Y
-			local top = math.max(0, math.floor((y - gap) / rowH) - 2)
-			local a = top * cols + 1
-			local z = math.min(n, (math.floor((y + scroll.AbsoluteWindowSize.Y) / rowH) + 3) * cols)
-			if full or a ~= i0 or z ~= i1 then
-				i0, i1 = a, z
+			local y, lastRow = scroll.CanvasPosition.Y, math.ceil(n / cols) - 1
+			local see0 = math.clamp(math.floor((y - gap) / rowH), 0, math.max(0, lastRow))
+			local see1 = math.min(lastRow, math.floor((y + scroll.AbsoluteWindowSize.Y) / rowH))
+			local want0, want1 = math.max(0, see0 - 2), math.min(lastRow, see1 + 2)
+			local was0 = r0
+			if full or cols ~= colsWas or r1 < see0 - 1 or r0 > see1 + 1 then -- new list, or a jump past everything
+				if full or cols ~= colsWas then
+					if r0 > see0 or r1 < see1 then
+						r0, r1 = see0, see1
+					end
+					r0, r1 = math.max(r0, want0), math.min(r1, want1)
+				else
+					r0, r1 = see0, see1
+				end
+				colsWas = cols
+				local a, z = r0 * cols + 1, math.min(n, (r1 + 1) * cols)
 				for i, b in ipairs(TV.order) do
 					local want = i >= a and i <= z and list or nil
 					if b.Parent ~= want then
 						b.Parent = want
 					end
 				end
-				list.Position = TV.home + UDim2.fromOffset(0, math.floor(top * rowH + 0.5))
+				was0 = nil
+			else
+				local added = false
+				while r1 < see1 do
+					r1 += 1
+					putRow(r1, cols, list)
+					added = true
+				end
+				while r0 > see0 do
+					r0 -= 1
+					putRow(r0, cols, list)
+					added = true
+				end
+				if not added then
+					if r1 < want1 then
+						r1 += 1
+						putRow(r1, cols, list)
+					elseif r0 > want0 then
+						r0 -= 1
+						putRow(r0, cols, list)
+					elseif r0 < want0 - 1 then
+						putRow(r0, cols, nil)
+						r0 += 1
+					elseif r1 > want1 + 1 then
+						putRow(r1, cols, nil)
+						r1 -= 1
+					end
+				end
+			end
+			if r0 ~= was0 then
+				list.Position = TV.home + UDim2.fromOffset(0, math.floor(r0 * rowH + 0.5))
+			end
+			if not stepping and (r1 < want1 or r0 > want0 or r0 < want0 - 1 or r1 > want1 + 1) then
+				stepping = true
+				task.delay(0, function() -- next frame
+					stepping = false
+					TV.update()
+				end)
 			end
 		end)
 		busy = false
@@ -1870,6 +2052,21 @@ local function listStart(TV, scroll, owner, stats)
 		end
 	end
 	TV.list = list
+	-- After a join the game may still be filling this list itself (it began before we took over its
+	-- placement). Those slots were never counted: scroll area 0 high, all 1,265 of them drawn at once.
+	-- We only ever put known slots in the list, so an unknown one is the game's: take it in.
+	tradeConns[#tradeConns + 1] = list.ChildAdded:Connect(function(b)
+		if b:IsA('GuiButton') and not TV.members[b] then
+			TV.members[b] = true
+			again()
+		end
+	end)
+	-- and its last step sets the scroll area from the few rows that are on screen
+	tradeConns[#tradeConns + 1] = scroll:GetPropertyChangedSignal('CanvasSize'):Connect(function()
+		if not busy then
+			TV.queue()
+		end
+	end)
 	tradeConns[#tradeConns + 1] = scroll:GetPropertyChangedSignal('CanvasPosition'):Connect(TV.update)
 	tradeConns[#tradeConns + 1] = scroll:GetPropertyChangedSignal('AbsoluteWindowSize'):Connect(again)
 	tradeConns[#tradeConns + 1] = gl:GetPropertyChangedSignal('CellSize'):Connect(again)

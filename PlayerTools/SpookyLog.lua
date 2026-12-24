@@ -187,6 +187,9 @@ local function countRewards(info)
 	end
 	local dur = run and (os.clock() - run.start) or nil
 	run = nil
+	if type(G.SB2SpookyRuns) == 'table' and type(G.SB2SpookyRuns.finished) == 'function' then
+		pcall(G.SB2SpookyRuns.finished, dur) -- the run counter
+	end
 	local gained = {}
 	for _, item in pairs(list) do
 		item = tostring(item)

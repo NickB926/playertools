@@ -3,10 +3,13 @@
 -- Every button is still the game's own (and OriginInfo's): they are only moved and restyled, never replaced.
 -- With more than one copy there is a Copies tab: who each came from, and +upgrade, aura, lock. Pick one and the card
 -- shows that copy, so Equip, Lock and Delete use it (Delete starts with it, then the rest from the same person).
+-- Select on the Copies tab picks several of them, to lock, unlock or delete together (delete asks again first, and
+-- never takes locked or equipped ones).
 -- The card is only as tall as what is in it, and it follows changes (an aura put on, a copy traded away) while open.
 -- On someone else's item only the info and Origin / Aura lines show: the rest cannot work there.
+-- A dye and a blessing / curse are small circles next to the rarity: point at one (or tap it) to see its details.
 -- If anything goes wrong it puts the game's own window back.
-local VERSION = 'item-card-v5-live'
+local VERSION = 'item-card-v8-several'
 local G = getgenv()
 if type(G.SB2ItemCard) == 'table' and type(G.SB2ItemCard.set) == 'function' then
 	pcall(G.SB2ItemCard.set, false)
@@ -37,7 +40,7 @@ local SMALL = {
 }
 
 local conns, made, changed = {}, {}, {}
-local fitHeight, tagsOf
+local fitHeight, tagsOf, drawCopies
 local Bless
 local env, original, Theme, Inv, UI, holder, card, head
 local function set(o, props)
@@ -239,6 +242,13 @@ local function style()
 	new('UIListLayout', head.chips, {
 		FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder,
 	})
+	head.dots = add('Frame', card, {
+		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -PAD, 0, 56), Size = UDim2.fromOffset(60, 26), BackgroundTransparency = 1, ZIndex = 8,
+	})
+	new('UIListLayout', head.dots, {
+		FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Right, Padding = UDim.new(0, 8),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	})
 	head.none = add('TextLabel', card, {
 		Position = UDim2.fromOffset(PAD, TOP), Size = UDim2.fromOffset(RIGHT - PAD * 2, 24), BackgroundTransparency = 1, TextColor3 = MUTED,
 		FontFace = FONT, TextSize = 13, ZIndex = 7, TextXAlignment = Enum.TextXAlignment.Left, Text = 'No stats on this item', Visible = false,
@@ -259,6 +269,24 @@ local function style()
 			S.tab = n
 			S.showTab()
 		end)
+	end
+	-- under the list while picking several
+	head.bar = add('Frame', card, { Size = UDim2.fromOffset(RIGHT - PAD * 2, 56), BackgroundTransparency = 1, ZIndex = 7, Visible = false })
+	head.barText = new('TextLabel', head.bar, {
+		Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, FontFace = FONT, TextSize = 13, TextColor3 = MUTED, ZIndex = 8, Text = '',
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	head.barButtons = {}
+	for i, what in ipairs({ 'Lock', 'Unlock', 'Delete' }) do
+		local b = new('TextButton', head.bar, {
+			Position = UDim2.fromOffset((i - 1) * 91, 24), Size = UDim2.fromOffset(88, 30), BackgroundColor3 = BUTTON, BorderSizePixel = 0,
+			FontFace = BOLD, TextSize = 13, TextColor3 = what == 'Delete' and rgb(255, 170, 170) or TEXT, Text = what, ZIndex = 8,
+		})
+		new('UICorner', b, { CornerRadius = UDim.new(0, 6) })
+		b.Activated:Connect(function()
+			S.doAll(what)
+		end)
+		head.barButtons[what] = b
 	end
 	head.copies = add('ScrollingFrame', card, {
 		Position = UDim2.fromOffset(PAD, TOP + 34), Size = UDim2.fromOffset(RIGHT - PAD * 2, H - TOP - PAD - 34), BackgroundTransparency = 1,
@@ -293,6 +321,93 @@ local function chip(text, color, order)
 	new('UIPadding', c, { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) })
 end
 
+-- The game's own dye and blessing boxes, moved out of the stats list into popups on two small circles.
+local POPUP_Z = 40
+local function dots()
+	for _, o in ipairs(S.popups or {}) do
+		o:Destroy()
+	end
+	S.popups = {}
+	for _, o in ipairs(head.dots:GetChildren()) do
+		if o:IsA('GuiObject') then
+			o:Destroy()
+		end
+	end
+	local boxes = {}
+	for _, o in ipairs(card.Stats:GetChildren()) do
+		local title = o.Name == 'StatMethodEntry' and o:IsA('Frame') and o:FindFirstChild('Title')
+		local icon = title and (title:FindFirstChild('Dyed') or (o:FindFirstChild('Potential') or o:FindFirstChild('BlessingStatTemplate')) and title:FindFirstChild('Icon'))
+		if icon then
+			boxes[#boxes + 1] = { box = o, icon = icon, dye = icon.Name == 'Dyed' }
+		end
+	end
+	for i, e in ipairs(boxes) do
+		local box, gap = e.box, nil
+		for _, o in ipairs(card.Stats:GetChildren()) do -- the empty space above it goes too
+			if o.Name == 'StatSpacing' and o.Visible and o.LayoutOrder <= box.LayoutOrder and (not gap or o.LayoutOrder > gap.LayoutOrder) then
+				gap = o
+			end
+		end
+		if gap then
+			gap.Visible = false
+		end
+		local dot = new('TextButton', head.dots, {
+			Name = 'Dot', Size = UDim2.fromOffset(26, 26), BackgroundColor3 = BUTTON, BorderSizePixel = 0, AutoButtonColor = false, Text = '',
+			ZIndex = 8, LayoutOrder = e.dye and 2 or 1,
+		})
+		new('UICorner', dot, { CornerRadius = UDim.new(1, 0) })
+		local ring = new('UIStroke', dot, { Color = LINE, Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+		local pic = e.icon:Clone()
+		for _, o in ipairs(pic:GetChildren()) do
+			if o:IsA('UIAspectRatioConstraint') then
+				o:Destroy()
+			end
+		end
+		pic.AnchorPoint, pic.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+		pic.Size, pic.ZIndex = UDim2.fromOffset(e.dye and 20 or 18, e.dye and 20 or 18), 9
+		pic.Parent = dot
+
+		local pop = new('Frame', card, {
+			Name = 'SB2CardPopup', AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -PAD, 0, 88), Size = UDim2.fromOffset(278, 0),
+			AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = BACK, BorderSizePixel = 0, ZIndex = POPUP_Z, Visible = false,
+		})
+		new('UICorner', pop, { CornerRadius = UDim.new(0, 8) })
+		new('UIStroke', pop, { Color = LINE, Thickness = 1 })
+		new('UIPadding', pop, {
+			PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6),
+		})
+		box.Parent = pop
+		box.Position = UDim2.new()
+		for _, o in ipairs(box:GetDescendants()) do
+			if o:IsA('GuiObject') then
+				o.ZIndex += POPUP_Z
+			end
+		end
+		box.ZIndex += POPUP_Z
+		S.popups[i] = pop
+		local function show(on)
+			for _, o in ipairs(S.popups) do
+				o.Visible = on and o == pop
+			end
+			ring.Color = on and TITLE or LINE
+		end
+		dot.MouseEnter:Connect(function()
+			show(true)
+		end)
+		dot.MouseLeave:Connect(function()
+			show(false)
+		end)
+		dot.Activated:Connect(function(input) -- phones have no hover
+			if input and input.UserInputType == Enum.UserInputType.Touch then
+				show(not S.tapped)
+				S.tapped = not S.tapped
+			end
+		end)
+	end
+	S.tapped = false
+	head.kind.Size = UDim2.new(1, -126 - PAD - #boxes * 34, 0, 18)
+end
+
 -- only as tall as it needs to be; the same for both tabs, so it does not jump around
 function fitHeight()
 	if not head or not S.rightEnd then
@@ -301,13 +416,14 @@ function fitHeight()
 	local list = card.Stats:FindFirstChildOfClass('UIListLayout')
 	local left = S.anyStats and list and list.AbsoluteContentSize.Y / head.scale.Scale + 6 or 24
 	if S.total > 1 then
-		left = 34 + math.max(left, math.min(S.rowsHeight, 165))
+		left = 34 + math.max(left, math.min(S.rowsHeight, 165) + (S.selecting and 62 or 0))
 	end
 	local h = math.clamp(math.ceil(math.max(TOP + left, S.rightEnd)) + PAD, 200, H)
 	local top = S.total > 1 and TOP + 34 or TOP
 	card.Size = UDim2.fromOffset(W, h)
 	card.Stats.Size = UDim2.fromOffset(RIGHT - PAD * 2, h - top - PAD)
-	head.copies.Size = UDim2.fromOffset(RIGHT - PAD * 2, h - top - PAD)
+	head.copies.Size = UDim2.fromOffset(RIGHT - PAD * 2, h - top - PAD - (S.selecting and 62 or 0))
+	head.bar.Position = UDim2.fromOffset(PAD, h - PAD - 56)
 	if S.delete and S.delete.Parent then
 		S.delete.Position = UDim2.fromOffset(RIGHT, h - PAD - 32)
 	end
@@ -330,6 +446,7 @@ function S.showTab()
 	head.none.Position = UDim2.fromOffset(PAD, top)
 	head.none.Visible = not copies and not S.anyStats
 	head.copies.Visible = copies
+	S.drawBar()
 end
 
 function S.show(item)
@@ -406,7 +523,7 @@ local function follow(d, groups)
 		end
 		while S.on and S.token == my and holder.Visible do
 			task.wait(0.4)
-			if S.on and S.token == my and holder.Visible and S.mark ~= markOf() then
+			if S.on and S.token == my and holder.Visible and not S.busy and S.mark ~= markOf() then
 				local item = S.data.item
 				if not item.Parent then -- this copy left: go to another one, or close
 					item = nil
@@ -432,8 +549,157 @@ local function follow(d, groups)
 	end)
 end
 
-local function drawCopies(d)
+-- several copies at once ----------------------------------------------------------------------------------------
+S.sel = {} -- item -> true
+local function notify(text)
+	local lib = G.SB2PlayerToolsLibrary
+	if lib and type(lib.Notify) == 'function' then
+		pcall(lib.Notify, lib, text, 4)
+	end
+end
+-- the picked ones that this can be done to
+local function able(what)
+	local d, out, worn = S.data, {}, {}
+	local prof = d and d.item.Parent and d.item.Parent.Parent
+	for _, e in ipairs(prof and prof:FindFirstChild('Equip') and prof.Equip:GetChildren() or {}) do
+		worn[e.Value] = true
+	end
+	for it in pairs(S.sel) do
+		local locked = it:GetAttribute('Locked') ~= nil
+		local ok = it.Parent and (what == 'Lock' and not locked or what == 'Unlock' and locked
+			or what == 'Delete' and not locked and not worn[it.Value] and not d.itemref:FindFirstChild('Undeletable'))
+		if ok then
+			out[#out + 1] = it
+		end
+	end
+	return out
+end
+S.able = able
+local function drawBar()
+	if not head or not head.bar then
+		return
+	end
+	local n = 0
+	for it in pairs(S.sel) do
+		if it.Parent then
+			n += 1
+		else
+			S.sel[it] = nil
+		end
+	end
+	head.bar.Visible = S.selecting == true and S.tab == 'copies' and S.total > 1
+	head.barText.Text = S.busy or n == 0 and 'Click copies to pick them' or commas(n) .. ' picked'
+	for what, b in pairs(head.barButtons) do
+		local can = S.busy and 0 or #able(what)
+		local sure = what == 'Delete' and S.sure and S.sure.n == can
+		b.Text = sure and 'Sure? ' .. commas(can) or can > 0 and what .. ' ' .. commas(can) or what
+		b.TextTransparency = can > 0 and 0 or 0.6
+		b.BackgroundColor3 = sure and rgb(170, 45, 45) or what == 'Delete' and DELETE or BUTTON
+	end
+end
+local function asGame()
+	if type(setthreadidentity) == 'function' then
+		pcall(setthreadidentity, 2)
+	end
+end
+S.drawBar = drawBar
+local function doAll(what)
+	if S.busy then
+		return
+	end
+	local list = able(what)
+	if #list == 0 then
+		return
+	end
+	if what == 'Delete' then
+		local now = os.clock()
+		if not S.sure or S.sure.n ~= #list or now - S.sure.at > 5 then
+			local ask = { n = #list, at = now }
+			S.sure = ask
+			drawBar()
+			task.delay(5, function()
+				if S.sure == ask then
+					S.sure = nil
+					drawBar()
+				end
+			end)
+			return
+		elseif now - S.sure.at < 0.5 then -- a double click is not an answer
+			return
+		end
+		S.sure = nil
+	end
+	local remote = RS:FindFirstChild('Function')
+	local name = S.data.name
+	S.busy = what == 'Delete' and 'Deleting...' or what .. 'ing...'
+	drawBar()
+	task.spawn(function()
+		asGame()
+		local done, failed = 0, 0
+		if what == 'Delete' then
+			Inv.DeletingItems = true -- the game's own mark, so its Delete waits
+			local ok, err = pcall(function()
+				remote:InvokeServer('Equipment', { 'Delete', list, #list })
+			end)
+			Inv.DeletingItems = nil
+			if not ok then
+				S.lastError = tostring(err)
+			end
+			task.wait(0.3)
+			for _, it in ipairs(list) do
+				if it.Parent then
+					failed += 1
+				else
+					done += 1
+				end
+			end
+		else
+			local at, left = 0, 3
+			for _ = 1, 3 do -- three at a time
+				task.spawn(function()
+					while at < #list do
+						at += 1
+						local ok = pcall(function()
+							remote:InvokeServer('Equipment', { what, list[at] })
+						end)
+						if ok then
+							done += 1
+						else
+							failed += 1
+						end
+						S.busy = what .. 'ing ' .. commas(done) .. ' / ' .. commas(#list)
+						pcall(drawBar)
+						task.wait(0.05)
+					end
+					left -= 1
+				end)
+			end
+			repeat
+				task.wait(0.05)
+			until left == 0
+		end
+		S.busy, S.sel, S.mark = nil, {}, nil
+		notify(('%s %s %s%s'):format(what == 'Delete' and 'Deleted' or what .. 'ed', commas(done), name, failed > 0 and ' (' .. commas(failed) .. ' did not work)' or ''))
+		pcall(UI.BuildInventoryList)
+		pcall(drawBar)
+	end)
+end
+
+S.doAll = doAll
+function S.again() -- the same card once more, without leaving the Copies tab
+	S.picking = true
+	local ok, err = pcall(drawCopies, S.data)
+	if not ok then
+		S.lastError = tostring(err)
+	end
+	S.picking = false
+	S.showTab()
+	fitHeight()
+end
+
+function drawCopies(d)
 	if not S.picking then
+		S.selecting, S.sel, S.sure = false, {}, nil
 		S.tab = 'stats'
 		head.copies.CanvasPosition = Vector2.zero
 	end
@@ -445,12 +711,40 @@ local function drawCopies(d)
 	local groups
 	groups, S.total = S.groups, S.count
 	S.rowsHeight = 2
+	drawBar()
 	if S.total < 2 then
 		return
 	end
+	local home = d.item.Parent and d.item.Parent.Parent
+	if home and home.Name == LP.Name then
+		S.rowsHeight += 31
+		local top = new('TextButton', head.copies, {
+			Name = 'Copy', Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = BUTTON, BorderSizePixel = 0, FontFace = BOLD, TextSize = 13,
+			TextColor3 = TITLE, Text = S.selecting and 'Done' or 'Select several', ZIndex = 8, LayoutOrder = 0,
+		})
+		new('UICorner', top, { CornerRadius = UDim.new(0, 6) })
+		top.Activated:Connect(function()
+			if S.busy then
+				return
+			end
+			S.selecting, S.sel, S.sure = not S.selecting, {}, nil
+			S.again()
+		end)
+	else
+		S.selecting = false
+	end
 	local mine = keyOf(d.item)
 	for i, g in ipairs(groups) do
-		local on = g.key == mine
+		local picked = 0
+		for _, it in ipairs(S.selecting and g.items or {}) do
+			picked += S.sel[it] and 1 or 0
+		end
+		local on
+		if S.selecting then
+			on = picked > 0
+		else
+			on = g.key == mine
+		end
 		local tags = tagsOf(g.items[1])
 		local high = tags == '' and 28 or 42 -- a second line for what is special about it
 		S.rowsHeight += high + 5
@@ -461,13 +755,47 @@ local function drawCopies(d)
 			TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = i,
 		})
 		new('UICorner', b, { CornerRadius = UDim.new(0, 6) })
-		new('UIPadding', b, { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 60) })
-		new('TextLabel', b, {
+		local pad = new('UIPadding', b, { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 60) })
+		local count = new('TextLabel', b, {
 			AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 50, 0, 0), Size = UDim2.new(0, 60, 1, 0), BackgroundTransparency = 1,
-			Text = 'x' .. commas(#g.items), TextColor3 = MUTED, FontFace = FONT, TextSize = 13, ZIndex = 8,
+			Text = S.selecting and 'of ' .. commas(#g.items) or 'x' .. commas(#g.items), TextColor3 = MUTED, FontFace = FONT, TextSize = 13, ZIndex = 8,
 			TextXAlignment = Enum.TextXAlignment.Right,
 		})
+		local box
+		local function take(n) -- pick the first n of this row
+			n = math.clamp(math.floor(n), 0, #g.items)
+			for k, it in ipairs(g.items) do
+				S.sel[it] = k <= n and it.Parent and true or nil
+			end
+			S.sure = nil
+			b.BackgroundColor3 = n > 0 and rgb(58, 47, 24) or rgb(30, 30, 36)
+			b.TextColor3 = n > 0 and TITLE or TEXT
+			box.Text = tostring(n)
+			drawBar()
+		end
+		if S.selecting then
+			pad.PaddingRight = UDim.new(0, 104)
+			count.Position, count.Size = UDim2.new(1, 94, 0, 0), UDim2.new(0, 46, 1, 0)
+			box = new('TextBox', b, { -- how many of them
+				AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 46, 0.5, 0), Size = UDim2.fromOffset(40, 20), BackgroundColor3 = BACK,
+				BorderSizePixel = 0, FontFace = BOLD, TextSize = 13, TextColor3 = TEXT, Text = tostring(picked), ZIndex = 9, ClearTextOnFocus = true,
+			})
+			new('UICorner', box, { CornerRadius = UDim.new(0, 4) })
+			box.FocusLost:Connect(function()
+				take(tonumber(box.Text) or 0)
+			end)
+		end
 		b.Activated:Connect(function()
+			if S.selecting then
+				if not S.busy then
+					local all = true
+					for _, it in ipairs(g.items) do
+						all = all and S.sel[it] == true
+					end
+					take(all and 0 or #g.items)
+				end
+				return
+			end
 			if type(setthreadidentity) == 'function' then
 				pcall(setthreadidentity, 2)
 			end
@@ -554,6 +882,7 @@ local function draw(d)
 		chip('Aura: ' .. d.skin.Name, TITLE, 5)
 	end
 
+	dots()
 	-- stats: the game's own lines, one quiet size
 	local any = false
 	for _, o in ipairs(card.Stats:GetChildren()) do
@@ -571,6 +900,21 @@ local function draw(d)
 			end
 		elseif o:IsA('GuiObject') and o.Name ~= 'StatSpacing' then
 			any = true
+		end
+	end
+	-- the empty gaps between the lines: small, and none after the last line
+	local gaps, lastLine = {}, -math.huge
+	for _, o in ipairs(card.Stats:GetChildren()) do
+		if o.Name == 'StatSpacing' then
+			gaps[#gaps + 1] = o
+		elseif o:IsA('GuiObject') then
+			lastLine = math.max(lastLine, o.LayoutOrder)
+		end
+	end
+	for _, o in ipairs(gaps) do
+		o.Size = UDim2.new(1, 0, 0, 8)
+		if o.LayoutOrder > lastLine then
+			o.Visible = false
 		end
 	end
 	S.anyStats = any
@@ -591,6 +935,8 @@ local function draw(d)
 				main[#main + 1] = b
 			elseif SMALL[b.Text] then
 				small[#small + 1] = b
+			elseif d.skin and b.Text:find('^Aura:') then
+				b.Visible = false -- the chip at the top says it already
 			else
 				info[#info + 1] = b
 			end
@@ -662,6 +1008,10 @@ local function undo()
 		S.close:Destroy()
 		S.close = nil
 	end
+	for _, o in ipairs(S.popups or {}) do
+		o:Destroy()
+	end
+	S.popups = nil
 	for _, o in ipairs(made) do
 		o:Destroy()
 	end

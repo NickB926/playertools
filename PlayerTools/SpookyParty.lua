@@ -190,6 +190,10 @@ local function ignitusWatch(my)
 							log('Ignitus start cancelled (turned off)')
 							continue
 						end
+						if type(G.SB2SpookyRuns) == 'table' and G.SB2SpookyRuns.blocked() then
+							log('not starting: the number of runs you picked is done')
+							continue
+						end
 						local ok, info = startNextRun()
 						log((ok and 'start sent ' or 'start did not go through ') .. info)
 					else
