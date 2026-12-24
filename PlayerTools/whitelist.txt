@@ -1,0 +1,53 @@
+# Extra whitelisted players (Roblox username or UserId, one per line).
+# GreyGhosta
+9551801
+# paul6791
+142906657
+# cristian_juega
+346515967
+
+# bbkhalidprincesofsb2
+116781798
+
+# c00lkid_WeWillGetAll
+573181145
+
+# ic727
+77202419
+
+
+# EX02ML
+30785803
+
+# poisontimber
+296721324
+
+# axioql
+161577703
+
+# ethan503123
+292625192
+
+# lonewolfclasher
+360470140
+
+# D0nutcrazy
+33903799
+
+# D0nutglazy
+4497664249
+
+# D0nutIazy
+995401490
+
+# D0nuttasty
+4497701660
+
+# D0nuthasty
+4913473777
+
+# gunlethal
+115286579
+
+# DarkSolarKnight
+4061919310
