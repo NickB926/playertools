@@ -151,7 +151,6 @@
                   "PlayerTools/Waypoints.lua",
                   "PlayerTools/WeaponAuraPreview.lua",
                   "PlayerTools/whitelist.example.txt",
-                  "PlayerTools/whitelist.txt",
                   "PlayerTools/WorldBosses.lua",
                   "PlayerTools/backend",
                   "PlayerTools/version.json"
