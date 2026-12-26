@@ -1382,6 +1382,15 @@ return function(env)
 		PreviewBox:AddButton('Clear preview', function()
 			local fn = getgenv().SB2WeaponAuraPreviewClear or clearPreview
 			fn()
+			-- the Glacier Heart tail, horns and flames go too
+			local extras = Library.Toggles and Library.Toggles.GlacierExtras
+			if extras and extras.Value then
+				pcall(extras.SetValue, extras, false)
+			end
+			local glacier = getgenv().SB2GlacierHeart
+			if type(glacier) == 'table' and type(glacier.setExtras) == 'function' then
+				pcall(glacier.setExtras, false)
+			end
 			Library:Notify('Cleared weapon aura preview', 4)
 		end)
 

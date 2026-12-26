@@ -25,9 +25,21 @@ local conns = {}
 
 -- names of every jumpscare ScreenGui the game can clone
 local names = {}
-local function learn()
-	for _, d in ipairs(game:GetDescendants()) do
-		if d.Name == 'Jumpscares' and d.Parent and d.Parent:FindFirstChild('InitJumpscare') then
+-- one name search per place it can be in; walking the whole game (160k things) froze it for 0.1-0.2 s each time
+local ROOTS = { 'ReplicatedStorage', 'ReplicatedFirst', 'StarterGui', 'StarterPlayer', 'Players', 'Workspace' }
+local function found(spread)
+	local out = {}
+	for _, root in ipairs(ROOTS) do
+		out[#out + 1] = game:GetService(root):FindFirstChild('Jumpscares', true)
+		if spread then
+			task.wait()
+		end
+	end
+	return out
+end
+local function learn(spread)
+	for _, d in ipairs(found(spread)) do
+		if d.Parent and d.Parent:FindFirstChild('InitJumpscare') then
 			for _, j in ipairs(d:GetChildren()) do
 				names[j.Name] = true
 			end
@@ -97,7 +109,7 @@ task.spawn(function()
 			break
 		end
 		task.wait(10)
-		pcall(learn)
+		pcall(learn, true)
 	end
 end)
 
@@ -110,8 +122,8 @@ function S.unload()
 	conns = {}
 	if S.patched and S.original then
 		pcall(function()
-			for _, d in ipairs(game:GetDescendants()) do
-				if d.Name == 'Jumpscares' and d.Parent:IsA('ModuleScript') then
+			for _, d in ipairs(found()) do
+				if d.Parent:IsA('ModuleScript') then
 					local mod = require(d.Parent)
 					mod.Tricks.MemeJumpscare.Function = S.original
 				end

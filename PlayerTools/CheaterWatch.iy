@@ -15,7 +15,8 @@
 
     A jump that moves 3 or more people in the same moment is treated as a
     game teleport and ignored. So is going through a door (workspace.TeleportSystem:
-    two touch parts, you step into one and come out at the other), and landing at a
+    two touch parts, you step into one and come out at the other; doors that are not loaded
+    are known by their midpoint, and seen ones are remembered per floor), and landing at a
     checkpoint or spawn. Other players' teleports can slide over several frames, so a
     fast slide is judged as one trip, start to end. Long falls and trips seen while your
     own game hitched are ignored. So is the move to a crystal right after a respawn, unless
@@ -60,6 +61,7 @@ local SELF_FLY_SEEN = 1
 local GROUND_MEMORY = 20
 local SAMPLE_GAP_MAX = 0.75
 local RAY_GAP = 0.15
+local RAY_GAP_OTHERS = 0.5 -- a look at the floor costs 0.1 ms; 20 players at 0.15s was most of this script
 -- Fake falling: the character says it is falling but stays put (hover / float scripts).
 -- Measured Dec 22: 23 normal players never held it over 0.1s, script users 2.7s and up.
 local FAKEFALL_GAP = 0.1
@@ -83,6 +85,15 @@ local STEP_ROOM = 0.6 -- a Shadow Step this close in time belongs to the move
 -- In a fast chain some casts never reach this client (62qx, 2026-12-23), so one seen cast also
 -- explains later moves of up to two casts' length.
 local STEP_CHAIN = 15
+-- Measured Dec 25: the cast effect only reaches you when the caster is within about 1,000 studs, but the
+-- 15 stamina it costs shows everywhere, up to 0.4s before they are seen moving.
+local STEP_EARLY = 1
+local STEP_BUNCH = 2 -- in a fast chain several casts can arrive as one long slide
+local PAIR_REACH = 60 -- two people making the same long trip within this = the game's own route
+local EXIT_REACH = 15 -- a door always puts people on the same spot
+-- Boss doors far away are not loaded and some sit at a wrong spot in the map, so one odd trip proves nothing
+-- while such doors exist: it takes this many different unexplained landings.
+local ODD_TRIPS, ODD_SEC = 4, 120
 local STEP_CHAIN_SPEED = 3 -- same, for the speed check
 -- Measured Dec 23: 10 normal players, 580 hits, farthest 13 studs from the mob's edge, and no
 -- instant hops at all. A killaura user landed hits from 84.
@@ -106,7 +117,7 @@ local HIT_NEAR = 20 -- being this close lately explains burns and lag
 local HIT_NEAR_SEC = 4
 local HIT_COUNT = 5
 local HIT_WINDOW = 15
-local HIT_EVERY = 0.2
+local HIT_EVERY = 0.4
 local RANGED_SEC = 12 -- hits this soon after a ranged skill are not judged
 local UNDEAD_NEAR = 30 -- an undead this close to the mob explains the hit
 local UNDEAD_SEC = 4 -- so does one that was there, or a caster who stopped, this recently
@@ -421,6 +432,16 @@ local function scanPlaces(now)
 			end
 		end
 	end
+	-- Some checkpoints arrive as an empty model without the tagged crystal; the model still knows its spot.
+	local portals = workspace:FindFirstChild('CheckpointPortals')
+	for _, spot in ipairs(portals and portals:GetChildren() or {}) do
+		if spot:IsA('PVInstance') then
+			local cf = spot:GetPivot()
+			if cf.Position.Magnitude > 1 then -- an unplaced model sits at 0,0,0
+				landings[spotKey(cf.Position)] = { cf = cf, half = Vector3.new(3, 5, 3) }
+			end
+		end
+	end
 	for _, root in ipairs(CollectionService:GetTagged('CheckpointRoot')) do
 		if root:IsA('BasePart') then
 			landings[spotKey(root.Position)] = { cf = root.CFrame, half = root.Size / 2 }
@@ -446,28 +467,97 @@ task.spawn(function()
 	end
 end)
 
-local function near(spot, pos)
+-- Doors seen in earlier sessions, and trips several people made: kept on disk per floor.
+local DOOR_FILE = 'PlayerTools/doors_' .. tostring(game.PlaceId) .. '.json'
+local known, knownAt, doorsDirty = {}, 0, false
+
+pcall(function()
+	if isfile(DOOR_FILE) then
+		for _, d in ipairs(game:GetService('HttpService'):JSONDecode(readfile(DOOR_FILE))) do
+			local a, b = Vector3.new(d[1], d[2], d[3]), Vector3.new(d[4], d[5], d[6])
+			known[spotKey(a) .. '|' .. spotKey(b)] = { a = a, b = b }
+		end
+	end
+end)
+
+local function learnPair(a, b)
+	local ka, kb = spotKey(a), spotKey(b)
+	if known[ka .. '|' .. kb] or known[kb .. '|' .. ka] then
+		return
+	end
+	known[ka .. '|' .. kb] = { a = a, b = b }
+	doorsDirty = true
+end
+
+local function saveDoors(now)
+	if now - knownAt < 10 then
+		return
+	end
+	knownAt = now
+	for _, ends in pairs(doors) do
+		local spots = {}
+		for _, e in pairs(ends) do
+			spots[#spots + 1] = e.cf.Position
+		end
+		if #spots == 2 then
+			learnPair(spots[1], spots[2])
+		end
+	end
+	if not doorsDirty then
+		return
+	end
+	doorsDirty = false
+	local list = {}
+	for _, d in pairs(known) do
+		list[#list + 1] = { d.a.X, d.a.Y, d.a.Z, d.b.X, d.b.Y, d.b.Z }
+	end
+	pcall(function()
+		writefile(DOOR_FILE, game:GetService('HttpService'):JSONEncode(list))
+	end)
+end
+
+local function near(spot, pos, room)
 	local p = spot.cf:PointToObjectSpace(pos)
 	local h = spot.half
 	return Vector3.new(
 		math.max(math.abs(p.X) - h.X, 0),
 		math.max(math.abs(p.Y) - h.Y, 0),
 		math.max(math.abs(p.Z) - h.Z, 0)
-	).Magnitude <= DOOR_REACH
+	).Magnitude <= (room or DOOR_REACH)
 end
 
 -- Why a trip is allowed: 'door' (in one end, out another end of the same door),
 -- 'spawn' (landed at a checkpoint or spawn), or nil.
-local function allowedTrip(from, to)
-	for _, ends in pairs(doors) do
+-- room: how far from the door they may be seen (more for someone chaining Shadow Steps into it).
+local function allowedTrip(from, to, room)
+	room = room or DOOR_REACH
+	for door, ends in pairs(doors) do
+		-- Only one end ever loaded here: we can't know where it leads, so using that end is fine.
+		local key, only = next(ends)
+		if key and next(ends, key) == nil and (near(only, from, room) or near(only, to, room)) then
+			return 'door'
+		end
+		-- Not loaded: the empty model still sits halfway between its two ends.
+		if (not key or next(ends, key) == nil) and (to - from).Magnitude >= HOP_BIG and door:IsA('PVInstance') then
+			if ((from + to) / 2 - door:GetPivot().Position).Magnitude <= room + 20 then
+				return 'door'
+			end
+		end
 		for inKey, a in pairs(ends) do
-			if near(a, from) then
+			if near(a, from, room) then
 				for outKey, b in pairs(ends) do
-					if inKey ~= outKey and near(b, to) then
+					if inKey ~= outKey and near(b, to, room) then
 						return 'door'
 					end
 				end
 			end
+		end
+	end
+	for _, d in pairs(known) do
+		if (d.a - from).Magnitude <= room + 10 and (d.b - to).Magnitude <= room + 10
+			or (d.b - from).Magnitude <= room + 10 and (d.a - to).Magnitude <= room + 10
+		then
+			return 'door'
 		end
 	end
 	-- Wave Defense arenas have spawn points in the middle and no crystals to use.
@@ -475,7 +565,7 @@ local function allowedTrip(from, to)
 		return nil
 	end
 	for _, spot in pairs(landings) do
-		if near(spot, to) then
+		if near(spot, to, room) then
 			return 'spawn'
 		end
 	end
@@ -501,7 +591,36 @@ local function gameSpeed(char)
 	return math.max(walk, 50 + walk * 0.3)
 end
 
--- Shadow Step: the game puts a 'ShadowStep' sound on the root of whoever casts it.
+-- Shadow Step: every cast takes its stamina cost at once, and everyone's stamina is visible.
+-- Without a stamina value: the 'ShadowStep' sound the game puts on whoever casts it.
+local knowsStep
+local stepCost = 15
+pcall(function()
+	stepCost = tonumber(ReplicatedStorage.Database.Skills['Shadow Step'].Cost.Value) or 15
+end)
+local function addSteps(life, n)
+	life.steps = life.steps or {}
+	for _ = 1, n do
+		table.insert(life.steps, 1, os.clock())
+	end
+	while #life.steps > 60 do
+		table.remove(life.steps)
+	end
+end
+
+local function trackStamina(life, plr, char)
+	local entity = char:FindFirstChild('Entity')
+	local value = entity and entity:FindFirstChild('Stamina')
+	local have = value and value:IsA('ValueBase') and tonumber(value.Value)
+	if have and life.stamina and life.staminaOf == value then
+		local used = life.stamina - have
+		if used >= stepCost - 2 and knowsStep(plr) then
+			addSteps(life, math.min(2, math.floor((used + 2) / stepCost)))
+		end
+	end
+	life.stamina, life.staminaOf = have or nil, value
+end
+
 local stepConns = {}
 getgenv()[GENV_STEPS] = stepConns
 
@@ -509,14 +628,13 @@ local function trackSteps(life, userId, root)
 	if life.root == root then
 		return
 	end
-	life.root, life.steps = root, {}
+	life.root = root
 	if stepConns[userId] then
 		stepConns[userId]:Disconnect()
 	end
 	stepConns[userId] = root.ChildAdded:Connect(function(child)
-		if child.Name == 'ShadowStep' then
-			table.insert(life.steps, 1, os.clock())
-			life.steps[20] = nil
+		if child.Name == 'ShadowStep' and not life.stamina then
+			addSteps(life, 1)
 		end
 	end)
 end
@@ -561,7 +679,7 @@ local function isLaggy(life, now)
 	return life ~= nil and life.laggyAt ~= nil and now - life.laggyAt <= LAGGY_KEEP
 end
 
-local function knowsStep(plr)
+knowsStep = function(plr)
 	local profiles = ReplicatedStorage:FindFirstChild('Profiles')
 	local profile = profiles and profiles:FindFirstChild(plr.Name)
 	local skills = profile and profile:FindFirstChild('Skills')
@@ -592,7 +710,7 @@ local function lagExcuse(life, far, seconds, steps, reach, walk, now)
 	list[#list + 1] = { now, far }
 	return true
 end
-state.lagTest = { track = trackLag, laggy = isLaggy, excuse = lagExcuse } -- only for checking the rule
+state.lagTest = { track = trackLag, laggy = isLaggy, excuse = lagExcuse, trip = allowedTrip } -- only for checking the rule
 
 local function trackLife(plr, char, pos, now)
 	local life = lives[plr.UserId]
@@ -609,7 +727,7 @@ end
 local crystalsAt = 0
 
 local function watchCrystals(now)
-	if now - crystalsAt < 0.25 then
+	if now - crystalsAt < 0.8 then
 		return
 	end
 	crystalsAt = now
@@ -656,12 +774,23 @@ local function endSlide(plr, slide, now)
 		return
 	end
 	local short = far < TELEPORT_STUDS
-	local ok, why = pcall(allowedTrip, slide.from, slide.to)
-	why = ok and why or nil
 	local seconds = slide.lastAt - slide.startedAt
 	local life = lives[plr.UserId]
+	local casts = stepsBetween(life, slide.startedAt - STEP_EARLY, slide.lastAt + STEP_ROOM)
+	local reach = life and stepReach(life.char) or 0
+	local room = (casts > 0 and not short) and DOOR_REACH + reach or DOOR_REACH
+	local ok, why = pcall(allowedTrip, slide.from, slide.to, room)
+	why = ok and why or nil
+	-- Shadow Steps right before or after a door land in the same trip: look at the long jump by itself.
+	if not why and not short and slide.top and slide.top >= HOP_BIG and slide.top < far + reach * 2 then
+		local rest = (slide.topFrom - slide.from).Magnitude + (slide.to - slide.topTo).Magnitude
+		if rest <= casts * reach + 30 then
+			ok, why = pcall(allowedTrip, slide.topFrom, slide.topTo, room)
+			why = ok and why or nil
+		end
+	end
 	local reason = 'teleport'
-	if not why and isFall(slide.from, slide.to, seconds) then
+	if not why and isFall(slide.from, slide.to, seconds + math.min(slide.frozen or 0, 1)) then
 		why = 'fall'
 	end
 	if not why and life and life.bornAt and slide.startedAt - life.bornAt <= RESPAWN_SEC then
@@ -684,10 +813,13 @@ local function endSlide(plr, slide, now)
 		why = 'their lag'
 	end
 	if not why and reason == 'teleport' then
-		local casts = stepsBetween(life, slide.startedAt - STEP_ROOM, slide.lastAt + STEP_ROOM)
-		if casts > 0 and (slide.to - slide.from).Magnitude <= casts * stepReach(life.char) + 30 then
+		if casts > 0 and far <= casts * reach + 30 then
 			why = 'shadow step'
-		elseif stepsBetween(life, slide.startedAt - STEP_CHAIN, slide.lastAt + STEP_ROOM) > 0 and far <= 2 * stepReach(life.char) then
+		elseif (slide.top or far) <= 2 * reach
+			and far <= stepsBetween(life, slide.startedAt - STEP_BUNCH, slide.lastAt + STEP_ROOM) * reach + 30
+		then
+			why = 'shadow step'
+		elseif stepsBetween(life, slide.startedAt - STEP_CHAIN, slide.lastAt + STEP_ROOM) > 0 and far <= 2 * reach then
 			why = 'shadow step chain'
 		end
 	end
@@ -696,11 +828,11 @@ local function endSlide(plr, slide, now)
 	then
 		why = 'laggy'
 	end
-	local jump = { name = plr.Name, from = slide.from, to = slide.to, door = why or false, reason = reason, at = now, seconds = seconds }
+	local jump = { name = plr.Name, from = slide.from, to = slide.to, door = why or false, reason = reason, at = now, seconds = seconds, casts = casts, top = slide.top }
 	if not why and reason ~= 'teleport' then
 		backs[#backs + 1] = { plr = plr, at = now, jump = jump }
 	elseif not why then
-		pending[#pending + 1] = { plr = plr, at = now, hop = short and far or nil }
+		pending[#pending + 1] = { plr = plr, at = now, hop = short and far or nil, from = slide.from, to = slide.to, jump = jump }
 	end
 	-- last trips, only for checking the rule (10 per player)
 	state.jumps = state.jumps or {}
@@ -739,6 +871,65 @@ local function noteHop(plr, studs, at)
 	end
 end
 
+-- Two different people making the same long trip: a door or portal of the game we never saw.
+local longTrips = {}
+local function sharedTrip(row)
+	for i, other in ipairs(longTrips) do
+		if other.id ~= row.plr.UserId and ((other.to - row.to).Magnitude <= EXIT_REACH
+			or (other.from - row.from).Magnitude <= PAIR_REACH and (other.to - row.to).Magnitude <= PAIR_REACH)
+		then
+			table.remove(longTrips, i)
+			learnPair(row.from, row.to)
+			-- take the first one's flag back
+			for n, flag in ipairs(other.flagged and state.flags or {}) do
+				if flag.userId == other.id and flag.reason == 'teleport' then
+					flag.count = (flag.count or 1) - 1
+					if flag.count <= 0 then
+						table.remove(state.flags, n)
+					end
+					break
+				end
+			end
+			if refreshGui then
+				refreshGui()
+			end
+			refreshPill()
+			return 'shared trip'
+		end
+	end
+	local mine = { id = row.plr.UserId, from = row.from, to = row.to, at = row.at }
+	table.insert(longTrips, 1, mine)
+	longTrips[61] = nil
+	-- any door on this floor whose ends we don't know?
+	local blind = false
+	for door, ends in pairs(doors) do
+		local key = next(ends)
+		if door.Parent and (not key or next(ends, key) == nil) then
+			blind = true
+			break
+		end
+	end
+	if blind then
+		local spots = {}
+		for _, other in ipairs(longTrips) do
+			if other.id == mine.id and row.at - other.at <= ODD_SEC then
+				local new = true
+				for _, spot in ipairs(spots) do
+					new = new and (spot - other.to).Magnitude > PAIR_REACH
+				end
+				if new then
+					spots[#spots + 1] = other.to
+				end
+			end
+		end
+		if #spots < ODD_TRIPS then
+			return 'unknown door?'
+		end
+	end
+	mine.flagged = true
+	return nil
+end
+
 local function flushTeleports(now)
 	if #pending == 0 or now - pending[1].at < GROUP_SEC then
 		return
@@ -756,10 +947,16 @@ local function flushTeleports(now)
 		return
 	end
 	for _, row in ipairs(batch) do
+		local why = not row.hop and sharedTrip(row) or nil
 		if row.hop then
 			noteHop(row.plr, row.hop, row.at)
+		elseif why then
+			row.jump.door = why
 		else
 			note(row.plr, 'teleport')
+			state.flagged = state.flagged or {} -- only for checking the rule
+			table.insert(state.flagged, 1, row.jump)
+			state.flagged[31] = nil
 		end
 	end
 end
@@ -860,6 +1057,10 @@ local function checkHits(now)
 			end
 		end
 	end
+	local byName = {}
+	for _, row in ipairs(people) do
+		byName[row.plr.Name] = row
+	end
 	for _, mob in ipairs(folder:GetChildren()) do
 		local entity = mob:IsA('Model') and mob:FindFirstChild('Entity')
 		local health = entity and entity:FindFirstChild('Health')
@@ -870,9 +1071,15 @@ local function checkHits(now)
 				known = { total = {}, near = {} }
 				mobHits[mob] = known
 			end
-			local cf, size
+			-- Measuring the whole box is slow and it hardly changes: keep where it sits on the mob.
+			local pivot = mob:GetPivot()
+			if not known.boxAt or now - known.boxAt > 4 + (known.boxLate or 0) then
+				local boxCf, boxSize = mob:GetBoundingBox()
+				known.boxAt, known.boxLate, known.box, known.size = now, math.random() * 2, pivot:ToObjectSpace(boxCf), boxSize
+			end
+			local cf, size = pivot * known.box, known.size
+			local reachAll = size.Magnitude / 2 + HIT_NEAR
 			if undead then
-				cf, size = mob:GetBoundingBox()
 				for _, pos in ipairs(undead) do
 					if edgeDistance(cf, size, pos) <= UNDEAD_NEAR then
 						known.undead = now
@@ -881,15 +1088,17 @@ local function checkHits(now)
 				end
 			end
 			for _, row in ipairs(people) do
-				local mine = health:FindFirstChild(row.plr.Name)
-				if not cf then
-					cf, size = mob:GetBoundingBox()
-				end
-				local gap = edgeDistance(cf, size, row.pos)
-				if gap <= HIT_NEAR then
+				if (cf.Position - row.pos).Magnitude <= reachAll and edgeDistance(cf, size, row.pos) <= HIT_NEAR then
 					known.near[row.plr.UserId] = now
 				end
-				local total = mine and mine:IsA('ValueBase') and tonumber(mine.Value) or 0
+			end
+			for _, mine in ipairs(health:GetChildren()) do
+				local row = byName[mine.Name]
+				if not row or not mine:IsA('ValueBase') then
+					continue
+				end
+				local gap = edgeDistance(cf, size, row.pos)
+				local total = tonumber(mine.Value) or 0
 				local was = known.total[row.plr.UserId] or 0
 				known.total[row.plr.UserId] = total
 				if not first and total > was and gap >= HIT_FAR
@@ -914,11 +1123,13 @@ local function step(dt)
 		dt = nil
 	end
 	scanPlaces(os.clock())
+	saveDoors(os.clock())
 	local airborne = {}
 	local worldHasGround = false
 	local mine = getCharacter(LocalPlayer)
 	local myRoot = getRoot(mine)
-	if myRoot and standingOnFloor(mine, myRoot) then
+	if myRoot and os.clock() - (state.floorLookAt or 0) >= RAY_GAP_OTHERS and standingOnFloor(mine, myRoot) then
+		state.floorLookAt = os.clock()
 		worldHasGround = true
 	end
 	for _, plr in ipairs(Players:GetPlayers()) do
@@ -932,6 +1143,7 @@ local function step(dt)
 				local pos = root.Position
 				local now = os.clock()
 				trackSteps(trackLife(plr, char, pos, now), plr.UserId, root)
+				trackStamina(lives[plr.UserId], plr, char)
 				local hum = char:FindFirstChildOfClass('Humanoid')
 				local selfWatch = isSelf(plr)
 				local ownHold = getgenv().SB2DiveFarmOn == true
@@ -966,7 +1178,7 @@ local function step(dt)
 					local speed = flat / dt
 					local vy = delta.Y / dt
 					local gap = prev.gap
-					if (now - (prev.rayAt or 0)) >= RAY_GAP then
+					if (now - (prev.rayAt or 0)) >= (selfWatch and RAY_GAP or RAY_GAP_OTHERS) then
 						gap = groundGap(char, root)
 						prev.gap = gap
 						prev.rayAt = now
@@ -993,6 +1205,9 @@ local function step(dt)
 					end
 					if dist / dt >= SLIDE_SPEED and dist >= 3 then
 						slide = slide or { from = prev.pos, startedAt = now, lag = now < lagUntil, frozen = now - (prev.movedAt or now) }
+						if dist > (slide.top or 0) then
+							slide.top, slide.topFrom, slide.topTo = dist, prev.pos, pos
+						end
 						slide.to = pos
 						slide.lastAt = now
 						prev.slide = slide
@@ -1024,7 +1239,7 @@ local function step(dt)
 							prev.speedHold = 0
 						end
 						local ignoreMat = selfWatch and platform
-						local onFloor = standingOnFloor(char, root, gap, ignoreMat)
+						local onFloor = standingOnFloor(char, root, gap or math.huge, ignoreMat) -- no floor found: do not look again every frame
 						local seenNeed = selfWatch and SELF_FLY_SEEN or FLY_SEEN_SEC
 						local seenLong = (now - (prev.seenAt or now)) >= seenNeed
 						local clear = flyClearance(plr)

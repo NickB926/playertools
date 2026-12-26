@@ -291,9 +291,11 @@ return function(ctx)
 	-----------------------------------------------------------------------
 	local invToggle
 	local invName
+	local loadedAs = {} -- what you typed -> the name their profile came under (reset names)
 	local function profileOf(name)
 		local folder = ctx.ReplicatedStorage:FindFirstChild('Profiles')
 		local low = string.lower(name)
+		low = loadedAs[low] or low
 		for _, profile in ipairs(folder and folder:GetChildren() or {}) do
 			if string.lower(profile.Name) == low and profile:FindFirstChild('Inventory') then
 				return profile
@@ -366,6 +368,9 @@ return function(ctx)
 	-----------------------------------------------------------------------
 	-- Letters, digits and _ only: a ; , or @ would change what the command does.
 	local function validName(name)
+		if name:match('^roblox_user_%d+$') then -- Roblox reset their name: longer than 20
+			return true
+		end
 		return #name >= 3 and #name <= 20 and name:match('^[%w_]+$') ~= nil
 	end
 
@@ -445,15 +450,23 @@ return function(ctx)
 					end
 				end
 			end)
-			local ok, err = runCommand('CreateProfile;' .. name)
-			if not ok then
-				return finish('Load profile failed to send: ' .. tostring(err))
+			local started, profile
+			for _, who in ipairs({ name, string.format('%d', id) }) do -- by name, then by id
+				local ok, err = runCommand('CreateProfile;' .. who)
+				if not ok then
+					return finish('Load profile failed to send: ' .. tostring(err))
+				end
+				started = os.clock()
+				while running and not profile and os.clock() - started < 8 do
+					task.wait(0.1)
+					profile = profileOf(name) or profileOf(string.format('%d', id)) or profileOf(raw)
+				end
+				if profile or not running then
+					break
+				end
 			end
-			local started = os.clock()
-			local profile
-			while running and not profile and os.clock() - started < 10 do
-				task.wait(0.1)
-				profile = profileOf(name)
+			if profile then
+				loadedAs[string.lower(raw)] = string.lower(profile.Name)
 			end
 			if not running then
 				return finish()

@@ -154,6 +154,10 @@ local function waitForHud()
 				return false
 			end
 		end
+		local okBar, barErr = pcall(earlySkillBar)
+		if not okBar then
+			warn('[PlayerTools] early skill bar: ' .. tostring(barErr))
+		end
 		task.wait(0.5)
 		g.SB2PlayerToolsLoadingSince = os.clock()
 		if tonumber(g.SB2MenuHopGraceUntil) then
@@ -174,6 +178,51 @@ local function waitForHud()
 	return true
 end
 
+-- The skill bar in your saved layout as soon as the game shows it. The menu comes seconds later: until then
+-- it was the game's own bar, then the default layout, then yours.
+local function earlySkillBar()
+	local g = getgenv()
+	local FILE, ROOT = 'PlayerTools/SkillBarRows.lua', 'Ataraxia/playertools/'
+	if type(g.SB2SkillBarRows) == 'table' or not exists(FILE) then
+		return
+	end
+	local lp = game:GetService('Players').LocalPlayer
+	local ui = lp.PlayerGui:FindFirstChild('CardinalUI')
+	if not (ui and ui.Enabled) then
+		return
+	end
+	local key = string.lower(lp.Name):gsub('[^%w_%-]', '_')
+	local path = ROOT .. 'accounts/' .. key .. '.json'
+	if exists(ROOT .. 'autoload/' .. key .. '.txt') then
+		local name = readfile(ROOT .. 'autoload/' .. key .. '.txt'):gsub('^%s+', ''):gsub('%s+$', '')
+		if name ~= '' and name ~= 'none' and exists(ROOT .. 'profiles/' .. name .. '.json') then
+			path = ROOT .. 'profiles/' .. name .. '.json'
+		end
+	end
+	if not exists(path) then
+		return
+	end
+	local Http = game:GetService('HttpService')
+	local t = Http:JSONDecode(readfile(path))
+	if type(t.SkillBarRows) ~= 'boolean' or type(t.SkillBarVertical) ~= 'boolean' then
+		return
+	end
+	g.SB2SkillBarVertical, g.SB2SkillBarDrag = t.SkillBarVertical, t.SkillBarDrag ~= false
+	g.SB2SkillBarDown = t.SkillBarDirection == 'Vertical' or t.SkillBarDirection == 'Block'
+	g.SB2SkillBarBlock = t.SkillBarDirection == 'Block'
+	if type(g.SB2GetHiddenSkills) ~= 'function' and exists('PlayerTools/hidden_skills.json') then
+		local hidden = {} -- HideSkills.lua replaces this when it loads
+		for _, n in ipairs(Http:JSONDecode(readfile('PlayerTools/hidden_skills.json'))) do
+			hidden[n] = true
+		end
+		g.SB2GetHiddenSkills = function()
+			return hidden
+		end
+	end
+	compile(readfile(FILE), '=SkillBarRows.lua')()
+	g.SB2SkillBarRows.set(t.SkillBarRows)
+end
+
 hideRobloxChat()
 ensureGameChatVisible()
 do
@@ -191,13 +240,16 @@ do
 	local g = getgenv()
 	g.SB2PlayerToolsLoading = true
 	g.SB2PlayerToolsLoadingSince = os.clock()
-	local fn, err = compile(readfile(appPath), appPath)
+	local before = g.SB2PlayerToolsManualUnload
+	local appSrc = readfile(appPath)
+	task.wait() -- reading the file and starting the plugins above is one frame, compiling the next
+	local fn, err = compile(appSrc, appPath)
+	appSrc = nil
 	if not fn then
 		g.SB2PlayerToolsLoading = false
 		error('[PlayerTools] compile failed (' .. appPath .. '): ' .. tostring(err))
 	end
 	-- (the unload flag may still be set from an earlier Unload: only one set during this frame counts)
-	local before = g.SB2PlayerToolsManualUnload
 	task.wait()
 	if g.SB2PlayerToolsManualUnload and not before then
 		g.SB2PlayerToolsLoading = false

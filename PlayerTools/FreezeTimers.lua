@@ -11,11 +11,12 @@
 	Entity.Health.<name>, also on hit-count mobs): a boss first, else the closest, and it stays
 	there until another is clearly closer. Not hitting anything: the last one you hit, else the
 	nearest boss within 400 studs, else the nearest mob within 120 studs.
+	Bosses with a bar at the top get all this on the bar instead (BossLook.lua asks SB2FreezeState), and no panel.
 	Where it sits: getgenv().SB2FreezeTimersPlace
 	  'side' (default): stays in one place; drag it anywhere, the spot is remembered.
 	  'above': over that mob, sliding along the screen edge when the mob is out of view.
 ]]
-local BUILD = 'freeze-timers-v8-party'
+local BUILD = 'freeze-timers-v11-each'
 local G = getgenv()
 if type(G.SB2FreezeTimersUnload) == 'function' then
 	pcall(G.SB2FreezeTimersUnload)
@@ -389,35 +390,8 @@ RunService:BindToRenderStep(STEP, Enum.RenderPriority.Camera.Value + 1, function
 	frame.Position = UDim2.fromOffset(here.X, here.Y)
 end)
 
-track(RunService.Heartbeat:Connect(function()
-	if not alive then
-		return
-	end
-	local char = LP.Character
-	local root = char and char:FindFirstChild('HumanoidRootPart')
-	local mob = root and pickMob(root)
-	if not mob then
-		gui.Enabled = false
-		current = nil
-		return
-	end
-	local _, part = mobPos(mob)
-	current = mob
-	if not drag then
-		place()
-	end
-	gui.Enabled = G.SB2FreezeTimersOn ~= false
-	local h = healthOf(mob)
-	local now = os.clock()
-	nameRow.Text = mob.Name
-	nameRow.TextColor3 = GREY
-	local hl = hitLivesOf(mob)
-	if hl then
-		hpRow.Text = ('HITS %d / %d  (%.0f%%)'):format(hl.Value, hl.MaxValue, hl.Value / hl.MaxValue * 100)
-	else
-		hpRow.Text = ('HP %s / %s  (%.1f%%)'):format(short(h.Value), short(h.MaxValue), h.MaxValue > 0 and h.Value / h.MaxValue * 100 or 0)
-	end
-
+-- keep one mob's timers right; returns them, and which skill holds it frozen for how long
+local function watch(mob, part, now)
 	local i = infoOf(mob)
 	local frozenBy, frozenLeft = nil, -1
 	for skill, tag in pairs(TAG) do
@@ -443,16 +417,96 @@ track(RunService.Heartbeat:Connect(function()
 			i.cd[skill] = now + FREEZE_CD
 		end
 	end
+	return i, frozenBy, frozenLeft
+end
+local function castMissed(i, now) -- my last WB / EF hit nothing
+	local skill = lastCast.mine and lastCast.skill
+	if skill and now - lastCast.at > 3 and now - lastCast.at < 6 and not (i.cur[skill] and i.cur[skill].start >= lastCast.at - 0.5) then
+		return SHORT[skill]
+	end
+end
+-- the game marks mobs that can never be frozen (Terror Incarnatus); should a skill land anyway, it counts as working
+local function never(mob, i, skill)
+	return mob:GetAttribute('FrozenImmune') == true and not i.cur[skill]
+end
+-- for the boss bars: everything about one mob
+G.SB2FreezeState = function(mob)
+	local now = os.clock()
+	local _, part = mobPos(mob)
+	local i = watch(mob, part, now)
+	local never = { WB = never(mob, i, WB), EF = never(mob, i, EF) }
+	local missed = mob == current and castMissed(i, now) or nil
+	local ice = {} -- each skill's own freeze, while it holds: seconds left
+	for skill, tag in pairs(TAG) do
+		local c = i.cur[skill]
+		if c and not c.endedAt and (CS:HasTag(mob, tag) or (part and CS:HasTag(part, tag))) then
+			ice[SHORT[skill]] = math.max(0, (c.landed or c.start) + HOLD[skill] - now)
+		end
+	end
+	return {
+		never = never, ice = ice,
+		WB = math.max(0, (i.cd[WB] or 0) - now), EF = math.max(0, (i.cd[EF] or 0) - now), cooldown = FREEZE_CD,
+		hold = HOLD[WB],
+		immune = mob:GetAttribute('SystemFrozen') == true and not (never.WB and never.EF),
+		missed = missed and not never[missed] and missed or nil,
+	}
+end
 
-	if mob:GetAttribute('SystemFrozen') == true then
+local picked, pickedAt = nil, 0
+track(RunService.Heartbeat:Connect(function()
+	if not alive then
+		return
+	end
+	local char = LP.Character
+	local root = char and char:FindFirstChild('HumanoidRootPart')
+	-- going through every mob each frame cost 2 ms with 107 of them (F11); 8 times a second is plenty
+	local pickNow = os.clock()
+	if not root or pickNow - pickedAt >= 0.12 or (picked and not picked.Parent) then
+		pickedAt, picked = pickNow, root and pickMob(root) or nil
+	end
+	local mob = picked
+	if mob and not healthOf(mob) then
+		mob, picked = nil, nil
+	end
+	if not mob then
+		gui.Enabled = false
+		current = nil
+		return
+	end
+	local _, part = mobPos(mob)
+	current = mob
+	if not drag then
+		place()
+	end
+	local look = G.SB2BossLook
+	local onBar = type(look) == 'table' and look.on and type(look.mobs) == 'table' and look.mobs[mob] -- its bar shows it all
+	gui.Enabled = G.SB2FreezeTimersOn ~= false and not onBar
+	local h = healthOf(mob)
+	local now = os.clock()
+	nameRow.Text = mob.Name
+	nameRow.TextColor3 = GREY
+	local hl = hitLivesOf(mob)
+	if hl then
+		hpRow.Text = ('HITS %d / %d  (%.0f%%)'):format(hl.Value, hl.MaxValue, hl.Value / hl.MaxValue * 100)
+	else
+		hpRow.Text = ('HP %s / %s  (%.1f%%)'):format(short(h.Value), short(h.MaxValue), h.MaxValue > 0 and h.Value / h.MaxValue * 100 or 0)
+	end
+
+	local i, frozenBy, frozenLeft = watch(mob, part, now)
+	local missed = castMissed(i, now)
+
+	local neverWB, neverEF = never(mob, i, WB), never(mob, i, EF)
+	if neverWB and neverEF then
+		freezeRow.Text = 'Can\'t be frozen'
+		freezeRow.TextColor3 = GREY
+	elseif mob:GetAttribute('SystemFrozen') == true then
 		freezeRow.Text = 'IMMUNE (boss phase)'
 		freezeRow.TextColor3 = GREY
 	elseif frozenBy then
 		freezeRow.Text = ('FROZEN %.1fs (%s)'):format(frozenLeft, SHORT[frozenBy])
 		freezeRow.TextColor3 = ICE
-	elseif lastCast.mine and lastCast.skill and now - lastCast.at > 3 and now - lastCast.at < 6
-		and not (i.cur[lastCast.skill] and i.cur[lastCast.skill].start >= lastCast.at - 0.5) then
-		freezeRow.Text = ('your %s did NOT freeze it'):format(SHORT[lastCast.skill])
+	elseif missed then
+		freezeRow.Text = ('your %s did NOT freeze it'):format(missed)
 		freezeRow.TextColor3 = BAD
 	elseif (function()
 		for _, c in pairs(i.cur) do
@@ -467,7 +521,7 @@ track(RunService.Heartbeat:Connect(function()
 		freezeRow.Text = 'Not frozen'
 		freezeRow.TextColor3 = OK
 	end
-	cdRow.Text = mobCd(i, WB, now) .. '    ' .. mobCd(i, EF, now)
+	cdRow.Text = neverWB and neverEF and '' or mobCd(i, WB, now) .. '    ' .. mobCd(i, EF, now)
 	-- each skill's freeze timer (8s WB, 8s EF from when it landed)
 	local function freezeTimer(skill)
 		local c = i.cur[skill]
@@ -477,7 +531,7 @@ track(RunService.Heartbeat:Connect(function()
 		end
 		return ('<font color="#AAAAB4">%s -</font>'):format(SHORT[skill])
 	end
-	skillRow.Text = ('Freeze: %s   %s'):format(freezeTimer(WB), freezeTimer(EF))
+	skillRow.Text = neverWB and neverEF and '' or ('Freeze: %s   %s'):format(freezeTimer(WB), freezeTimer(EF))
 	skillRow.TextColor3 = GREY
 end))
 
@@ -498,6 +552,7 @@ G.SB2FreezeTimersUnload = function()
 		gui:Destroy()
 	end)
 	G.SB2FreezeTimersUnload = nil
+	G.SB2FreezeState = nil
 end
 
 print('[FreezeTimers] loaded ' .. BUILD)

@@ -410,6 +410,14 @@ return function(env)
 		end
 		local cc = ReplicatedStorage:FindFirstChild('CardinalClient')
 		local main = cc and cc:FindFirstChild('MainModule')
+		-- Some servers don't have the folder at all. Walking 120k objects to learn that took ~200 ms, many times per load.
+		if os.clock() < (tonumber(getgenv().SB2SpecialAliasMissUntil) or 0) then
+			return nil
+		end
+		if not ReplicatedStorage:FindFirstChild('SpecialAlias', true) then
+			getgenv().SB2SpecialAliasMissUntil = os.clock() + 30
+			return nil
+		end
 		if main then
 			for _, inst in ipairs(main:GetDescendants()) do
 				if inst.Name == 'SpecialAlias' and (inst:IsA('Folder') or inst:IsA('ModuleScript')) then
@@ -448,10 +456,12 @@ return function(env)
 			if direct and direct:IsA('ModuleScript') then
 				return direct
 			end
+		else
+			return nil -- no SpecialAlias folder anywhere: nothing under it to find
 		end
 		local cc = ReplicatedStorage:FindFirstChild('CardinalClient')
 		local main = cc and cc:FindFirstChild('MainModule')
-		if main then
+		if main and main:FindFirstChild(tagName, true) then
 			for _, inst in ipairs(main:GetDescendants()) do
 				if inst:IsA('ModuleScript')
 					and inst.Name == tagName

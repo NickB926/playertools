@@ -1,2 +1,4 @@
 ﻿.DS_Store
 *.log
+# personal list, never published
+PlayerTools/whitelist.txt

@@ -46,105 +46,6 @@ end
 -- PlayerTools.lua + init.lua + event_dive at once (stacked UIs).
 do
 	local g = getgenv()
-	-- #region agent log
-	local function dbgFling(hyp, loc, msg, data)
-		pcall(function()
-			local Hs = game:GetService('HttpService')
-			local payload = Hs:JSONEncode({
-				sessionId = '7e9135',
-				runId = tostring(g.SB2FlingDebugRun or 'boot'),
-				hypothesisId = hyp,
-				location = loc,
-				message = msg,
-				data = data or {},
-				timestamp = math.floor(os.clock() * 1000),
-			})
-			if type(appendfile) == 'function' then
-				appendfile('debug-7e9135.log', payload .. '\n')
-			elseif type(writefile) == 'function' then
-				writefile('debug-7e9135.log', payload .. '\n')
-			end
-		end)
-	end
-	g.SB2DbgFling = dbgFling
-	g.SB2FlingDebugRun = 'boot-' .. tostring(math.floor(os.clock()))
-	local function dbgHrpSnapshot(tag)
-		local snap = { tag = tag }
-		pcall(function()
-			local lp = game:GetService('Players').LocalPlayer
-			local folder = workspace:FindFirstChild('Characters')
-			local live = (lp and folder and folder:FindFirstChild(lp.Name)) or (lp and lp.Character)
-			local hrp = live and (live:FindFirstChild('HumanoidRootPart') or live.PrimaryPart)
-			local hum = live and live:FindFirstChildOfClass('Humanoid')
-			snap.y = hrp and math.floor(hrp.Position.Y + 0.5) or nil
-			snap.anchored = hrp and hrp.Anchored or nil
-			snap.vel = hrp and math.floor(hrp.AssemblyLinearVelocity.Magnitude + 0.5) or nil
-			snap.state = hum and hum:GetState().Name or nil
-			snap.platform = hum and hum.PlatformStand or nil
-			snap.anchorOn = g.SB2CombatAnchorOn == true
-			snap.boss = g.SB2BossRouteWanted == true
-			snap.softFlag = g.SB2SoftPlayerToolsReload == true
-			snap.preserve = g.SB2SoftReloadPreserveFlight == true
-			snap.skipHold = g.SB2SkipHoldAnchorOnBoot == true
-			snap.animOn = type(g.SB2WeaponModState) == 'table' and g.SB2WeaponModState.AnimEnabled == true
-			snap.ghost = type(g._SB2AnimGhost) == 'table'
-			local cam = workspace.CurrentCamera
-			local orphans = 0
-			local cross = 0
-			if cam then
-				for _, d in ipairs(cam:GetDescendants()) do
-					if d.Name == '_SB2AnimGhostChar'
-						or d.Name == '_SB2AnimGhostWorld'
-						or d.Name == '_SB2AnimGhostWeapons'
-					then
-						orphans += 1
-					end
-					if d:IsA('Motor6D') or d:IsA('Weld') then
-						local items = workspace:FindFirstChild('CharacterItems')
-						local uid = lp and tostring(lp.UserId)
-						local mine = items and uid and items:FindFirstChild(uid)
-						for _, side in ipairs({ d.Part0, d.Part1 }) do
-							if side and live and side:IsDescendantOf(live) then
-								cross += 1
-							elseif side and mine and side:IsDescendantOf(mine) then
-								cross += 1
-							end
-						end
-					end
-				end
-			end
-			snap.orphans = orphans
-			snap.crossWelds = cross
-		end)
-		return snap
-	end
-	dbgFling('A,B,C,D,E', 'boot:start', 'script boot enter', dbgHrpSnapshot('enter'))
-	-- Sample HRP for 3s after boot to catch fling moment.
-	-- NOTE: do NOT mass-disconnect RunService hooks here — soft-refresh early-returns
-	-- below and would leave the live GUI with all Heartbeats dead ("script not loading").
-	-- Orphan hook purge lives in soft-reload teardown + full-rebuild path only.
-	task.spawn(function()
-		local run = g.SB2FlingDebugRun
-		for i = 1, 15 do
-			task.wait(0.2)
-			if g.SB2FlingDebugRun ~= run then
-				break
-			end
-			local snap = dbgHrpSnapshot('t' .. tostring(i * 0.2))
-			if (snap.vel and snap.vel > 60)
-				or snap.state == 'Ragdoll'
-				or snap.state == 'FallingDown'
-				or snap.state == 'Physics'
-				or (snap.crossWelds and snap.crossWelds > 0)
-				or (snap.y and snap.y < -20)
-			then
-				dbgFling('A,B,D,E', 'boot:sample', 'anomaly during boot window', snap)
-			elseif i == 1 or i == 5 or i == 10 or i == 15 then
-				dbgFling('B,C,E', 'boot:sample', 'boot sample', snap)
-			end
-		end
-	end)
-	-- #endregion
 	-- FIRST: tear down client anim ghosts. Clone keeps Motor6D → live CharacterItems.Handle;
 	-- leaving that weld up for even one frame on reload ragdolls you.
 	pcall(function()
@@ -212,9 +113,6 @@ do
 		end
 		g._SB2AnimGhostWant = nil
 	end)
-	-- #region agent log
-	dbgFling('A,D', 'boot:afterGhostKill', 'after anim ghost kill', dbgHrpSnapshot('afterGhostKill'))
-	-- #endregion
 	-- Stuck mid-load from a prior crash must not soft-lock relaunches.
 	if g.SB2PlayerToolsLoading == true then
 		local since = tonumber(g.SB2PlayerToolsLoadingSince) or 0
@@ -274,17 +172,6 @@ do
 		end)
 		g.SB2SkipHoldAnchorOnBoot = true
 	end
-	-- #region agent log
-	dbgFling('B,C', 'boot:softReloadGate', 'soft reload preserve decision', {
-		softReload = softReload,
-		preserve = g.SB2SoftReloadPreserveFlight == true,
-		hadAnchor = g.SB2SoftReloadHadAnchor == true,
-		hadBoss = g.SB2SoftReloadHadBoss == true,
-		skipHold = g.SB2SkipHoldAnchorOnBoot == true,
-		pinY = typeof(g.SB2SoftReloadPinCF) == 'CFrame' and math.floor(g.SB2SoftReloadPinCF.Position.Y + 0.5) or nil,
-		hrp = dbgHrpSnapshot('softGate'),
-	})
-	-- #endregion
 	local function tryReparent(gui)
 		if typeof(gui) ~= 'Instance' or gui.Parent then
 			return typeof(gui) == 'Instance' and gui.Parent ~= nil
@@ -710,9 +597,9 @@ getgenv().SB2AddOwnAltUserId = addOwnAltUserId
 
 local PlayersService = game:GetService('Players')
 
--- Lite build (playertools-lite ships PlayerTools/_no_whitelist): no whitelist at all.
+-- Lite build (playertools-lite ships PlayerTools/_no_whitelist): the whitelist never pauses anything.
 -- Features never pause for other players and nobody is kicked from parties; only
--- you count as "yours" (so AutoBlock still blocks everyone else).
+-- you and the people you whitelist yourself count as "yours" (AutoBlock blocks everyone else).
 do
 	-- The lite publish rewrites this feed address in every file, so the lite build knows what it is
 	-- even when the small marker file failed to download (it then ran with the whitelist on).
@@ -759,9 +646,8 @@ local function matchPlayerByNameToken(token)
 		return nil
 	end
 	for _, plr in ipairs(PlayersService:GetPlayers()) do
-		if string.lower(tostring(plr.Name or '')) == token
-			or string.lower(tostring(plr.DisplayName or '')) == token
-		then
+		-- Username only: anyone can set their display name to a whitelisted name.
+		if string.lower(tostring(plr.Name or '')) == token then
 			return plr
 		end
 	end
@@ -862,7 +748,11 @@ local function loadLocalWhitelistFile()
 	end
 	warn(('[PlayerTools] whitelist %s added=%d pending=%d'):format(tostring(usedPath), added, pending))
 end
-if getgenv().SB2NoWhitelist ~= true then
+-- Lite loads it too (user request): people added there count as whitelisted for the PvP toggle
+-- and AutoBlock, but features still never pause around strangers (see listStrangerPlayers).
+if getgenv().SB2NoWhitelist == true then
+	task.spawn(pcall, loadLocalWhitelistFile) -- nothing waits for it in Lite; name lookups must not slow the load
+else
 	pcall(loadLocalWhitelistFile)
 end
 getgenv().SB2ReloadWhitelistFile = loadLocalWhitelistFile
@@ -871,23 +761,17 @@ pcall(function()
 	if getgenv().SB2WhitelistPlayerAddedConn then
 		getgenv().SB2WhitelistPlayerAddedConn:Disconnect()
 	end
-	getgenv().SB2WhitelistPlayerAddedConn = PlayersService.PlayerAdded:Connect(function(plr)
+	-- Username only: anyone can set their display name to a pending name.
+	local function takePending(plr)
 		local n = string.lower(tostring(plr.Name or ''))
-		local d = string.lower(tostring(plr.DisplayName or ''))
-		if pendingWhitelistNames[n] or pendingWhitelistNames[d] then
+		if pendingWhitelistNames[n] then
 			addOwnAltUserId(plr.UserId)
 			pendingWhitelistNames[n] = nil
-			pendingWhitelistNames[d] = nil
 		end
-	end)
+	end
+	getgenv().SB2WhitelistPlayerAddedConn = PlayersService.PlayerAdded:Connect(takePending)
 	for _, plr in ipairs(PlayersService:GetPlayers()) do
-		local n = string.lower(tostring(plr.Name or ''))
-		local d = string.lower(tostring(plr.DisplayName or ''))
-		if pendingWhitelistNames[n] or pendingWhitelistNames[d] then
-			addOwnAltUserId(plr.UserId)
-			pendingWhitelistNames[n] = nil
-			pendingWhitelistNames[d] = nil
-		end
+		takePending(plr)
 	end
 end)
 
@@ -1045,6 +929,35 @@ local unloadExisting = function()
 		if type(getgenv().SB2WeaponModCleanup) == 'function' then
 			getgenv().SB2WeaponModCleanup()
 		end
+		if type(getgenv().SB2HiddenPartsFix) == 'table' then
+			pcall(getgenv().SB2HiddenPartsFix.set, false) -- gives the game's own loop back
+			getgenv().SB2HiddenPartsFix = nil
+		end
+		if type(getgenv().SB2EquipWatch) == 'table' then
+			pcall(getgenv().SB2EquipWatch.set, false)
+			getgenv().SB2EquipWatch = nil
+		end
+		if type(getgenv().SB2PlayerFx) == 'table' then
+			pcall(getgenv().SB2PlayerFx.set, false)
+			getgenv().SB2PlayerFx = nil
+		end
+		if type(getgenv().SB2FarPlayers) == 'table' then
+			pcall(getgenv().SB2FarPlayers.set, false)
+			getgenv().SB2FarPlayers = nil
+		end
+		if type(getgenv().SB2FarMobs) == 'table' then
+			getgenv().SB2FarMobs.fast = true
+			pcall(getgenv().SB2FarMobs.set, false) -- puts every mob back
+			getgenv().SB2FarMobs = nil
+		end
+		if type(getgenv().SB2BackgroundFps) == 'table' then
+			pcall(getgenv().SB2BackgroundFps.set, false) -- fps cap back to normal
+			getgenv().SB2BackgroundFps = nil
+		end
+		if type(getgenv().SB2PlayerMover) == 'table' then
+			pcall(getgenv().SB2PlayerMover.set, false)
+			getgenv().SB2PlayerMover = nil -- so a reload picks up a newer PlayerMover.lua
+		end
 		if type(getgenv().SB2WeaponAuraPreviewClear) == 'function' then
 			pcall(getgenv().SB2WeaponAuraPreviewClear)
 		end
@@ -1101,6 +1014,7 @@ local unloadExisting = function()
 		end
 		for _, key in ipairs({
 			'SB2AutoAttackConn',
+			'SB2FastExtraConn',
 			'SB2AutoWalkConn',
 			'SB2AutoFloorDodgeConn',
 			'SB2WaveKillTargetConn',
@@ -1186,19 +1100,6 @@ local unloadExisting = function()
 	end)
 	pcall(function()
 		if type(getgenv().SB2StopCombatRuntime) == 'function' then
-			-- #region agent log
-			if type(getgenv().SB2DbgFling) == 'function' then
-				getgenv().SB2DbgFling(
-					'B,C',
-					'teardown:stopCombat',
-					'about to StopCombatRuntime',
-					{
-						preserve = getgenv().SB2SoftReloadPreserveFlight == true,
-						willUnanchor = getgenv().SB2SoftReloadPreserveFlight ~= true,
-					}
-				)
-			end
-			-- #endregion
 			if getgenv().SB2SoftReloadPreserveFlight == true then
 				-- false = stop loops but keep HRP anchored (no void drop).
 				pcall(getgenv().SB2StopCombatRuntime, false)
@@ -1206,24 +1107,6 @@ local unloadExisting = function()
 			else
 				getgenv().SB2StopCombatRuntime()
 			end
-			-- #region agent log
-			if type(getgenv().SB2DbgFling) == 'function' then
-				local snap = {}
-				pcall(function()
-					local lp = game:GetService('Players').LocalPlayer
-					local folder = workspace:FindFirstChild('Characters')
-					local live = (lp and folder and folder:FindFirstChild(lp.Name)) or (lp and lp.Character)
-					local hrp = live and live:FindFirstChild('HumanoidRootPart')
-					local hum = live and live:FindFirstChildOfClass('Humanoid')
-					snap.y = hrp and math.floor(hrp.Position.Y + 0.5)
-					snap.anchored = hrp and hrp.Anchored
-					snap.vel = hrp and math.floor(hrp.AssemblyLinearVelocity.Magnitude + 0.5)
-					snap.state = hum and hum:GetState().Name
-					snap.anchorOn = getgenv().SB2CombatAnchorOn == true
-				end)
-				getgenv().SB2DbgFling('B,C,E', 'teardown:afterStopCombat', 'after StopCombatRuntime', snap)
-			end
-			-- #endregion
 		end
 	end)
 	pcall(function()
@@ -1382,9 +1265,20 @@ getgenv().SB2PlayerToolsGen = (tonumber(getgenv().SB2PlayerToolsGen) or 0) + 1
 CONFIG.InstanceGen = getgenv().SB2PlayerToolsGen
 -- Keep-alive watchers re-set GenvKey to true within a frame, so loops from builds that
 -- predate InstanceGen never exit. Re-key their CONFIG so `getgenv()[CONFIG.GenvKey]` reads nil.
+-- Tables that have all of these keys. The executor's own search takes ~35 ms; walking every object in memory
+-- (a million of them) took ~300 ms per search, and a reload did several in a row.
+getgenv().SB2TablesWithKeys = function(keys)
+	if type(filtergc) == 'function' then
+		local ok, found = pcall(filtergc, 'table', { Keys = keys }, false)
+		if ok and type(found) == 'table' then
+			return found
+		end
+	end
+	return type(getgc) == 'function' and getgc(true) or {}
+end
 if type(getgc) == 'function' then
 	pcall(function()
-		for _, v in ipairs(getgc(true)) do
+		for _, v in ipairs(getgenv().SB2TablesWithKeys({ 'GenvKey', 'InstanceGen' })) do
 			if type(v) == 'table'
 				and v ~= CONFIG
 				and rawget(v, 'GenvKey') == 'SB2PlayerTools'
@@ -1400,6 +1294,152 @@ pcall(function()
 	game:GetService('RunService'):UnbindFromRenderStep('SB2DiveHold')
 end)
 getgenv().SB2DiveFarmOn = false
+
+-- The menu is built in slices with a frame in between, so the game does not stand still for the whole build.
+-- Work queued for "after the build" (task.defer / delay, and loops after their first wait) still runs after it.
+local realTask = task
+local building, buildThread, buildSlice, heldWork = true, coroutine.running(), os.clock(), {}
+-- How long to work per frame. While the game itself is slow (right after a join its own part of a frame is 60 ms
+-- and more) a short slice per frame only drags the load out, so take a share of what the game takes.
+local function sliceFor(waited, share, low, high) -- waited: what task.wait returns, so without our own work
+	return math.clamp(waited * share, low, high)
+end
+local buildBudget = 0.016
+local buildUntil = os.clock() + 20 -- never hold anything longer than this
+local function breathe()
+	if building and os.clock() - buildSlice > buildBudget and coroutine.running() == buildThread and coroutine.isyieldable() then
+		buildBudget = sliceFor(realTask.wait(), 0.6, 0.016, 0.035)
+		buildSlice = os.clock()
+	end
+end
+local function afterBuild()
+	while building and os.clock() < buildUntil do
+		realTask.wait()
+	end
+end
+local task = setmetatable({
+	defer = function(fn, ...)
+		if not building or type(fn) ~= 'function' then
+			return realTask.defer(fn, ...)
+		end
+		local th = realTask.spawn(function(...)
+			coroutine.yield()
+			return fn(...)
+		end, ...)
+		heldWork[#heldWork + 1] = th
+		return th
+	end,
+	delay = function(t, fn, ...)
+		if not building or type(fn) ~= 'function' then
+			return realTask.delay(t, fn, ...)
+		end
+		return realTask.delay(t, function(...)
+			afterBuild()
+			return fn(...)
+		end, ...)
+	end,
+	wait = function(t)
+		local dt = realTask.wait(t)
+		if building and coroutine.running() ~= buildThread then
+			afterBuild()
+		end
+		return dt
+	end,
+}, { __index = realTask })
+local function finishBuild()
+	building = false
+	local at, budget = os.clock(), 0.008
+	for _, th in ipairs(heldWork) do
+		if coroutine.status(th) == 'suspended' then -- cancelled ones are dead
+			realTask.spawn(th)
+		end
+		if os.clock() - at > budget then
+			budget = sliceFor(realTask.wait(), 0.4, 0.008, 0.025)
+			at = os.clock()
+		end
+	end
+	table.clear(heldWork)
+end
+
+-- Big inventories (20k+ items) take 20-50 ms per look, and several parts look while the menu loads. Read it once,
+-- a little per frame, and share that. Only for the start: SB2InvSnap() is nil until it is read, 12 s after the
+-- build, and as soon as an item leaves; callers then look for themselves.
+do
+	local G, token = getgenv(), {}
+	G.SB2InvSnapToken = token
+	G.SB2InvSnap = function()
+		return nil
+	end
+	local giveUp = os.clock() + 120
+	local function current()
+		return G.SB2InvSnapToken == token and os.clock() < giveUp
+	end
+	local function inventory()
+		local lp = game:GetService('Players').LocalPlayer
+		local profiles = game:GetService('ReplicatedStorage'):FindFirstChild('Profiles')
+		local prof = lp and profiles and profiles:FindFirstChild(lp.Name)
+		return prof and prof:FindFirstChild('Inventory')
+	end
+	local function readOnce(inv)
+		local snap, alive = { items = {}, names = {}, byId = {}, dyed = {} }, true
+		local function add(it)
+			local n = it.Name
+			snap.items[#snap.items + 1] = it
+			snap.names[#snap.names + 1] = n
+			if it:IsA('IntValue') then
+				snap.byId[it.Value] = it
+			end
+			if it:GetAttribute('Dye') then
+				snap.dyed[#snap.dyed + 1] = it
+			end
+		end
+		local list = inv:GetChildren()
+		local c1 = inv.ChildAdded:Connect(function(it)
+			if alive then
+				add(it)
+			end
+		end)
+		local c2 = inv.ChildRemoved:Connect(function()
+			alive = false
+		end)
+		local at = os.clock()
+		for i, it in ipairs(list) do
+			if not alive or not current() then
+				break
+			end
+			add(it)
+			if i % 200 == 0 and os.clock() - at > 0.007 then
+				realTask.wait()
+				at = os.clock()
+			end
+		end
+		if alive and current() then
+			G.SB2InvSnap = function()
+				return alive and snap or nil
+			end
+			local doneAt
+			while alive and current() and not (doneAt and os.clock() - doneAt > 12) do
+				if not building and not doneAt then
+					doneAt = os.clock()
+				end
+				realTask.wait(0.25)
+			end
+		end
+		alive, snap = false, nil
+		c1:Disconnect()
+		c2:Disconnect()
+	end
+	realTask.spawn(function()
+		-- after a join the items arrive some time after this starts
+		repeat
+			local inv = inventory()
+			if inv then
+				readOnce(inv)
+			end
+			realTask.wait(0.25)
+		until not building or not current()
+	end)
+end
 
 local ok, err = pcall(function()
 	-- Top-level settings/state live in one table: Luau allows only 200 locals per function.
@@ -1603,7 +1643,7 @@ local ok, err = pcall(function()
 			-- Never mirror-overwrite disk from a stale in-memory/other-path body.
 			-- That previously clobbered fixed Obsidian.lua and left fling ghosts.
 			if type(writefile) == 'function'
-				and src:find('SB2DbgFling', 1, true)
+				and src:find('SB2_PLAYERTOOLS_EOF', 1, true)
 				and src:find('_SB2AnimGhostWorld', 1, true)
 			then
 				if type(makefolder) == 'function' and type(isfolder) == 'function' then
@@ -2733,14 +2773,6 @@ local ok, err = pcall(function()
 			end
 		end)
 		getgenv().SB2AnchorNoclipOn = enabled == true
-		-- #region agent log
-		if type(getgenv().SB2DbgFling) == 'function' then
-			pcall(getgenv().SB2DbgFling, 'I', 'setAnchorPlayerNoclip', 'anchor_body_only_ghost', {
-				enabled = enabled == true,
-				group = PT.ANCHOR_GHOST_GROUP,
-			})
-		end
-		-- #endregion
 	end
 	getgenv().SB2SetAnchorPlayerNoclip = setAnchorPlayerNoclip
 	getgenv().SB2GhostPartForAnchor = ghostPartForAnchor
@@ -3064,15 +3096,6 @@ local ok, err = pcall(function()
 			-- CRITICAL: do NOT Anchored=true here — that freezes client pose while the
 			-- server still has the pre-TP position (desync → 0 damage).
 		end)
-		-- #region agent log
-		if type(getgenv().SB2DbgFling) == 'function' then
-			pcall(getgenv().SB2DbgFling, 'H', 'pinTeleportCFrame', 'soft_pin_start', {
-				y = cf.Position.Y,
-				sec = seconds,
-				anchored = hrp.Anchored,
-			})
-		end
-		-- #endregion
 		lockReplicationFocus(model)
 		pcall(function()
 			LocalPlayer:RequestStreamAroundAsync(cf.Position, 48)
@@ -3133,13 +3156,6 @@ local ok, err = pcall(function()
 					end
 				end)
 			end
-			-- #region agent log
-			if type(getgenv().SB2DbgFling) == 'function' then
-				pcall(getgenv().SB2DbgFling, 'H', 'pinTeleportCFrame', 'soft_pin_end', {
-					y = cf.Position.Y,
-				})
-			end
-			-- #endregion
 		end)
 	end
 	local function moveCharacter(cf, seconds)
@@ -3220,14 +3236,6 @@ local ok, err = pcall(function()
 		end
 		-- Soft reload / boss air: never open the unanchor window (void drop).
 		if getgenv().SB2SkipHoldAnchorOnBoot == true then
-			-- #region agent log
-			if type(getgenv().SB2DbgFling) == 'function' then
-				getgenv().SB2DbgFling('B', 'boot:holdAnchor', 'SKIP holdCombatAnchor (soft preserve)', {
-					skip = true,
-					hadAnchor = getgenv().SB2SoftReloadHadAnchor == true,
-				})
-			end
-			-- #endregion
 			getgenv().SB2SkipHoldAnchorOnBoot = nil
 			local pin = getgenv().SB2SoftReloadPinCF
 			local model = getMyCharacterModel() or LocalPlayer.Character
@@ -3258,39 +3266,15 @@ local ok, err = pcall(function()
 			return
 		end
 		if getgenv().SB2BossRouteWanted == true or getgenv().SB2CombatAnchorOn == true then
-			-- #region agent log
-			if type(getgenv().SB2DbgFling) == 'function' then
-				getgenv().SB2DbgFling('B', 'boot:holdAnchor', 'SKIP hold (boss/anchor on)', {
-					boss = getgenv().SB2BossRouteWanted == true,
-					anchorOn = getgenv().SB2CombatAnchorOn == true,
-				})
-			end
-			-- #endregion
 			return
 		end
 		local model = getMyCharacterModel() or LocalPlayer.Character
 		local hrp = model and model:FindFirstChild('HumanoidRootPart')
 		if hrp and hrp:IsA('BasePart') and hrp.Position.Y > 40 then
-			-- #region agent log
-			if type(getgenv().SB2DbgFling) == 'function' then
-				getgenv().SB2DbgFling('B', 'boot:holdAnchor', 'SKIP hold (high Y) — do not hard-anchor', {
-					y = math.floor(hrp.Position.Y + 0.5),
-					anchored = hrp.Anchored,
-				})
-			end
-			-- #endregion
 			-- Do NOT force Anchored=true here — that stuck players mid-air unable to walk.
 			-- Only skip the unanchor window.
 			return
 		end
-		-- #region agent log
-		if type(getgenv().SB2DbgFling) == 'function' then
-			getgenv().SB2DbgFling('B', 'boot:holdAnchor', 'CALL holdCombatAnchor(4)', {
-				y = hrp and math.floor(hrp.Position.Y + 0.5),
-				anchored = hrp and hrp.Anchored,
-			})
-		end
-		-- #endregion
 		-- Do not open a multi-second anchor hold on boot — it pinned spawn Y and
 		-- fought gravity / walk animations (visible idle bob) without Anchor on.
 		pcall(function()
@@ -3778,11 +3762,24 @@ local ok, err = pcall(function()
 			return nil
 		end
 
+		-- A reload in the same server: the last load already found them.
+		local last = getgenv().SB2RequiredServices
+		if type(last) == 'table' and rawget(last, 'Combat') and rawget(last, 'UI') and rawget(last, 'InventoryUI') then
+			return last
+		end
+
 		local methods = {
 			function()
 				local services
+				for _, object in ipairs(getgenv().SB2TablesWithKeys({ 'Services' })) do
+					local svc = type(object) == 'table' and rawget(object, 'Services')
+					if type(svc) == 'table' and rawget(svc, 'Combat') then
+						services = svc
+						break
+					end
+				end
 				for _, func in next, { getgc, getreg } do
-					if type(func) == 'function' then
+					if not services and type(func) == 'function' then
 						for _, object in next, select(2, pcall(func, true)) do
 							if type(object) == 'table' then
 								local svc = rawget(object, 'Services')
@@ -4210,21 +4207,6 @@ local ok, err = pcall(function()
 				end
 				if important then
 					getgenv().SB2LastLibNotify = { key = tostring(text), at = now }
-					-- #region agent log
-					pcall(function()
-						local payload = game:GetService('HttpService'):JSONEncode({
-							sessionId = '7e9135',
-							hypothesisId = 'N1',
-							location = 'Library.Notify',
-							message = 'important notify bypass',
-							data = { dur = dur, preview = tostring(text):sub(1, 80) },
-							timestamp = os.time() * 1000,
-						})
-						if type(appendfile) == 'function' then
-							pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-						end
-					end)
-					-- #endregion
 					task.defer(fire)
 					return
 				end
@@ -4246,21 +4228,6 @@ local ok, err = pcall(function()
 				getgenv().SB2LibNotifyWindow = windowStart
 				getgenv().SB2LibNotifyCount = recent
 				if recent > 3 then
-					-- #region agent log
-					pcall(function()
-						local payload = game:GetService('HttpService'):JSONEncode({
-							sessionId = '7e9135',
-							hypothesisId = 'N1',
-							location = 'Library.Notify',
-							message = 'notify dropped by rate limit',
-							data = { recent = recent, preview = tostring(text):sub(1, 60) },
-							timestamp = os.time() * 1000,
-						})
-						if type(appendfile) == 'function' then
-							pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-						end
-					end)
-					-- #endregion
 					return
 				end
 				getgenv().SB2LastLibNotify = { key = key, at = now }
@@ -4350,6 +4317,7 @@ local ok, err = pcall(function()
 
 	local Options = Library.Options
 	local Toggles = Library.Toggles
+	Library.OnControl = breathe -- after every control that is added
 
 	local isToggleOn = function(name)
 		local toggle = Toggles[name]
@@ -4538,24 +4506,6 @@ local ok, err = pcall(function()
 	PT.Window = Library:CreateWindow(PT.windowInfo)
 	assert(PT.Window, 'CreateWindow returned nil')
 
-	-- #region agent log
-	pcall(function()
-		local payload = game:GetService('HttpService'):JSONEncode({
-			sessionId = '7e9135',
-			hypothesisId = 'UI2',
-			location = 'PlayerTools_Obsidian.lua:CreateWindow',
-			message = 'window created',
-			data = { hasWindow = PT.Window ~= nil },
-			timestamp = os.time() * 1000,
-		})
-		getgenv().SB2LoadCK = getgenv().SB2LoadCK or {}
-		getgenv().SB2LoadCK.WINDOW = os.clock()
-		if type(appendfile) == 'function' then
-			pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-		end
-	end)
-	-- #endregion
-
 	-- Interrupted tab/context-menu tweens leave CanvasGroup invisible or dropdown menus 0px wide.
 	local function disableObsidianUiAnimations()
 		Library.Animations = type(Library.Animations) == 'table' and Library.Animations or {}
@@ -4564,13 +4514,6 @@ local ok, err = pcall(function()
 		Library.Animations.KeyPicker = false
 	end
 	disableObsidianUiAnimations()
-
-	-- #region agent log
-	pcall(function()
-		getgenv().SB2LoadCK = getgenv().SB2LoadCK or {}
-		getgenv().SB2LoadCK.AFTER_ANIM = os.clock()
-	end)
-	-- #endregion
 
 	local function repairObsidianTabCanvas()
 		local lib = Library
@@ -4862,27 +4805,6 @@ local ok, err = pcall(function()
 					PT.saveWindowPosition(PT.defaultWindowPosition)
 				end
 			end
-			-- #region agent log
-			pcall(function()
-				local payload = game:GetService('HttpService'):JSONEncode({
-					sessionId = '7e9135',
-					hypothesisId = 'UI4',
-					location = 'forceShowWindow',
-					message = 'pinned menu open (no Toggle)',
-					data = {
-						mainVis = main and main.Visible == true,
-						toggled = Library.Toggled == true,
-						place = game.PlaceId,
-						grace = (tonumber(getgenv().SB2MenuHopGraceUntil) or 0) > os.clock(),
-						resetPos = resetPos == true,
-					},
-					timestamp = os.time() * 1000,
-				})
-				if type(appendfile) == 'function' then
-					pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-				end
-			end)
-			-- #endregion
 			pcall(repairObsidianTabCanvas)
 			local active = Library.ActiveTab
 			if type(active) == 'table' then
@@ -4915,21 +4837,6 @@ local ok, err = pcall(function()
 						g2.Enabled = true
 					end
 					if m2 and m2.Visible ~= true then
-						-- #region agent log
-						pcall(function()
-							local payload = game:GetService('HttpService'):JSONEncode({
-								sessionId = '7e9135',
-								hypothesisId = 'UI4',
-								location = 'forceShowWindow.reassert',
-								message = 're-opened after animation/hop',
-								data = { delaySec = delaySec, place = game.PlaceId },
-								timestamp = os.time() * 1000,
-							})
-							if type(appendfile) == 'function' then
-								pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-							end
-						end)
-						-- #endregion
 						m2.Visible = true
 						pcall(function()
 							Library.Toggled = true
@@ -5200,21 +5107,6 @@ local ok, err = pcall(function()
 				getgenv().SB2UiOrphanFails = fails
 				local needFails = 10
 				if fails < needFails then
-					-- #region agent log
-					pcall(function()
-						local payload = game:GetService('HttpService'):JSONEncode({
-							sessionId = '7e9135',
-							hypothesisId = 'UI5',
-							location = 'tryRelaunch',
-							message = 'orphan reparent retry (no full relaunch)',
-							data = { fails = fails, reason = tostring(reason) },
-							timestamp = os.time() * 1000,
-						})
-						if type(appendfile) == 'function' then
-							pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-						end
-					end)
-					-- #endregion
 					return
 				end
 			end
@@ -5230,21 +5122,6 @@ local ok, err = pcall(function()
 			getgenv().SB2SoftPlayerToolsReload = true
 			getgenv().SB2UiKeeperQuietUntil = now + 15
 			warn('[PlayerTools] UI keeper relaunch — ' .. tostring(reason))
-			-- #region agent log
-			pcall(function()
-				local payload = game:GetService('HttpService'):JSONEncode({
-					sessionId = '7e9135',
-					hypothesisId = 'UI5',
-					location = 'tryRelaunch',
-					message = 'full relaunch',
-					data = { reason = tostring(reason), place = game.PlaceId },
-					timestamp = os.time() * 1000,
-				})
-				if type(appendfile) == 'function' then
-					pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-				end
-			end)
-			-- #endregion
 			task.defer(function()
 				pcall(function()
 					local p = (isfile and isfile('PlayerTools/PlayerTools.lua') and 'PlayerTools/PlayerTools.lua')
@@ -5416,21 +5293,6 @@ local ok, err = pcall(function()
 						pcall(getgenv().SB2ApplyWaveDefenseHubLobbyQuiet, 'place-hop')
 					end
 				end)
-				-- #region agent log
-				pcall(function()
-					local payload = game:GetService('HttpService'):JSONEncode({
-						sessionId = '7e9135',
-						hypothesisId = 'UI4',
-						location = 'uiKeeper.PlaceId',
-						message = 'place changed — hop grace',
-						data = { place = game.PlaceId },
-						timestamp = os.time() * 1000,
-					})
-					if type(appendfile) == 'function' then
-						pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-					end
-				end)
-				-- #endregion
 				if type(getgenv().SB2PlayerToolsArmTeleport) == 'function' then
 					pcall(getgenv().SB2PlayerToolsArmTeleport)
 				end
@@ -5469,24 +5331,45 @@ local ok, err = pcall(function()
 		end
 	end)
 
-	-- #region agent log
-	pcall(function()
-		getgenv().SB2LoadCK = getgenv().SB2LoadCK or {}
-		getgenv().SB2LoadCK.BEFORE_PLAYERS = os.clock()
-		local payload = game:GetService('HttpService'):JSONEncode({
-			sessionId = '7e9135',
-			hypothesisId = 'UI2',
-			location = 'PlayerTools_Obsidian.lua:beforePlayers',
-			message = 'about to AddTab Players',
-			data = {},
-			timestamp = os.time() * 1000,
-		})
-		if type(appendfile) == 'function' then
-			pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
+	-- Every tab button right away (AddTab later returns the same tab); the pages say so until they are filled.
+	do
+		local hints = {}
+		for _, t in ipairs({ { 'Home', 'home' }, { 'Players', 'users' }, { 'Self', 'user' }, { 'World', 'map' },
+			{ 'Combat', 'swords' }, { 'Farm', 'swords' }, { 'Inventory', 'package' } }) do
+			local tab = PT.Window:AddTab(t[1], t[2])
+			local page = type(tab) == 'table' and tab.Container
+			if t[1] ~= 'Home' and typeof(page) == 'Instance' then
+				local hint = Instance.new('TextLabel')
+				hint.Name = 'LoadingHint'
+				hint.BackgroundTransparency = 1
+				hint.Size = UDim2.new(1, -24, 0, 24)
+				hint.Position = UDim2.fromOffset(12, 60)
+				hint.Font = Enum.Font.SourceSans
+				hint.TextSize = 15
+				hint.TextColor3 = Color3.fromRGB(150, 150, 150)
+				hint.Text = 'Loading...'
+				hint.ZIndex = 0
+				hint.Parent = page
+				hints[#hints + 1] = hint
+				-- gone as soon as this tab gets its first box
+				for _, side in ipairs({ 'Left', 'Right' }) do
+					local col = page:FindFirstChild(side)
+					if col then
+						col.ChildAdded:Connect(function(ch)
+							if ch:IsA('Frame') then
+								hint:Destroy()
+							end
+						end)
+					end
+				end
+			end
 		end
-	end)
-	-- #endregion
-
+		task.defer(function() -- runs once the build is done
+			for _, hint in ipairs(hints) do
+				hint:Destroy()
+			end
+		end)
+	end
 	PT.HomeTab = PT.Window:AddTab('Home', 'home')
 	PT.HomeBox = PT.HomeTab:AddLeftGroupbox('Ataraxia')
 	assert(PT.HomeBox, 'Home groupbox nil')
@@ -5494,13 +5377,6 @@ local ok, err = pcall(function()
 	PT.PlayersTab = PT.Window:AddTab('Players', 'users')
 	PT.PlayersBox = PT.PlayersTab:AddLeftGroupbox('Players')
 	assert(PT.PlayersBox, 'AddLeftGroupbox returned nil')
-
-	-- #region agent log
-	pcall(function()
-		getgenv().SB2LoadCK = getgenv().SB2LoadCK or {}
-		getgenv().SB2LoadCK.PLAYERSBOX = os.clock()
-	end)
-	-- #endregion
 
 	PT.selectedPlayer = nil
 	PT.selectedProfileName = nil
@@ -7729,25 +7605,6 @@ local ok, err = pcall(function()
 	PT.showPlayerMobKills = function()
 		local name = PT.getSelectedProfileName()
 		local player = PT.getSelectedPlayer()
-		-- #region agent log
-		pcall(function()
-			local payload = game:GetService('HttpService'):JSONEncode({
-				sessionId = '7e9135',
-				hypothesisId = 'N2',
-				location = 'showPlayerMobKills',
-				message = 'mob kills clicked',
-				data = {
-					hasPlayer = player ~= nil,
-					name = name or tostring(Options.PlayerList and Options.PlayerList.Value),
-					notifyCount = getgenv().SB2LibNotifyCount,
-				},
-				timestamp = os.time() * 1000,
-			})
-			if type(appendfile) == 'function' then
-				pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-			end
-		end)
-		-- #endregion
 		if not name then
 			Library:Notify('Select a player first', 8, true)
 			return
@@ -7934,30 +7791,17 @@ local ok, err = pcall(function()
 		end)
 	end
 
-	PT.showPlayerStatsNotify = function()
-		local name = PT.getSelectedProfileName()
+	-- forName: a player's name (the chat name menu); without it the one picked in the list
+	PT.showPlayerStatsNotify = function(forName)
+		forName = type(forName) == 'string' and forName or nil
+		local name = forName or PT.getSelectedProfileName()
 			or (Players.LocalPlayer and Players.LocalPlayer.Name)
-		local player = PT.getSelectedPlayer()
-			or Players.LocalPlayer
-		-- #region agent log
-		pcall(function()
-			local payload = game:GetService('HttpService'):JSONEncode({
-				sessionId = '7e9135',
-				hypothesisId = 'N2',
-				location = 'showPlayerStatsNotify',
-				message = 'view stats clicked',
-				data = {
-					hasPlayer = player ~= nil,
-					name = name or tostring(Options.PlayerList and Options.PlayerList.Value),
-					notifyCount = getgenv().SB2LibNotifyCount,
-				},
-				timestamp = os.time() * 1000,
-			})
-			if type(appendfile) == 'function' then
-				pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-			end
-		end)
-		-- #endregion
+		local player
+		if forName then
+			player = Players:FindFirstChild(forName)
+		else
+			player = PT.getSelectedPlayer() or Players.LocalPlayer
+		end
 		if not name then
 			Library:Notify('Select a player first', 8, true)
 			return
@@ -8490,6 +8334,7 @@ local ok, err = pcall(function()
 	end
 
 	-- the View stats / kills rows are placed right under 'Keep copying their weapon' (see the reorder below)
+	getgenv().SB2ShowPlayerStats = PT.showPlayerStatsNotify -- ChatNameMenu.lua
 	PT.statsRowButtons = {}
 	PT.statsRowButtons[#PT.statsRowButtons + 1] = PT.PlayersBox:AddButton('View stats', function()
 		PT.showPlayerStatsNotify()
@@ -10538,9 +10383,18 @@ local ok, err = pcall(function()
 
 		-- Display: small client-side tweaks, each its own PlayerTools file with a .set(on) API.
 		;(function()
-			local DisplayBox = SelfTab:AddRightGroupbox('Display')
+			local DisplayBox = SelfTab:AddRightGroupbox('Screen')
 			if not DisplayBox then
 				return
+			end
+			local function heading(box, text) -- a small title between the settings of one box
+				pcall(function()
+					if box.sb2Heading then
+						box:AddDivider()
+					end
+					box.sb2Heading = true
+					box:AddLabel(text)
+				end)
 			end
 			local function moduleToggle(id, file, genvKey, opts, box)
 				local function api()
@@ -10565,17 +10419,32 @@ local ok, err = pcall(function()
 					end
 				end)
 				task.defer(function()
+					-- Read the saved state WITHOUT loading the module. An off module needs no load at
+					-- boot (set(false) is a no-op); it loads when you switch it on. Big startup win.
+					local on = Library.Config and Library.Config.Saved and Library.Config.Saved(id)
+					if type(on) ~= 'boolean' then
+						on = Toggles[id] and Toggles[id].Value == true
+					end
+					if on ~= true then
+						return
+					end
 					local s = api()
-					if s and Toggles[id] then
-						task.spawn(s.set, Toggles[id].Value == true)
+					if s then
+						task.spawn(s.set, true)
 					end
 				end)
 			end
-			-- PlayerTools/AntiFling.lua (one switch for both, sits under walkspeed / jump)
-			moduleToggle('AntiFling', 'AntiFling.lua', 'SB2AntiFling', {
-				Text = 'Anti ragdoll + anti fling',
+			-- PlayerTools/SelfNoclip.lua. Not saved: always off after a join.
+			moduleToggle('SelfNoclip', 'SelfNoclip.lua', 'SB2SelfNoclip', {
+				Text = 'Noclip',
 				Default = false,
-				Tooltip = 'You can\'t be knocked over, other players can\'t push you, and a launch far past normal speed is cancelled and puts you back.',
+				Tooltip = 'Walk through walls. You still stand on floors. Always off after you join.',
+			}, PT.SelfWalkBox)
+			-- PlayerTools/AntiFling.lua (one switch; it also runs AntiAnchor.lua + AntiWeb.lua. Sits under walkspeed / jump)
+			moduleToggle('AntiFling', 'AntiFling.lua', 'SB2AntiFling', {
+				Text = 'Anti ragdoll, fling, anchor + web',
+				Default = false,
+				Tooltip = 'You can\'t be knocked over, other players can\'t push you, and a launch far past normal speed is cancelled and puts you back. Also frees you when an admin anchors you, and spider webs can\'t slow you.',
 			}, PT.SelfWalkBox)
 			-- PlayerTools/WalkFling.lua (same as typing walkfling in Infinite Yield). Not saved: always off after a join.
 			PT.addWalkFling = function(box)
@@ -10611,12 +10480,184 @@ local ok, err = pcall(function()
 				end)
 			end
 			PT.addWalkFling(PT.SelfWalkBox or DisplayBox)
+			-- PlayerTools/PlayerMover.lua: stick to a whitelisted player and push them. Not saved: always off after a join.
+			PT.addPlayerMover = function(box)
+				local NEAREST = '(nearest)'
+				local function api()
+					local s = getgenv().SB2PlayerMover
+					if type(s) ~= 'table' or type(s.pick) ~= 'function' then
+						pcall(function()
+							(loadstring or load)(readfile('PlayerTools/PlayerMover.lua'), '=PlayerMover.lua')()
+						end)
+						s = getgenv().SB2PlayerMover
+					end
+					if type(s) ~= 'table' or type(s.pick) ~= 'function' then
+						return nil
+					end
+					s.allowed = isOwnAlt -- whitelist only, never strangers
+					return s
+				end
+				local function off(why)
+					local t = Toggles.PlayerMover
+					if t and t.Value then
+						t:SetValue(false)
+					end
+					Library:Notify('Player mover off: ' .. tostring(why), 5)
+				end
+				local function choice()
+					local o = Options.PlayerMoverPick
+					local v = o and o.Value
+					return type(v) == 'string' and v ~= '' and v ~= NEAREST and v or nil
+				end
+				box:AddToggle('PlayerMover', {
+					Text = 'Push whitelisted player',
+					Default = false,
+					Tooltip = 'Sticks you to them and pushes them the way you walk, at your own walkspeed. Lets go while anyone who is not whitelisted is close. Turns off if either of you dies.',
+				}):OnChanged(function(on)
+					if not on then
+						local s = getgenv().SB2PlayerMover
+						if type(s) == 'table' then
+							s.set(false)
+						end
+						return
+					end
+					local s = api()
+					if not s then
+						task.defer(off, 'PlayerMover.lua not found in PlayerTools')
+						return
+					end
+					s.onStop = off
+					s.choice = choice()
+					s.around = Options.PlayerMoverAround and tonumber(Options.PlayerMoverAround.Value) or 4
+					s.wait = Options.PlayerMoverWait and tonumber(Options.PlayerMoverWait.Value) or 3
+					local ok, why = s.set(true)
+					if ok then
+						Library:Notify('Stuck to ' .. s.target.Name, 4)
+					else
+						task.defer(off, why)
+					end
+				end)
+				box:AddSlider('PlayerMoverWait', {
+					Text = 'Time to push (seconds)',
+					Default = 3,
+					Min = 1,
+					Max = 10,
+					Rounding = 0,
+					Tooltip = 'How long they must stay put before you are brought back behind them.',
+				}):OnChanged(function(v)
+					local s = getgenv().SB2PlayerMover
+					if type(s) == 'table' then
+						s.wait = tonumber(v) or 3
+					end
+				end)
+				box:AddSlider('PlayerMoverAround', {
+					Text = 'Go around speed',
+					Default = 4,
+					Min = 1,
+					Max = 10,
+					Rounding = 0,
+					Tooltip = 'How fast you go around them when you change direction or get brought back behind them.',
+				}):OnChanged(function(v)
+					local s = getgenv().SB2PlayerMover
+					if type(s) == 'table' then
+						s.around = tonumber(v) or 4
+					end
+				end)
+				local function names(gone)
+					local out = {}
+					for _, plr in ipairs(PlayersService:GetPlayers()) do
+						if plr ~= PlayersService.LocalPlayer and plr ~= gone and isOwnAlt(plr) then
+							out[#out + 1] = plr.Name
+						end
+					end
+					table.sort(out)
+					table.insert(out, 1, NEAREST)
+					return out
+				end
+				box:AddDropdown('PlayerMoverPick', {
+					Text = 'Player to push',
+					Values = names(),
+					Default = NEAREST,
+					Tooltip = 'Whitelisted players in this server. You can switch while it is on.',
+				}):OnChanged(function()
+					local s = getgenv().SB2PlayerMover
+					if type(s) == 'table' and s.on and type(s.pick) == 'function' then
+						local ok, why = s.pick(choice())
+						if not ok then
+							off(why)
+						end
+					end
+				end)
+				local function refresh(gone)
+					local o = Options.PlayerMoverPick
+					if o then
+						local list = names(gone)
+						o:SetValues(list)
+						if not table.find(list, o.Value) then
+							o:SetValue(NEAREST)
+						end
+					end
+				end
+				-- keeps the list right as people join, leave or get whitelisted; ends with this menu
+				task.spawn(function()
+					local last = table.concat(names(), ',')
+					while getgenv().SB2PlayerToolsLibrary == nil or getgenv().SB2PlayerToolsLibrary == Library do
+						task.wait(2)
+						if Library.Unloaded then
+							break
+						end
+						local now = table.concat(names(), ',')
+						if now ~= last then
+							last = now
+							pcall(refresh)
+						end
+					end
+				end)
+			end
+			PT.addPlayerMover(PT.SelfWalkBox or DisplayBox)
+			-- the corners of the screen: PlayerTools/HudLook.lua + PartyLook.lua
+			PT.addScreenLook = function(box)
+				moduleToggle('HudLook', 'HudLook.lua', 'SB2HudLook', {
+					Text = 'Real health, stamina + boost numbers',
+					Default = true,
+					Tooltip = 'The game\'s own top left corner, with your real health on the bar, stamina as a percentage with the time until it is full, XP as a percentage, and boost time as hours and minutes. Only you see it.',
+				}, box)
+				box:AddDropdown('HudNumberFont', {
+					Text = 'Number font',
+					Values = { 'Plain', 'Arcade', 'Gotham', 'Builder', 'Condensed', 'Ubuntu', 'Highway', 'Mono', 'Sarpanch', 'SciFi', 'Michroma', 'Denk', 'Lucky' },
+					Default = 'SciFi',
+					Tooltip = 'The font of your health and XP numbers, and the HP on boss bars.',
+				}):OnChanged(function(v)
+					local s = getgenv().SB2HudLook
+					if type(s) == 'table' and type(s.setFont) == 'function' then
+						s.setFont(v)
+					end
+				end)
+				task.defer(function()
+					local s = getgenv().SB2HudLook
+					if type(s) == 'table' and type(s.setFont) == 'function' and Options.HudNumberFont then
+						s.setFont(Options.HudNumberFont.Value)
+					end
+				end)
+				moduleToggle('PartyLook', 'PartyLook.lua', 'SB2PartyLook', {
+					Text = 'New party list',
+					Default = true,
+					Tooltip = 'Cleaner party list with working health bars (the game\'s own are always empty). Leave and Kick ask once more first.',
+				}, box)
+				moduleToggle('BossLook', 'BossLook.lua', 'SB2BossLook', {
+					Text = 'Boss HP + freeze timers',
+					Default = true,
+					Tooltip = 'The game\'s boss bars with the real HP, Water Blast / Everfrost cooldowns next to them, and an icy bar that counts down while the boss is frozen.',
+				}, box)
+			end
+			heading(DisplayBox, 'Health, party + bosses')
+			PT.addScreenLook(DisplayBox)
 			-- PlayerTools/FreezeTimers.lua: the panel for the mob you're fighting (HP, frozen,
 			-- WB/EF cooldowns). FreezeTimers reads SB2FreezeTimersOn every frame.
 			DisplayBox:AddToggle('FreezeTimersPanel', {
 				Text = 'Mob panel (HP / hits / freeze)',
 				Default = true,
-				Tooltip = 'A panel for the mob you are fighting: HP or hits left, FROZEN countdown and Water Blast / Everfrost Strike cooldowns.',
+				Tooltip = 'A panel for the mob you are fighting (bosses with a bar show it on the bar instead): HP or hits left, FROZEN countdown and Water Blast / Everfrost Strike cooldowns.',
 			}):OnChanged(function(on)
 				getgenv().SB2FreezeTimersOn = on == true
 				if not on then
@@ -10644,6 +10685,7 @@ local ok, err = pcall(function()
 				Tooltip = 'Red markers where Aeganatos attacks: a circle for each water geyser (orange while it charges, red when it erupts) and a lane for the giant wave. They show even when the attack itself is invisible. Only you see them.',
 			})
 			local ChatBox = SelfTab:AddRightGroupbox('Chat + skill bar')
+			heading(ChatBox, 'Chat')
 			-- PlayerTools/ChatStickBottom.lua
 			moduleToggle('ChatStickBottom', 'ChatStickBottom.lua', 'SB2ChatStickBottom', {
 				Text = 'Chat stays at bottom',
@@ -10666,57 +10708,7 @@ local ok, err = pcall(function()
 			moduleToggle('ChatNameMenu', 'ChatNameMenu.lua', 'SB2ChatNameMenu', {
 				Text = 'Click names in chat',
 				Default = true,
-				Tooltip = 'Click a player\'s name in the chat to view their inventory, spectate them or send a trade request.',
-			}, ChatBox)
-			-- PlayerTools/SkillBarRows.lua
-			moduleToggle('SkillBarRows', 'SkillBarRows.lua', 'SB2SkillBarRows', {
-				Text = 'Skill bar: all skills, 2 rows',
-				Default = true,
-				Tooltip = 'Shows every skill you have in two rows, instead of only 12 in one line. Skills without a key come last and can be clicked. Hold a skill and drag it to move it.',
-			}, ChatBox)
-			ChatBox:AddToggle('SkillBarVertical', {
-				Text = 'Skill bar on the right side',
-				Default = true,
-				Tooltip = 'Skills at the bottom right, in two rows or two columns with a line between them. Drag the line to move the whole bar, double-click it to put it back. The small tab at the edge slides it away. Off: the bar is at the bottom.',
-			}):OnChanged(function(on)
-				getgenv().SB2SkillBarVertical = on == true
-				local s = getgenv().SB2SkillBarRows
-				if type(s) == 'table' and type(s.setVertical) == 'function' then
-					task.spawn(s.setVertical, on == true)
-				end
-			end)
-			getgenv().SB2SkillBarPick = function(v) -- the small button on the bar itself
-				Options.SkillBarDirection:SetValue(v)
-			end
-			ChatBox:AddDropdown('SkillBarDirection', {
-				Text = 'Right side skill bar',
-				Values = { 'Horizontal', 'Vertical', 'Block' },
-				Default = 'Horizontal',
-				Tooltip = 'Horizontal: two rows. Vertical: two columns. Block: three columns, shorter and wider. Only when the skill bar is on the right side.',
-			}):OnChanged(function(v)
-				local down, block = v == 'Vertical' or v == 'Block', v == 'Block'
-				getgenv().SB2SkillBarDown, getgenv().SB2SkillBarBlock = down, block
-				local s = getgenv().SB2SkillBarRows
-				if type(s) == 'table' and type(s.setDown) == 'function' then
-					task.spawn(s.setDown, down, block)
-				end
-			end)
-			-- PlayerTools/SkillBarChat.lua
-			moduleToggle('SkillBarChat', 'SkillBarChat.lua', 'SB2SkillBarChat', {
-				Text = 'Keep skill bar off the chat',
-				Default = true,
-				Tooltip = 'With many skills equipped the skill bar grows over the chat. This slides it to the right just enough to clear it.',
-			}, ChatBox)
-			-- PlayerTools/SkillMarks.lua (both)
-			moduleToggle('SkillReady', 'SkillMarks.lua', 'SB2SkillReady', {
-				Text = 'Dim skills on cooldown',
-				Default = true,
-				Tooltip = 'A skill on cooldown goes dark, and flashes once when it is ready again.',
-			}, ChatBox)
-			moduleToggle('SkillUsed', 'SkillMarks.lua', 'SB2SkillUsed', {
-				Text = 'Mark the skill killaura uses',
-				Default = true,
-				Tooltip = 'Gold frame around the skill killaura is hitting with. If it is not on your bar, its name shows above the bar.',
+				Tooltip = 'Click a player\'s name in the chat to view their inventory or stats, spectate them or send a trade request.',
 			}, ChatBox)
 			-- PlayerTools/ChatAlert.lua
 			moduleToggle('ChatAlert', 'ChatAlert.lua', 'SB2ChatAlert', {
@@ -10750,6 +10742,40 @@ local ok, err = pcall(function()
 					s.setWords(v)
 				end
 			end)
+			heading(ChatBox, 'Skill bar')
+			-- PlayerTools/SkillBarRows.lua
+			moduleToggle('SkillBarRows', 'SkillBarRows.lua', 'SB2SkillBarRows', {
+				Text = 'Skill bar: all skills, 2 rows',
+				Default = true,
+				Tooltip = 'Shows every skill you have in two rows, instead of only 12 in one line. Skills without a key come last and can be clicked. Hold a skill and drag it to move it.',
+			}, ChatBox)
+			ChatBox:AddToggle('SkillBarVertical', {
+				Text = 'Skill bar on the right side',
+				Default = true,
+				Tooltip = 'Skills at the bottom right, in two rows or two columns with a line between them. Drag the line to move the whole bar, double-click it to put it back. The small tab at the edge slides it away. Off: the bar is at the bottom.',
+			}):OnChanged(function(on)
+				getgenv().SB2SkillBarVertical = on == true
+				local s = getgenv().SB2SkillBarRows
+				if type(s) == 'table' and type(s.setVertical) == 'function' then
+					task.spawn(s.setVertical, on == true)
+				end
+			end)
+			getgenv().SB2SkillBarPick = function(v) -- the small button on the bar itself
+				Options.SkillBarDirection:SetValue(v)
+			end
+			ChatBox:AddDropdown('SkillBarDirection', {
+				Text = 'Right side skill bar',
+				Values = { 'Horizontal', 'Vertical', 'Block' },
+				Default = 'Horizontal',
+				Tooltip = 'Horizontal: two rows. Vertical: two columns. Block: three columns, shorter and wider. Only when the skill bar is on the right side.',
+			}):OnChanged(function(v)
+				local down, block = v == 'Vertical' or v == 'Block', v == 'Block'
+				getgenv().SB2SkillBarDown, getgenv().SB2SkillBarBlock = down, block
+				local s = getgenv().SB2SkillBarRows
+				if type(s) == 'table' and type(s.setDown) == 'function' then
+					task.spawn(s.setDown, down, block)
+				end
+			end)
 			ChatBox:AddToggle('SkillBarDrag', {
 				Text = 'Drag skills to move them',
 				Default = true,
@@ -10761,6 +10787,39 @@ local ok, err = pcall(function()
 					task.spawn(s.setDrag, on == true)
 				end
 			end)
+			do -- the saved layout, before the bar is drawn for the first time
+				local g, saved = getgenv(), Library.Config and Library.Config.Saved
+				local v, on, drag = nil, nil, nil
+				if saved then
+					v, on, drag = saved('SkillBarDirection'), saved('SkillBarVertical'), saved('SkillBarDrag')
+				end
+				if type(v) == 'string' then
+					g.SB2SkillBarDown, g.SB2SkillBarBlock = v == 'Vertical' or v == 'Block', v == 'Block'
+				end
+				if type(on) == 'boolean' then
+					g.SB2SkillBarVertical = on
+				end
+				if type(drag) == 'boolean' then
+					g.SB2SkillBarDrag = drag
+				end
+			end
+			-- PlayerTools/SkillBarChat.lua
+			moduleToggle('SkillBarChat', 'SkillBarChat.lua', 'SB2SkillBarChat', {
+				Text = 'Keep skill bar off the chat',
+				Default = true,
+				Tooltip = 'With many skills equipped the skill bar grows over the chat. This slides it to the right just enough to clear it.',
+			}, ChatBox)
+			-- PlayerTools/SkillMarks.lua (both)
+			moduleToggle('SkillReady', 'SkillMarks.lua', 'SB2SkillReady', {
+				Text = 'Dim skills on cooldown',
+				Default = true,
+				Tooltip = 'A skill on cooldown goes dark, and flashes once when it is ready again.',
+			}, ChatBox)
+			moduleToggle('SkillUsed', 'SkillMarks.lua', 'SB2SkillUsed', {
+				Text = 'Mark the skill killaura uses',
+				Default = true,
+				Tooltip = 'Gold frame around the skill killaura is hitting with. If it is not on your bar, its name shows above the bar.',
+			}, ChatBox)
 			ChatBox:AddToggle('HideInTrade', {
 				Text = 'Hide skill bar + chat times in trades',
 				Default = true,
@@ -10858,62 +10917,9 @@ local ok, err = pcall(function()
 				part('MenuLookSmooth', 'smooth', 'Open instantly, no blur', 'The menu appears right away. Sliding it in is what makes the game freeze when you open it.')
 				part('MenuLookChat', 'chat', 'Chat behind the menu', 'The menu covers the chat instead of the chat covering the menu.')
 			end
-			PT.addMenuLook(SelfTab:AddRightGroupbox('Game menu'))
-			-- the corners of the screen: PlayerTools/HudLook.lua + PartyLook.lua
-			PT.addScreenLook = function(box)
-				moduleToggle('HideScreenKey', 'HideScreen.lua', 'SB2HideScreen', {
-					Text = 'F8 hides everything',
-					Default = true,
-					Tooltip = 'For recording: F8 hides all windows, buttons, bars, chat and tracers. Players and the names above their heads stay. F8 again brings it all back.',
-				}, box)
-				moduleToggle('HudLook', 'HudLook.lua', 'SB2HudLook', {
-					Text = 'Real health + boost numbers',
-					Default = true,
-					Tooltip = 'The game\'s own top left corner, with your real health on the bar, XP as a percentage, and boost time as hours and minutes. Only you see it.',
-				}, box)
-				box:AddDropdown('HudNumberFont', {
-					Text = 'Number font',
-					Values = { 'Plain', 'Arcade', 'Gotham', 'Builder', 'Condensed', 'Ubuntu', 'Highway', 'Mono', 'Sarpanch', 'SciFi', 'Michroma', 'Denk', 'Lucky' },
-					Default = 'SciFi',
-					Tooltip = 'The font of your health and XP numbers, and the HP on boss bars.',
-				}):OnChanged(function(v)
-					local s = getgenv().SB2HudLook
-					if type(s) == 'table' and type(s.setFont) == 'function' then
-						s.setFont(v)
-					end
-				end)
-				task.defer(function()
-					local s = getgenv().SB2HudLook
-					if type(s) == 'table' and type(s.setFont) == 'function' and Options.HudNumberFont then
-						s.setFont(Options.HudNumberFont.Value)
-					end
-				end)
-				moduleToggle('BossLook', 'BossLook.lua', 'SB2BossLook', {
-					Text = 'Boss HP numbers',
-					Default = true,
-					Tooltip = 'The game\'s boss bars with the real HP on them, in the top middle so they don\'t cover your party list.',
-				}, box)
-				moduleToggle('PartyLook', 'PartyLook.lua', 'SB2PartyLook', {
-					Text = 'New party list',
-					Default = true,
-					Tooltip = 'Cleaner party list with working health bars (the game\'s own are always empty). Leave and Kick ask once more first.',
-				}, box)
-			end
-			PT.addScreenLook(SelfTab:AddRightGroupbox('Health, bosses + party'))
-			-- the trade window: PlayerTools/TradeLook.lua + TradeQueue.lua (its lag fix is in InventoryLagFix.lua)
-			PT.addTradeWindow = function(box)
-				moduleToggle('TradeLook', 'TradeLook.lua', 'SB2TradeLook', {
-					Text = 'New trade window',
-					Default = true,
-					Tooltip = 'The game\'s own style with more in it: tidy offers, shows who has confirmed, and warns when the other player takes something out. Only you see it.',
-				}, box)
-				moduleToggle('TradeQueue', 'TradeQueue.lua', 'SB2TradeQueue', {
-					Text = 'Safe fast adding',
-					Default = true,
-					Tooltip = 'Click items as fast as you like: they show at once and go in about 15 a second, each one checked, so the trade does not bug out. Type a number in How many to add that many with one click. Right click an X to take all of them out.',
-				}, box)
-			end
-			PT.addTradeWindow(SelfTab:AddRightGroupbox('Trade window'))
+			local MenuBox = SelfTab:AddRightGroupbox('Menus, items + trading')
+			heading(MenuBox, 'Game menu')
+			PT.addMenuLook(MenuBox)
 			-- the window that opens when you click an item: PlayerTools/ItemCard.lua
 			PT.addItemCard = function(box)
 				moduleToggle('ItemCard', 'ItemCard.lua', 'SB2ItemCard', {
@@ -10932,7 +10938,30 @@ local ok, err = pcall(function()
 					Tooltip = 'The game\'s own style with more in it: your chance of success as a bar, everything you picked in one grid, and forge tabs with green or red ingredient counts. Only you see it.',
 				}, box)
 			end
-			PT.addItemCard(SelfTab:AddRightGroupbox('Item card'))
+			heading(MenuBox, 'Items')
+			PT.addItemCard(MenuBox)
+			-- the trade window: PlayerTools/TradeLook.lua + TradeQueue.lua (its lag fix is in InventoryLagFix.lua)
+			PT.addTradeWindow = function(box)
+				moduleToggle('TradeLook', 'TradeLook.lua', 'SB2TradeLook', {
+					Text = 'New trade window',
+					Default = true,
+					Tooltip = 'The game\'s own style with more in it: tidy offers, shows who has confirmed, and warns when the other player takes something out. Only you see it.',
+				}, box)
+				moduleToggle('TradeQueue', 'TradeQueue.lua', 'SB2TradeQueue', {
+					Text = 'Safe fast adding',
+					Default = true,
+					Tooltip = 'Click items as fast as you like: they show at once and go in about 15 a second, each one checked, so the trade does not bug out. Type a number in How many to add that many with one click. Right click an X to take all of them out.',
+				}, box)
+			end
+			heading(MenuBox, 'Trading')
+			PT.addTradeWindow(MenuBox)
+			heading(DisplayBox, 'Other players')
+			-- PlayerTools/EquipWatch.lua
+			moduleToggle('EquipWatch', 'EquipWatch.lua', 'SB2EquipWatch', {
+				Text = 'Equip watch (EQ button)',
+				Default = true,
+				Tooltip = 'Logs every weapon, armor, accessory and pet another player in your server puts on, with the time and what it replaced. Open the list with the EQ button on the dock. Popups can be switched on in there.',
+			})
 			-- PlayerTools/StaminaWatch.lua
 			moduleToggle('StaminaWatch', 'StaminaWatch.lua', 'SB2StaminaWatch', {
 				Text = 'Stamina over heads + flag no-stamina',
@@ -10986,13 +11015,149 @@ local ok, err = pcall(function()
 					end
 				end)
 			end
+			heading(DisplayBox, 'Recording + looks')
+			moduleToggle('HideScreenKey', 'HideScreen.lua', 'SB2HideScreen', {
+				Text = 'F8 hides everything',
+				Default = true,
+				Tooltip = 'For recording: F8 hides all windows, buttons, bars, chat and tracers. Players and the names above their heads stay. F8 again brings it all back.',
+			})
+			PT.addMobFun = function(box) -- called where the World tab is made
+				-- PlayerTools/CrocAnims.lua
+				moduleToggle('CrocAnims', 'CrocAnims.lua', 'SB2CrocAnims', {
+					Text = 'Animated crocodiles',
+					Default = true,
+					Tooltip = 'Wattlechin Crocodiles (Floor 4) walk, wag their tail, look around and bite instead of sliding around stiff. Only you see it; their hitbox is not changed.',
+				}, box)
+				moduleToggle('FreakyCrocs', 'CrocAnims.lua', 'SB2FreakyCrocs', {
+					Text = 'Freaky crocodiles',
+					Default = false,
+					Tooltip = 'Googly eyes that follow you, a big grin, a tongue that reaches for you, stretchy necks, creepy one-liners, and they stand up when you get close. Needs Animated crocodiles on. Only you see it.',
+				}, box)
+				-- PlayerTools/MobMeme.lua
+				moduleToggle('MobMeme', 'MobMeme.lua', 'SB2MobMeme', {
+					Text = 'Insane mobs (meme)',
+					Default = false,
+					Tooltip = 'Every mob and chest on the map spins, breakdances, backflips, shakes or blows up like a balloon. Only you see it: the real mob is still standing where it was, so hits and damage are the same.',
+				}, box)
+				-- PlayerTools/GorillaTracer.lua: line + HP/distance label + chams on every Gorilla
+				-- Berserker in workspace.Mobs. Visual only - never attacks or moves you.
+				do
+					local function gorillaOn()
+						local s = getgenv().SB2GorillaTracer
+						return type(s) == 'table' and s.enabled == true
+					end
+					local function gorillaSet()
+						local fn = getgenv().SB2GorillaTracerSetEnabled
+						if type(fn) ~= 'function' and type(isfile) == 'function' and isfile('PlayerTools/GorillaTracer.lua') then
+							pcall(function()
+								local f = (loadstring or load)(readfile('PlayerTools/GorillaTracer.lua'), '=GorillaTracer.lua')
+								if f then
+									f()
+								end
+							end)
+							fn = getgenv().SB2GorillaTracerSetEnabled
+						end
+						return type(fn) == 'function' and fn or nil
+					end
+					box:AddToggle('GorillaTracerToggle', {
+						Text = 'Gorilla Berserker tracers',
+						Default = false,
+						Tooltip = 'Draws a line, HP and stud distance to every Gorilla Berserker in the area and highlights them through walls (orange). Visual only - never attacks or moves you.',
+					}):OnChanged(function(on)
+						on = on == true
+						if gorillaOn() == on then
+							return
+						end
+						local fn = gorillaSet()
+						if fn then
+							pcall(fn, on)
+						elseif on then
+							Library:Notify('GorillaTracer.lua not found in PlayerTools.', 4)
+						end
+					end)
+					-- keep the toggle in step with getgenv().SB2GorillaTracerToggle()
+					task.spawn(function()
+						while Toggles.GorillaTracerToggle and not Library.Unloaded do
+							local want = gorillaOn()
+							if Toggles.GorillaTracerToggle.Value ~= want and type(getgenv().SB2GorillaTracerSetEnabled) == 'function' then
+								Toggles.GorillaTracerToggle:SetValue(want)
+							end
+							task.wait(0.5)
+						end
+					end)
+				end
+			end
 			-- PlayerTools/EmpressWings.lua + EmpressWings.rbxmx (NickB926 only: the wings file is local)
 			if game:GetService('Players').LocalPlayer.Name == 'NickB926' then
 				moduleToggle('EmpressWings', 'EmpressWings.lua', 'SB2EmpressWings', {
 					Text = 'Empress wings',
-					Default = true,
+					Default = false,
 					Tooltip = 'Empress of the Crimson Veil wings on your back with any body aura equipped. Only you see them.',
 				})
+			end
+			-- PlayerTools/AuraColor.lua: recolor your body aura and weapon aura on your screen (local).
+			do
+				local function auraApi()
+					local s = getgenv().SB2AuraColor
+					if (type(s) ~= 'table' or type(s.pick) ~= 'function') and type(isfile) == 'function' and isfile('PlayerTools/AuraColor.lua') then
+						pcall(function()
+							(loadstring or load)(readfile('PlayerTools/AuraColor.lua'), '=AuraColor.lua')()
+						end)
+						s = getgenv().SB2AuraColor
+					end
+					return (type(s) == 'table' and type(s.set) == 'function') and s or nil
+				end
+				DisplayBox:AddToggle('AuraColor', {
+					Text = 'Aura colors (local)',
+					Default = false,
+					Tooltip = 'Recolors your body aura and weapon aura on your screen, with a color for each below. Only you see it.',
+				}):OnChanged(function(on)
+					local s = auraApi()
+					if s then
+						task.spawn(s.set, on == true)
+					elseif on then
+						Library:Notify('AuraColor.lua not found in PlayerTools.', 4)
+					end
+				end)
+				local auraColors = { 'Original', 'Red', 'Orange', 'Gold', 'Green', 'Cyan', 'Blue', 'Purple', 'Pink', 'White', 'Rainbow' }
+				local function auraPick(kind)
+					return function(name)
+						local s = auraApi()
+						if s and s.pick then
+							task.spawn(s.pick, kind, name)
+						end
+					end
+				end
+				DisplayBox:AddDropdown('AuraColorPick', {
+					Text = 'Body aura color',
+					Values = auraColors,
+					Default = 'Original',
+					Tooltip = 'Needs a body aura equipped and Aura colors on. Rainbow cycles through the spectrum.',
+				}):OnChanged(auraPick('body'))
+				DisplayBox:AddDropdown('AuraWeaponPick', {
+					Text = 'Weapon aura color',
+					Values = table.clone(auraColors),
+					Default = 'Original',
+					Tooltip = 'Colors every effect on the weapon you hold, while Aura colors is on. Wins over the Starstrike blue. Original gives it back.',
+				}):OnChanged(auraPick('weapon'))
+				DisplayBox:AddToggle('GlacierExtras', {
+					Text = 'Glacier Heart tail, horns, flames',
+					Default = false,
+					Tooltip = 'The extras the real Glacier Heart aura gives to a few players. Press ] to change the color. Only you see them.',
+				}):OnChanged(function(on)
+					local s = getgenv().SB2GlacierHeart
+					if (type(s) ~= 'table' or type(s.setExtras) ~= 'function') and type(isfile) == 'function' and isfile('PlayerTools/GlacierHeart.lua') then
+						pcall(function()
+							(loadstring or load)(readfile('PlayerTools/GlacierHeart.lua'), '=GlacierHeart.lua')()
+						end)
+						s = getgenv().SB2GlacierHeart
+					end
+					if type(s) == 'table' and type(s.setExtras) == 'function' then
+						task.spawn(s.setExtras, on == true)
+					elseif on then
+						Library:Notify('GlacierHeart.lua not found in PlayerTools.', 4)
+					end
+				end)
 			end
 			-- Titles (moved here from its own Self box, Dec 15): always last in Display
 			pcall(function()
@@ -11991,13 +12156,6 @@ local ok, err = pcall(function()
 					getgenv().SB2CombatSnifferInstalled = false
 				end)
 			end
-			-- #region agent log
-			if type(getgenv().SB2DbgFling) == 'function' then
-				pcall(getgenv().SB2DbgFling, 'G', 'installCombatSniffer', 'sniffer_disabled', {
-					hadOld = type(getgenv().SB2CombatSnifferOld) == 'function',
-				})
-			end
-			-- #endregion
 		end
 		pcall(installCombatSniffer)
 
@@ -12142,18 +12300,15 @@ local ok, err = pcall(function()
 			return false
 		end
 
-		local MOB_ATTACK_BLACKLIST = {
-			['gorilla berserker'] = true,
-		}
+		-- Mobs killaura must never hit: ['lower case name'] = true. Empty since Dec 25 (Gorilla
+		-- Berserker was in here; user wants it attacked).
+		local MOB_ATTACK_BLACKLIST = {}
 		local shouldSkipMob = function(mob)
 			if not mob then
 				return true
 			end
 			local name = string.lower(tostring(mob.Name))
 			if MOB_ATTACK_BLACKLIST[name] then
-				return true
-			end
-			if string.find(name, 'gorilla berserker', 1, true) then
 				return true
 			end
 			-- Farm > Wave Defense > Leave rifts alone
@@ -12650,21 +12805,6 @@ local ok, err = pcall(function()
 		end
 		task.defer(function()
 			local n = stripForcedAnytimeFolders()
-			-- #region agent log
-			pcall(function()
-				local payload = game:GetService('HttpService'):JSONEncode({
-					sessionId = '7e9135',
-					hypothesisId = 'ANY1',
-					location = 'stripForcedAnytimeFolders',
-					message = 'stripped SB2 forced Anytime',
-					data = { removed = n },
-					timestamp = os.time() * 1000,
-				})
-				if type(appendfile) == 'function' then
-					pcall(appendfile, 'PlayerTools/debug-7e9135.log', payload .. '\n')
-				end
-			end)
-			-- #endregion
 		end)
 		getgenv().SB2EnsureSkillAnytime = ensureClassSkillsAnytime
 		getgenv().SB2EnsureSkillAnytimeOne = ensureSkillAnytimeFolder
@@ -13457,11 +13597,11 @@ local ok, err = pcall(function()
 		end
 
 		local function getSelectedFarmSkillName()
-			return readOptionSkill('FarmSkillName')
+			return readOptionSkill('FarmSkillName') or readOptionSkill('SkillName')
 		end
 
 		local function getSelectedFarmSupportSkillName()
-			return readOptionSkill('FarmSupportSkillName')
+			return readOptionSkill('FarmSupportSkillName') or readOptionSkill('SupportSkillName')
 		end
 
 		local function getSelectedFarmHealSkillName()
@@ -13737,7 +13877,10 @@ local ok, err = pcall(function()
 			return true
 		end
 
-		local isBossMob = function(mob)
+		local isBossMob
+		do
+		local BOSS_NAMED = {}
+		isBossMob = function(mob)
 			if not mob or not mob.Parent then
 				return false
 			end
@@ -13754,24 +13897,25 @@ local ok, err = pcall(function()
 			then
 				return true
 			end
-			local key = normBossKey(name)
-			if BOSS_KEYS[key] then
-				return true
-			end
-			-- WD / profile: short mob name is prefix of full wiki title (Magnor, Egnor, …).
-			if #key >= 5 then
+			-- The name goes through the whole boss list once per name, not per mob on every pass
+			-- (F11 has 100+ mobs loaded: killaura cost ~8 ms a frame there, 2026-12-25).
+			if BOSS_NAMED[name] == nil then
+				local key = normBossKey(name)
+				local yes = BOSS_KEYS[key] == true
 				for bossKey in pairs(BOSS_KEYS) do
-					if #bossKey > #key and string.sub(bossKey, 1, #key) == key then
-						return true
+					if yes then
+						break
 					end
+					-- WD / profile: short mob name is prefix of full wiki title (Magnor, Egnor, …).
+					-- Or the full wiki boss name appears inside the mob name (not the reverse —
+					-- reverse matched random mobs like "Giant"/"King" inside boss titles).
+					yes = (#key >= 5 and #bossKey > #key and string.sub(bossKey, 1, #key) == key)
+						or (#bossKey >= 8 and string.find(key, bossKey, 1, true) ~= nil)
 				end
+				BOSS_NAMED[name] = yes
 			end
-			-- Full wiki boss name appears inside the mob name (not the reverse —
-			-- reverse matched random mobs like "Giant"/"King" inside boss titles).
-			for bossKey in pairs(BOSS_KEYS) do
-				if #bossKey >= 8 and string.find(key, bossKey, 1, true) then
-					return true
-				end
+			if BOSS_NAMED[name] then
+				return true
 			end
 			local entity = mob:FindFirstChild('Entity')
 			if entityFlagOn(entity, 'Boss') or entityFlagOn(entity, 'Miniboss') then
@@ -13802,6 +13946,8 @@ local ok, err = pcall(function()
 				return true
 			end
 			return false
+		end
+		getgenv().SB2IsBossMob = isBossMob -- FarMobs.lua
 		end
 
 		local function isRiftObjectiveMob(mob)
@@ -15318,6 +15464,17 @@ local ok, err = pcall(function()
 		;(function()
 			local WorldTab = PT.Window:AddTab('World', 'map')
 			local BossTpBox = WorldTab:AddLeftGroupbox('Bosses')
+			if PT.addMobFun then
+				PT.addMobFun(WorldTab:AddRightGroupbox('Mobs'))
+			end
+			-- Hidden ??? spots (PlayerTools/SecretHunt.lua)
+			local okSh, errSh = pcall(function()
+				local SH = assert((loadstring or load)(readfile('PlayerTools/SecretHunt.lua'), '=SecretHunt'))()
+				SH.build(WorldTab:AddRightGroupbox('Hidden ???'), Library)
+			end)
+			if not okSh then
+				warn('[PlayerTools] SecretHunt: ' .. tostring(errSh))
+			end
 			-- Waypoints box (PlayerTools/Waypoints.lua). Must load before Resume / Boss route read the list.
 			local okWp, errWp = pcall(function()
 				local WP = assert((loadstring or load)(readfile('PlayerTools/Waypoints.lua'), '=Waypoints'))()
@@ -15383,10 +15540,11 @@ local ok, err = pcall(function()
 		local FarmTab = PT.Window:AddTab('Farm', 'swords')
 		local BossTab = FarmTab -- Boss tab merged into Farm (Dec 15): Boss route + Boss combo live there now
 		local CombatBox = CombatTab:AddLeftGroupbox('Combat')
-		-- empty 'Event dive' box removed (Dec 15)
+		local FarmBox = FarmTab:AddLeftGroupbox('Event dive')
 		local WdBox = FarmTab:AddRightGroupbox('Wave Defense')
 		local BossBox = BossTab:AddLeftGroupbox('Boss route')
 		assert(CombatBox, 'Combat groupbox nil')
+		assert(FarmBox, 'Farm groupbox nil')
 
 		assert(WdBox, 'Wave Defense groupbox nil')
 		assert(BossBox, 'Boss groupbox nil')
@@ -16128,6 +16286,60 @@ local ok, err = pcall(function()
 			p.hp, p.lives = hp, lives
 			return now >= p.rest
 		end
+		combatState.fastSend = function(mob)
+			-- The game's own function always has this server's key. The saved copy went
+			-- stale on NickB926 (2026-12-22) and every fast hit was refused.
+			local combat = PT.RequiredServices and PT.RequiredServices.Combat
+			if combat and type(combat.DealDamage) == 'function' then
+				combat.DealDamage(mob, 'Arch Lightning')
+			else
+				CombatEvent:FireServer('Combat', combatState.rpcKey, { 'Attack', mob, 'Arch Lightning', takeCombatKey() })
+			end
+		end
+		-- One mob only: 110 sends/s from here, fastTick just picks the mob. Hits landed per second on one mob
+		-- (2026-12-25, 57 fps): 27/s = 7.1, 55/s = 7.6, 87/s = 7.8, 110/s = 7.9 (5s rounds 6.9-8.3). The
+		-- server's own ~0.3s pause every 1.2s keeps it from going higher; other attacks do not land in it either.
+		-- Three points of each frame, with a small budget, so the rate holds when the frame rate wobbles.
+		combatState.fastRate = 110
+		combatState.fastOnly = function()
+			local only = next(combatState.fastMobs)
+			return only and next(combatState.fastMobs, only) == nil and only or nil
+		end
+		combatState.fastExtra = function()
+			local now = os.clock()
+			local budget = math.min(2.5, (combatState.fastBudget or 0) + (now - (combatState.fastExtraAt or now)) * combatState.fastRate)
+			combatState.fastExtraAt, combatState.fastBudget = now, budget
+			-- fastTick keeps fastAt fresh and empties fastMobs, so this stops when killaura does.
+			if budget < 1 or now - (combatState.fastAt or 0) > 0.1 then
+				return
+			end
+			local only = combatState.fastOnly()
+			if only and only.Parent and not isDeadMob(only) then
+				combatState.fastBudget = budget - 1
+				combatState.fastSend(only)
+			end
+		end
+		do
+			local prev = getgenv().SB2FastExtraConn
+			if prev then
+				pcall(function()
+					prev:Disconnect()
+				end)
+			end
+			local conns = {}
+			for _, step in ipairs({ RunService.RenderStepped, RunService.Stepped, RunService.Heartbeat }) do
+				conns[#conns + 1] = step:Connect(function()
+					pcall(combatState.fastExtra)
+				end)
+			end
+			getgenv().SB2FastExtraConn = {
+				Disconnect = function()
+					for _, c in ipairs(conns) do
+						c:Disconnect()
+					end
+				end,
+			}
+		end
 		combatState.fastTick = function(now)
 			local mode, autoPick = combatState.fastMode()
 			if not mode or isWdHubKillauraCap() then
@@ -16136,7 +16348,7 @@ local ok, err = pcall(function()
 				end
 				return
 			end
-			-- Every frame up to 40/s: 10.2 lives/s per mob, against 7.5 at 15/s (2026-12-22, 34 fps).
+			-- Every frame up to 40/s; a single mob gets its hits from combatState.fastExtra instead.
 			if now - (combatState.fastAt or 0) < 1 / 40 then
 				return
 			end
@@ -16175,19 +16387,78 @@ local ok, err = pcall(function()
 					combatState.fastMobs[found[i].mob] = true
 				end
 			end
+			local single = combatState.fastOnly() ~= nil
 			for mob in combatState.fastMobs do
 				if mob.Parent and not isDeadMob(mob) then
 					combatState.used['Arch Lightning'] = os.clock()
-					pcall(function()
-						-- The game's own function always has this server's key. The saved copy went
-						-- stale on NickB926 (2026-12-22) and every fast hit was refused.
-						local combat = PT.RequiredServices and PT.RequiredServices.Combat
-						if combat and type(combat.DealDamage) == 'function' then
-							combat.DealDamage(mob, 'Arch Lightning')
-						else
-							CombatEvent:FireServer('Combat', combatState.rpcKey, { 'Attack', mob, 'Arch Lightning', takeCombatKey() })
-						end
-					end)
+					if not single then
+						pcall(combatState.fastSend, mob)
+					end
+					-- Local Starstrike hit burst + sound (client-only). fire() self-throttles.
+					local fx = getgenv().SB2StarstrikeFX
+					if fx and fx.on then
+						fx.fire(mob)
+					end
+				end
+			end
+		end
+
+		-- PvP toggle: hits ONLY whitelisted players and Roblox friends. Works with every killaura skill.
+		-- Friend answers come from the web, so they are fetched in the background and kept per UserId.
+		-- No answer yet, or a failed one, means "not a friend": that player is not hit.
+		combatState.friendSeen = {}
+		combatState.isFriend = function(userId, now)
+			local seen = combatState.friendSeen[userId]
+			if seen and now < seen.til then
+				return seen.yes
+			end
+			seen = { yes = false, til = now + 30 }
+			combatState.friendSeen[userId] = seen
+			task.spawn(function()
+				local ok, yes = pcall(function()
+					return PlayersService.LocalPlayer:IsFriendsWith(userId)
+				end)
+				seen.yes = ok and yes == true
+				seen.til = os.clock() + (seen.yes and 120 or 45)
+			end)
+			return seen.yes
+		end
+		-- Checked again before every hit; no target list is kept, so nobody can stay on it by mistake.
+		combatState.playerTick = function(now)
+			if not isToggleOn('AttackPlayers') or isWdHubKillauraCap() then
+				return
+			end
+			-- Arch Lightning has a 0.1s cooldown per target
+			if now - (combatState.playerAt or 0) < 0.1 then
+				return
+			end
+			combatState.playerAt = now
+			local part = getMyBringPart()
+			local combat = PT.RequiredServices and PT.RequiredServices.Combat
+			if not part or not isLocalAlive() or not combat or type(combat.DealDamage) ~= 'function'
+				or (tonumber(getgenv().SB2CombatBootGraceUntil) or 0) > now
+			then
+				return
+			end
+			local hits = 0
+			for _, plr in ipairs(PlayersService:GetPlayers()) do
+				local ch = plr ~= PlayersService.LocalPlayer and plr.Character
+				local hrp = ch and ch:FindFirstChild('HumanoidRootPart')
+				local ent = ch and ch:FindFirstChild('Entity')
+				if hrp and ent and (hrp.Position - part.Position).Magnitude <= 48 and not isDeadMob(ch)
+					and not ent:FindFirstChild('Immortal')
+					and (isOwnAlt(plr) or combatState.isFriend(plr.UserId, now))
+				then
+					combatState.used['Arch Lightning'] = now
+					pcall(combat.DealDamage, ch, 'Arch Lightning')
+					local fx = getgenv().SB2StarstrikeFX
+					if fx and fx.on then
+						pcall(fx.fire, ch)
+					end
+					hits += 1
+					if hits >= 3 then
+						break
+					end
 				end
 			end
 		end
@@ -16274,6 +16545,7 @@ local ok, err = pcall(function()
 				local prof = getKillauraProfile()
 				local now = os.clock()
 				pcall(combatState.fastTick, now) -- a fault here must never stop normal killaura
+				pcall(combatState.playerTick, now) -- PvP toggle
 				if getgenv().SB2SkillCastLock == true then
 					local lockAt = tonumber(getgenv().SB2SkillCastLockAt) or 0
 					if lockAt > 0 and now - lockAt > 0.4 then
@@ -16282,8 +16554,10 @@ local ok, err = pcall(function()
 					end
 				end
 				local hitLivesRush = wantHitLivesRush()
-				-- Slider is the wait before the next enemy. 0.18 matches the old default.
-				local tickGap = math.clamp(getOptionNumber('KillauraSpeed', 0.18), 0.04, 10)
+				-- Normal hits: the server takes one per mob every 0.3s, so two passes should land just after
+				-- that (was 0.18). Worked out from the cooldown, NOT measured: the 2026-12-25 live test was cut
+				-- off by a teleport. Fast hits have their own loop (combatState.fastTick) and ignore this.
+				local tickGap = 0.155
 				if isWdHubKillauraCap() then
 					tickGap = math.max(tickGap, prof.interval or 0.22)
 				end
@@ -16320,7 +16594,7 @@ local ok, err = pcall(function()
 					aaRange = math.max(aaRange, SKILL_HIT_RANGE)
 					skillRange = SKILL_HIT_RANGE
 				end
-				local delay = tickGap
+				local delay = tickGap - 0.04 -- over before the next pass, so no mob sits one out
 				local origin = myPart.Position
 				local selectedSkill = getActiveWeaponSkillName()
 				local pistolMode = not hitLivesRush and FORCE_ATTACK_SKILLS[selectedSkill] == true
@@ -16399,7 +16673,20 @@ local ok, err = pcall(function()
 					waveKillMob = getgenv().SB2WaveKillTargetTracked
 				end
 				local mobList = {}
+				local farSq = math.max(rangeSq, bossRangeSq)
 				for _, mob in mobsRoot:GetChildren() do
+					-- distance first: most loaded mobs are nowhere near
+					local farRoot = getMobRoot(mob)
+					if not farRoot then
+						continue
+					end
+					local offLive = (farRoot.Position - origin) * Vector3.new(1, 0, 1)
+					if offLive:Dot(offLive) > farSq then
+						local offAtk = (getMobAttackCFrame(mob, farRoot, origin).Position - origin) * Vector3.new(1, 0, 1)
+						if offAtk:Dot(offAtk) > farSq then
+							continue
+						end
+					end
 					if not isKillauraTargetMob(mob) then
 						continue
 					end
@@ -16708,15 +16995,117 @@ local ok, err = pcall(function()
 			end
 		end)
 
-		CombatBox:AddSlider('KillauraSpeed', {
-			Text = 'Killaura speed',
-			Default = 0.18,
-			Min = 0.04,
-			Max = 10,
-			Rounding = 2,
-			Suffix = 's',
-			Tooltip = 'Seconds before killaura can attack the next enemy. Lower is faster.',
+		-- Self > Combat: PvP toggle, Starstrike look and trap immunity live here (user request).
+		PT.SelfCombatBox = PT.SelfTab:AddLeftGroupbox('Combat')
+		PT.SelfCombatBox:AddToggle('AttackPlayers', {
+			Text = 'PvP toggle (whitelist only)',
+			Default = false,
+			Tooltip = 'Killaura ALSO hits whitelisted players and your Roblox friends in range - never anyone else. In Main, killaura turns off around anyone who is not whitelisted, so add your friend in Home > Whitelist.',
 		})
+
+		-- PlayerTools/StarstrikeFX.lua: local Starstrike hit burst + sound on killaura hits.
+		do
+			local function fxApi()
+				local s = getgenv().SB2StarstrikeFX
+				-- a script reload keeps the module that was loaded before: replace an outdated one
+				if (type(s) ~= 'table' or s.version ~= 'starstrike-fx-v5') and type(isfile) == 'function' and isfile('PlayerTools/StarstrikeFX.lua') then
+					pcall(function()
+						(loadstring or load)(readfile('PlayerTools/StarstrikeFX.lua'), '=StarstrikeFX.lua')()
+					end)
+					s = getgenv().SB2StarstrikeFX
+				end
+				return (type(s) == 'table' and type(s.setEnabled) == 'function') and s or nil
+			end
+			PT.SelfCombatBox:AddToggle('StarstrikeHit', {
+				Text = 'Starstrike effects (only you)',
+				Default = false,
+				Tooltip = 'Starstrike look on your own weapon: star burst and sound on every hit, stars around the blade, blue weapon aura. Only on your screen.',
+			}):OnChanged(function(on)
+				local s = fxApi()
+				if s then
+					if Options.StarstrikeVolume and type(s.setVolume) == 'function' then
+						s.setVolume(Options.StarstrikeVolume.Value)
+					end
+					s.setEnabled(on == true)
+				elseif on then
+					Library:Notify('StarstrikeFX.lua not found in PlayerTools.', 4)
+				end
+			end)
+			PT.SelfCombatBox:AddSlider('StarstrikeVolume', {
+				Text = 'Starstrike hit volume',
+				Default = 0.6,
+				Min = 0,
+				Max = 3,
+				Rounding = 1,
+				Tooltip = 'How loud the Starstrike hit sound is. Only you hear it.',
+			}):OnChanged(function(v)
+				local s = getgenv().SB2StarstrikeFX
+				if type(s) == 'table' and type(s.setVolume) == 'function' then
+					s.setVolume(v)
+				end
+			end)
+		end
+
+		-- PlayerTools/TrapImmune.lua: floor traps only, mobs still hurt. Replaced the HP pin
+		-- (DamageIgnore.lua), which only froze the number on screen: the server still killed you.
+		do
+			pcall(function()
+				local old = getgenv().SB2DamageIgnore
+				if type(old) == 'table' and type(old.stop) == 'function' then
+					old.stop()
+				end
+				getgenv().SB2DamageIgnore = nil
+			end)
+			local function trapApi()
+				local s = getgenv().SB2TrapImmune
+				if (type(s) ~= 'table' or s.build ~= 'trap-immune-v3') and type(isfile) == 'function' and isfile('PlayerTools/TrapImmune.lua') then
+					pcall(function()
+						(loadstring or load)(readfile('PlayerTools/TrapImmune.lua'), '=TrapImmune.lua')()
+					end)
+					s = getgenv().SB2TrapImmune
+				end
+				return (type(s) == 'table' and type(s.setEnabled) == 'function') and s or nil
+			end
+			PT.SelfCombatBox:AddToggle('TrapImmune', {
+				Text = 'Trap immunity',
+				Default = false,
+				Tooltip = 'Floor traps like the swinging axe pass through you. Mobs still hurt you as normal.',
+			}):OnChanged(function(on)
+				local s = trapApi()
+				-- Saw swap needs the saw to hit you: it only runs with 'Let saws hit, never kill' on.
+				if on and Toggles.SawSwap and Toggles.SawSwap.Value and not (Toggles.TrapSurvivable and Toggles.TrapSurvivable.Value) then
+					Toggles.SawSwap:SetValue(false)
+				end
+				if not on and Toggles.TrapSurvivable and Toggles.TrapSurvivable.Value then
+					Toggles.TrapSurvivable:SetValue(false) -- it only means something with immunity on
+				end
+				if s then
+					s.setEnabled(on == true)
+				elseif on then
+					Library:Notify('TrapImmune.lua not found in PlayerTools.', 4)
+				end
+			end)
+			PT.SelfCombatBox:AddToggle('TrapSurvivable', {
+				Text = 'Let saws hit, never kill',
+				Default = false,
+				Tooltip = 'Saws can hit you only at 95% health or more, so one hit never kills you. Then you are immune until you heal, or swap to weaker armor. Works together with Trap immunity. Saw swap turns this on by itself.',
+			}):OnChanged(function(on)
+				local s = trapApi()
+				if on and Toggles.TrapImmune and not Toggles.TrapImmune.Value then
+					Toggles.TrapImmune:SetValue(true)
+				end
+				if s then
+					s.setSurvivable(on == true)
+				end
+				if not on and Toggles.SawSwap and Toggles.SawSwap.Value then
+					Toggles.SawSwap:SetValue(false) -- it would get no hits, or deadly ones
+				end
+			end)
+			local running = getgenv().SB2TrapImmune
+			if type(running) == 'table' and running.enabled and running.survivable then
+				Toggles.TrapSurvivable:SetValue(true) -- still on from before a script reload
+			end
+		end
 
 		-- Auto walk and Killaura off at wave 75 were removed from the menu.
 
@@ -17177,6 +17566,23 @@ local ok, err = pcall(function()
 		;(function()
 		-- Top-level settings/state live in one table: Luau allows only 200 locals per function.
 		local ED = {}
+		-- First `cap` descendants in GetDescendants order, without building the full list
+		-- (PlayerGui and the map hold tens of thousands of instances).
+		ED.firstDescendants = function(root, cap)
+			local out, n = {}, 0
+			local function visit(inst)
+				for _, d in ipairs(inst:GetChildren()) do
+					n += 1
+					out[n] = d
+					if n >= cap or visit(d) then
+						return true
+					end
+				end
+				return false
+			end
+			visit(root)
+			return out
+		end
 		-- Event dive: Bluu XZ-follow on the mob's *real* CF, Y under the floor
 		-- Vacuum-style event farm: hover ABOVE the attack CFrame (real CF when
 		-- client-stacked) and DealDamage from the dive loop — same idea as
@@ -17565,9 +17971,27 @@ local ok, err = pcall(function()
 			ensureDiveNoclipGroup()
 			local keepFloorFn = getgenv().SB2DiveKeepFloorCollide
 			local keepFloor = type(keepFloorFn) == 'function' and keepFloorFn()
-			for _, model in ipairs(diveNoclipModels()) do
-				for _, child in ipairs(model:GetDescendants()) do
-					if child:IsA('BasePart') then
+			local now = os.clock()
+			local mine, char = getMyCharacterModel(), LocalPlayer.Character
+			if not ED.diveNoclipParts
+				or ED.diveNoclipMine ~= mine
+				or ED.diveNoclipChar ~= char
+				or now - ED.diveNoclipPartsAt > 0.5
+			then
+				local parts = {}
+				for _, model in ipairs(diveNoclipModels()) do
+					for _, d in ipairs(model:GetDescendants()) do
+						if d:IsA('BasePart') then
+							parts[#parts + 1] = d
+						end
+					end
+				end
+				ED.diveNoclipParts, ED.diveNoclipPartsAt = parts, now
+				ED.diveNoclipMine, ED.diveNoclipChar = mine, char
+			end
+			do
+				for _, child in ipairs(ED.diveNoclipParts) do
+					if child.Parent then
 						if ED.diveNoclipOrig[child] == nil then
 							-- If already stuck in dive group, do not poison orig as false/dive.
 							local alreadyDive = false
@@ -17600,19 +18024,19 @@ local ok, err = pcall(function()
 							or child.Name == 'LowerTorso'
 							or child.Name == 'Torso'
 							or child.Name == 'Head'
-						if keepFloor and isCore then
-							child.CanCollide = true
-							child.CanTouch = true
+						-- Write only what changed: this runs every frame.
+						-- Do NOT set Massless — breaks assembly + CharacterItems welds.
+						local solid = (keepFloor and isCore) == true
+						local group = solid and (ED.diveNoclipGroups[child] or 'Players') or ED.DIVE_NOCLIP_GROUP
+						if child.CanCollide ~= solid then
+							child.CanCollide = solid
+						end
+						if child.CanTouch ~= solid then
+							child.CanTouch = solid
+						end
+						if child.CollisionGroup ~= group then
 							pcall(function()
-								local group = ED.diveNoclipGroups[child] or 'Players'
 								child.CollisionGroup = group
-							end)
-						else
-							child.CanCollide = false
-							child.CanTouch = false
-							-- Do NOT set Massless — breaks assembly + CharacterItems welds.
-							pcall(function()
-								child.CollisionGroup = ED.DIVE_NOCLIP_GROUP
 							end)
 						end
 					end
@@ -17665,9 +18089,12 @@ local ok, err = pcall(function()
 					hum.Sit = false
 					hum.PlatformStand = true -- fly: no ground physics
 					hum.AutoRotate = false
-					pcall(function()
-						hum:ChangeState(Enum.HumanoidStateType.Flying)
-					end)
+					local st = hum:GetState()
+					if st ~= Enum.HumanoidStateType.Flying and st ~= Enum.HumanoidStateType.PlatformStanding then
+						pcall(function()
+							hum:ChangeState(Enum.HumanoidStateType.Flying)
+						end)
+					end
 				else
 					hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
 					hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, true)
@@ -17838,32 +18265,6 @@ local ok, err = pcall(function()
 					hrp.AssemblyAngularVelocity = Vector3.zero
 					return false
 				end
-				--#region agent log
-				pcall(function()
-					if type(appendfile) ~= 'function' and type(writefile) ~= 'function' then
-						return
-					end
-					local line = game:GetService('HttpService'):JSONEncode({
-						sessionId = '7e9135',
-						runId = 'fling-rail',
-						hypothesisId = 'H1,H5',
-						location = 'SB2DiveClampVelocity',
-						message = 'capped runaway velocity',
-						data = {
-							reason = tostring(reason),
-							mag = math.floor(mag + 0.5),
-							y = math.floor(hrp.Position.Y + 0.5),
-							diveOn = getgenv().SB2DiveFarmOn == true,
-						},
-						timestamp = math.floor(os.clock() * 1000),
-					})
-					if type(appendfile) == 'function' then
-						appendfile('debug-7e9135.log', line .. '\n')
-					else
-						writefile('debug-7e9135.log', line .. '\n')
-					end
-				end)
-				--#endregion
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.AssemblyAngularVelocity = Vector3.zero
 				local vel = getgenv().SB2DiveLinVel
@@ -17901,7 +18302,8 @@ local ok, err = pcall(function()
 
 		local function detectEventElement()
 			local now = os.clock()
-			if ED.diveElementCache.id and (now - ED.diveElementCache.at) < 4 then
+			-- "Nothing found" is cached too (1s), or this scans the whole GUI on every farm tick.
+			if (now - ED.diveElementCache.at) < (ED.diveElementCache.id and 4 or 1) then
 				return ED.diveElementCache.id
 			end
 			local found = nil
@@ -17915,7 +18317,7 @@ local ok, err = pcall(function()
 				local pg = LocalPlayer:FindFirstChild('PlayerGui')
 				if pg then
 					local n = 0
-					for _, d in ipairs(pg:GetDescendants()) do
+					for _, d in ipairs(ED.firstDescendants(pg, 220)) do
 						n += 1
 						if n > 220 then
 							break
@@ -18180,7 +18582,12 @@ local ok, err = pcall(function()
 				diveApplyNoclipParts()
 				diveSetFlyHumanoid(true)
 				if not ED.diveNoclipStepped then
-					ED.diveNoclipStepped = RunService.Stepped:Connect(function()
+					local conn
+					conn = RunService.Stepped:Connect(function()
+						if ED.diveNoclipStepped ~= conn then
+							conn:Disconnect() -- left over from an earlier start
+							return
+						end
 						if getgenv().SB2DiveFarmOn ~= true and not isToggleOn('DiveFarm') then
 							return
 						end
@@ -18191,25 +18598,23 @@ local ok, err = pcall(function()
 							local anchorFn = getgenv().SB2DiveShouldHoverAnchor
 							hrp.Anchored = type(anchorFn) == 'function' and anchorFn(hrp) or false
 							hrp.AssemblyAngularVelocity = Vector3.zero
-							diveReassertHold()
-							local clampVel = getgenv().SB2DiveClampVelocity
-							if type(clampVel) == 'function' then
-								clampVel(hrp, 'stepped')
-							end
-							local attachLock = getgenv().SB2DiveAttachUprightLock
-							if type(attachLock) == 'function' then
-								attachLock(hrp, hrp.CFrame)
-							end
+							-- Velocity clamp and upright lock are not done here: an error above them always
+							-- stopped this handler first, so the farm was tuned without them (Heartbeat clamps).
 						end
 					end)
-					getgenv().SB2DiveNoclipStepped = ED.diveNoclipStepped
+					ED.diveNoclipStepped = conn
+					getgenv().SB2DiveNoclipStepped = conn
 				end
 				if not ED.diveNoclipHeartbeat then
-					ED.diveNoclipHeartbeat = RunService.Heartbeat:Connect(function()
+					local conn
+					conn = RunService.Heartbeat:Connect(function()
+						if ED.diveNoclipHeartbeat ~= conn then
+							conn:Disconnect()
+							return
+						end
 						if getgenv().SB2DiveFarmOn ~= true and not isToggleOn('DiveFarm') then
 							return
 						end
-						diveApplyNoclipParts()
 						local hrp = getMyBringPart()
 						if hrp then
 							local clampVel = getgenv().SB2DiveClampVelocity
@@ -18220,7 +18625,8 @@ local ok, err = pcall(function()
 							end
 						end
 					end)
-					getgenv().SB2DiveNoclipHeartbeat = ED.diveNoclipHeartbeat
+					ED.diveNoclipHeartbeat = conn
+					getgenv().SB2DiveNoclipHeartbeat = conn
 				end
 				local ensureHold = getgenv().SB2DiveEnsureHoldConns
 				if type(ensureHold) == 'function' then
@@ -18370,26 +18776,6 @@ local ok, err = pcall(function()
 			local fromPos = hrp.Position
 			local jump = (dest - fromPos).Magnitude
 			if jump > 2500 or math.abs(dest.Y - fromPos.Y) > 800 then
-				--#region agent log
-				pcall(function()
-					local line = game:GetService('HttpService'):JSONEncode({
-						sessionId = '7e9135',
-						runId = 'fling-rail',
-						hypothesisId = 'H2,H4',
-						location = 'diveWriteCFrame',
-						message = 'rejected absurd dest',
-						data = {
-							jump = math.floor(jump + 0.5),
-							fromY = math.floor(fromPos.Y + 0.5),
-							toY = math.floor(dest.Y + 0.5),
-						},
-						timestamp = math.floor(os.clock() * 1000),
-					})
-					if type(appendfile) == 'function' then
-						appendfile('debug-7e9135.log', line .. '\n')
-					end
-				end)
-				--#endregion
 				return false
 			end
 			local diving = getgenv().SB2DiveFarmOn == true or isToggleOn('DiveFarm')
@@ -18744,9 +19130,8 @@ local ok, err = pcall(function()
 				pcall(function()
 					RunService:UnbindFromRenderStep('SB2DiveHold')
 				end)
-				pcall(function()
-					RunService:BindToRenderStep('SB2DiveHold', Enum.RenderPriority.Last.Value, diveReassertHold)
-				end)
+				-- diveReassertHold is not bound: it calls sb2StoryFloorNoDiveHover before that local
+				-- exists, so it only ever threw an error every frame. Anchoring holds the hover.
 				ED.diveHoldConn = true
 			end
 		end
@@ -20039,7 +20424,7 @@ local ok, err = pcall(function()
 			return stickPos, n, packR, root
 		end
 
-		local function nameLooksTelegraph(name)
+		ED.diveNameTele = function(name)
 			local n = string.lower(tostring(name or ''))
 			if n == '' or n == 'humanoidrootpart' or n == 'torso' or n == 'head' then
 				return false
@@ -20093,9 +20478,24 @@ local ok, err = pcall(function()
 				or string.find(n, 'guardian', 1, true)
 				or string.find(n, 'enemyskill', 1, true)
 		end
+		-- Same answer for the same name, so ask once: ~40 text searches per mob part took ~20 ms a scan.
+		ED.diveNameTeleSeen, ED.diveNameTeleCount = {}, 0
+		local function nameLooksTelegraph(name)
+			name = tostring(name or '')
+			local known = ED.diveNameTeleSeen[name]
+			if known == nil then
+				if ED.diveNameTeleCount > 4000 then
+					ED.diveNameTeleSeen, ED.diveNameTeleCount = {}, 0
+				end
+				known = ED.diveNameTele(name) and true or false
+				ED.diveNameTeleSeen[name] = known
+				ED.diveNameTeleCount += 1
+			end
+			return known
+		end
 
 		-- Windup / FillIn markers for arena one-shots (strict — avoids idle VFX spam).
-		local function nameLooksChargeNuke(name)
+		ED.diveNameCharge = function(name)
 			local n = string.lower(tostring(name or ''))
 			if n == '' or n == 'humanoidrootpart' or n == 'torso' or n == 'head' then
 				return false
@@ -20118,6 +20518,21 @@ local ok, err = pcall(function()
 				or string.find(n, 'giantblade', 1, true)
 				or (string.find(n, 'sword', 1, true) and string.find(n, 'skill', 1, true))
 				or (string.find(n, 'sword', 1, true) and string.find(n, 'hitbox', 1, true))
+		end
+		-- Same answer for the same name, so ask once: ~40 text searches per mob part took ~20 ms a scan.
+		ED.diveNameChargeSeen, ED.diveNameChargeCount = {}, 0
+		local function nameLooksChargeNuke(name)
+			name = tostring(name or '')
+			local known = ED.diveNameChargeSeen[name]
+			if known == nil then
+				if ED.diveNameChargeCount > 4000 then
+					ED.diveNameChargeSeen, ED.diveNameChargeCount = {}, 0
+				end
+				known = ED.diveNameCharge(name) and true or false
+				ED.diveNameChargeSeen[name] = known
+				ED.diveNameChargeCount += 1
+			end
+			return known
 		end
 
 		local function partLooksProjectile(part, name)
@@ -20192,6 +20607,15 @@ local ok, err = pcall(function()
 			if not part or not part:IsA('BasePart') or not part.Parent then
 				return
 			end
+			-- Distance first: it is the cheapest check and drops most parts.
+			local nearR = opts.nearR or ED.DIVE_TELE_NEAR
+			if origin then
+				local dx = part.Position.X - origin.X
+				local dz = part.Position.Z - origin.Z
+				if (dx * dx + dz * dz) > (nearR * nearR) then
+					return
+				end
+			end
 			if myChar and part:IsDescendantOf(myChar) then
 				return
 			end
@@ -20208,14 +20632,6 @@ local ok, err = pcall(function()
 			local minSize = chargeNamed and 3 or 6
 			if math.max(s.X, s.Y, s.Z) < minSize then
 				return
-			end
-			local nearR = opts.nearR or ED.DIVE_TELE_NEAR
-			if origin then
-				local dx = part.Position.X - origin.X
-				local dz = part.Position.Z - origin.Z
-				if (dx * dx + dz * dz) > (nearR * nearR) then
-					return
-				end
 			end
 			local growing = partIsGrowingCharge(part)
 			-- Solid fixed parts are the arena itself. The Between arena's stone pillars and walls are long
@@ -20263,13 +20679,25 @@ local ok, err = pcall(function()
 			local now = os.clock()
 			if not opts.fresh
 				and ED.diveTeleCache.hits
-				and (now - (ED.diveTeleCache.at or 0)) < ED.DIVE_TELE_CACHE_SEC
-				and ED.diveTeleCache.nearR == nearR
+				and (now - (ED.diveTeleCache.at or 0)) < (opts.maxAge or ED.DIVE_TELE_CACHE_SEC)
+				and (ED.diveTeleCache.nearR or 0) >= nearR
 				and ED.diveTeleCache.origin
 				and origin
 				and (ED.diveTeleCache.origin - origin).Magnitude < 25
 			then
-				return ED.diveTeleCache.hits
+				if ED.diveTeleCache.nearR == nearR then
+					return ED.diveTeleCache.hits
+				end
+				-- Wider scan already done this tick (boss nuke check): take the near part of it.
+				local near = {}
+				for _, hit in ipairs(ED.diveTeleCache.hits) do
+					local p = hit.part.Position
+					local dx, dz = p.X - origin.X, p.Z - origin.Z
+					if (dx * dx + dz * dz) <= nearR * nearR then
+						near[#near + 1] = hit
+					end
+				end
+				return near
 			end
 			local hits = {}
 			local nearOpts = { nearR = nearR }
@@ -20286,7 +20714,7 @@ local ok, err = pcall(function()
 					end
 					local n = 0
 					local cap = 60
-					for _, d in ipairs(child:GetDescendants()) do
+					for _, d in ipairs(ED.firstDescendants(child, cap)) do
 						n += 1
 						if n > cap then
 							break
@@ -20299,6 +20727,9 @@ local ok, err = pcall(function()
 			end
 			local mobs = workspace:FindFirstChild('Mobs')
 			if mobs then
+				-- Remember which mob parts are attack markers from one scan to the next; only new ones are
+				-- looked at. Rebuilt every scan, so parts that are gone drop out.
+				local known, keep = ED.diveMobPartKnown or {}, {}
 				for _, mob in ipairs(mobs:GetChildren()) do
 					local n = 0
 					for _, d in ipairs(mob:GetDescendants()) do
@@ -20306,18 +20737,23 @@ local ok, err = pcall(function()
 						if n > 100 then
 							break
 						end
-						if d:IsA('BasePart')
-							and (
-								nameLooksTelegraph(d.Name)
-								or nameLooksTelegraph(d.Parent and d.Parent.Name)
-								or nameLooksChargeNuke(d.Name)
-								or nameLooksChargeNuke(d.Parent and d.Parent.Name)
-							)
-						then
+						local marker = known[d]
+						if marker == nil then
+							marker = d:IsA('BasePart')
+								and (
+									nameLooksTelegraph(d.Name)
+									or nameLooksTelegraph(d.Parent and d.Parent.Name)
+									or nameLooksChargeNuke(d.Name)
+									or nameLooksChargeNuke(d.Parent and d.Parent.Name)
+								)
+						end
+						keep[d] = marker
+						if marker then
 							considerTelegraph(d, hits, myChar, origin, nearOpts)
 						end
 					end
 				end
+				ED.diveMobPartKnown = keep
 			end
 			-- Tagged EnemySkillHitbox / FillIn instances (SB2 Cardinal).
 			pcall(function()
@@ -20508,7 +20944,7 @@ local ok, err = pcall(function()
 					return
 				end
 				local n = 0
-				for _, d in ipairs(root:GetDescendants()) do
+				for _, d in ipairs(ED.firstDescendants(root, cap or 120)) do
 					n += 1
 					if n > (cap or 120) then
 						break
@@ -20649,7 +21085,7 @@ local ok, err = pcall(function()
 			if os.clock() < ED.diveNukeCooldownUntil then
 				return false, nil
 			end
-			local hits = collectTelegraphs({ origin = origin, nearR = 200 })
+			local hits = collectTelegraphs({ origin = origin, nearR = 200, maxAge = 0.14 })
 			for i = 1, #hits do
 				local hit = hits[i]
 				if hit.growing == true then
@@ -20758,7 +21194,16 @@ local ok, err = pcall(function()
 			return
 		end
 
-		local function stopDiveFarm(restore)
+		ED.stopDiveNow = function(restore)
+			-- Killaura goes off with the vacuum (user request). A restart keeps the toggle on, so it skips this.
+			if ED.diveRanKillaura and not isToggleOn('DiveFarm') then
+				ED.diveRanKillaura = false
+				pcall(function()
+					if isToggleOn('AutoAttack') then
+						Toggles.AutoAttack:SetValue(false)
+					end
+				end)
+			end
 			local wasOn = getgenv().SB2DiveFarmOn == true
 			local noclipActive = getgenv().SB2DiveNoclipOn == true
 			local hasThread = getgenv().SB2DiveFarmThread ~= nil
@@ -20871,9 +21316,25 @@ local ok, err = pcall(function()
 			end
 		end
 
+		-- The stop calls diveEnsureIdlePhysics, which calls the stop again while noclip is still marked
+		-- on: it nested until Lua gave up, and every level redid the whole cleanup (turn-off freeze).
+		local function stopDiveFarm(restore)
+			if ED.diveStopping then
+				return
+			end
+			ED.diveStopping = true
+			local ok, err = pcall(ED.stopDiveNow, restore)
+			ED.diveStopping = false
+			if not ok then
+				warn('[PlayerTools] Event vacuum stop failed: ', err)
+			end
+		end
+
 		local function startDiveFarm()
 			stopDiveFarm(false)
 			ED.diveRestoreGen += 1
+			ED.diveRunGen = (ED.diveRunGen or 0) + 1
+			local myRun = ED.diveRunGen
 			captureDiveReturnCF()
 			getgenv().SB2DiveFarmOn = true
 			ED.diveFleeing = false
@@ -20887,7 +21348,7 @@ local ok, err = pcall(function()
 					Toggles.CombatAnchor:SetValue(false)
 				end
 			end)
-			pcall(function()
+			ED.diveKillauraOn = function()
 				local t = Toggles.AutoAttack
 				if not t or type(t.SetValue) ~= 'function' then
 					return
@@ -20898,6 +21359,14 @@ local ok, err = pcall(function()
 					pcall(startKillauraLoop)
 				else
 					getgenv().SB2AutoAttackOn = true
+				end
+			end
+			ED.diveRanKillaura = true
+			pcall(ED.diveKillauraOn)
+			-- Once more a moment later: a settings load can switch it off right after the start.
+			task.delay(1, function()
+				if ED.diveRunGen == myRun and getgenv().SB2DiveFarmOn == true and isToggleOn('DiveFarm') then
+					pcall(ED.diveKillauraOn)
 				end
 			end)
 			applyCombatAnchor(false)
@@ -20940,19 +21409,17 @@ local ok, err = pcall(function()
 			local diveFinishedUntil = setmetatable({}, { __mode = 'k' })
 
 			local function stillActive()
+				if ED.diveRunGen ~= myRun then
+					return false -- a newer start took over
+				end
 				if not isToggleOn('DiveFarm') then
 					return false
 				end
 				if getgenv().SB2DiveFarmOn ~= true then
 					return false
 				end
-				-- Bail if a stranger is already here (join race / missed PlayerAdded).
-				for _, plr in ipairs(Players:GetPlayers()) do
-					if plr ~= LocalPlayer and not isOwnAlt(plr) then
-						return false
-					end
-				end
-				return true
+				-- Bail if a stranger is already here (join race / missed PlayerAdded). Lite: never.
+				return not getgenv().SB2OtherPlayersPresent()
 			end
 
 			local function diveDebug(msg, extra)
@@ -20976,11 +21443,6 @@ local ok, err = pcall(function()
 					tostring(extra or '')
 				)
 				getgenv().SB2DiveLastDebug = line
-				task.defer(function()
-					pcall(function()
-						writefile('PlayerTools/_dive_live_' .. tag .. '.txt', line)
-					end)
-				end)
 			end
 
 			local function markDiveFinished(mob)
@@ -22606,7 +23068,12 @@ local ok, err = pcall(function()
 			end)
 
 			-- Toggle watchdog only (farm work is the AutoFarm-style thread).
-			getgenv().SB2DiveFarmConn = RunService.Heartbeat:Connect(function()
+			local watchConn
+			watchConn = RunService.Heartbeat:Connect(function()
+				if getgenv().SB2DiveFarmConn ~= watchConn then
+					watchConn:Disconnect() -- left over from an earlier start
+					return
+				end
 				if not isToggleOn('DiveFarm') then
 					if getgenv().SB2DiveFarmOn == true
 						or getgenv().SB2DiveNoclipOn == true
@@ -22617,8 +23084,8 @@ local ok, err = pcall(function()
 					end
 					return
 				end
-				for _, plr in ipairs(Players:GetPlayers()) do
-					if plr ~= LocalPlayer and not isOwnAlt(plr) then
+				for _, plr in ipairs(getgenv().SB2ListStrangerPlayers()) do -- empty in Lite
+					do
 						pcall(function()
 							if Toggles.DiveFarm and Toggles.DiveFarm.SetValue then
 								Toggles.DiveFarm:SetValue(false)
@@ -22645,6 +23112,7 @@ local ok, err = pcall(function()
 					end)
 				end
 			end)
+			getgenv().SB2DiveFarmConn = watchConn
 
 			local farmThread = task.spawn(function()
 				local ok, err = pcall(function()
@@ -22791,16 +23259,124 @@ local ok, err = pcall(function()
 
 		ensureDiveFarmWatchdog()
 
-		-- Event Dive (hover farm) menu removed 2026-12-10: toggle, height / flee-depth sliders and the
-		-- dive skill dropdowns. The dive movement engine above stays: AutoFloorDodge, AutoBetween,
-		-- HiveMind, MeteorAim and MeshForge use its pin / noclip / circle-dodge helpers. Without the
-		-- toggle, isToggleOn('DiveFarm') is always false, so the farm never starts; sliders fall back
-		-- to their defaults. Old menu code: PlayerTools_Obsidian.before-nodive.backup.lua.
+		FarmBox:AddToggle('DiveFarm', {
+			Text = 'Event vacuum (hover farm)',
+			Default = false,
+			Tooltip = 'AutoFarm-style vacuum. On F5 Desolate Dunes: farms the labyrinth only and stays out of the boss room. Noclip + fly while on. Turns killaura on and off with it. Auto-off when a non-whitelisted player joins (not in Lite).',
+		}):OnChanged(function(value)
+			if not value then
+				stopDiveFarm(true)
+				return
+			end
+			local okStart, startErr = pcall(startDiveFarm)
+			if not okStart then
+				warn('[PlayerTools] Event vacuum start failed: ', startErr)
+				pcall(function()
+					if Toggles.DiveFarm and Toggles.DiveFarm.SetValue then
+						Toggles.DiveFarm:SetValue(false)
+					end
+				end)
+				return
+			end
+			pcall(function()
+				local zone = ED.diveFarmZone()
+				if zone then
+					Library:Notify(
+						('Event vacuum on — %s only (avoiding boss room)'):format(zone.label or 'farm zone'),
+						6
+					)
+				else
+					Library:Notify('Event vacuum on — noclip + fly. Off restores normal movement.', 6)
+				end
+			end)
+		end)
 		task.defer(syncDiveFarmFromToggle)
+		task.delay(0.75, syncDiveFarmFromToggle)
+		task.delay(2.5, syncDiveFarmFromToggle)
+
+		FarmBox:AddToggle('DiveAutoHeight', {
+			Text = 'Auto farm height',
+			Default = false,
+			Tooltip = 'ON: raises Farm height to at least ~blade reach (never lowers your slider). OFF: exact Farm height slider only.',
+		}):OnChanged(function()
+			if isToggleOn('DiveFarm') then
+				local hrp = getMyBringPart()
+				local dest = diveIdleHoverPos(hrp)
+				if hrp and dest then
+					pcall(function()
+						local cf = CFrame.new(dest) * (hrp.CFrame - hrp.CFrame.Position)
+						hrp.CFrame = cf
+						ED.diveLinVel.VectorVelocity = Vector3.zero
+					end)
+				end
+			end
+		end)
+
+		FarmBox:AddSlider('DiveFarmHeight', {
+			Text = 'Farm height (vs mob top)',
+			Default = 12,
+			Min = -40,
+			Max = 80,
+			Rounding = 0,
+			Tooltip = 'Studs relative to mob top. 0 = on top, positive = above, negative = lower into the mob. Auto farm height (if on) only raises this, never lowers. Saved outside profiles.',
+		}):OnChanged(function()
+			if type(getgenv().SB2PersistCombatPrefs) == 'function' then
+				pcall(getgenv().SB2PersistCombatPrefs)
+			end
+			if isToggleOn('DiveFarm') or getgenv().SB2DiveFarmOn == true then
+				local hrp = getMyBringPart()
+				local dest = hrp and diveIdleHoverPos(hrp)
+				if hrp and dest then
+					-- Hold loop snaps back to diveHoldPos every frame. Update it or the
+					-- slider moves you for one frame and then puts you back.
+					ED.diveHoldPos = dest
+					getgenv().SB2DivePinPos = dest
+					pcall(function()
+						local cf = CFrame.new(dest) * (hrp.CFrame - hrp.CFrame.Position)
+						hrp.CFrame = cf
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						hrp.AssemblyAngularVelocity = Vector3.zero
+						if ED.diveLinVel then
+							ED.diveLinVel.VectorVelocity = Vector3.zero
+						end
+					end)
+				end
+			end
+		end)
 
 		if getgenv().SB2WaveKillTargetUILoaded ~= true then
 			tryLoadWaveKillTargetModule()
 		end
+
+		-- Apply dive height/flee ASAP (SaveManager persist helpers may not exist yet).
+		task.defer(function()
+			pcall(function()
+				if type(isfile) ~= 'function' or type(readfile) ~= 'function' then
+					return
+				end
+				if not isfile(COMBAT_PREFS_PATH) then
+					return
+				end
+				local ok, data = pcall(function()
+					return game:GetService('HttpService'):JSONDecode(readfile(COMBAT_PREFS_PATH))
+				end)
+				if not ok or type(data) ~= 'table' then
+					return
+				end
+				for _, key in ipairs({ 'DiveFarmHeight' }) do
+					local n = tonumber(data[key])
+					local opt = Options and Options[key]
+					if n ~= nil and type(opt) == 'table' and type(opt.SetValue) == 'function' then
+						pcall(function()
+							opt:SetValue(n)
+						end)
+					end
+				end
+			end)
+		end)
+
+		-- Dive skill dropdowns removed (Dec 25): they built from the skill DB at load and lagged startup.
+		-- Event dive now uses the Killaura skills (Combat tab) instead; see getSelectedFarm* below.
 
 		getgenv().SB2StopDiveFarm = stopDiveFarm
 		getgenv().SB2StartDiveFarm = startDiveFarm
@@ -25956,7 +26532,7 @@ local ok, err = pcall(function()
 				return cached
 			end
 			if type(getgc) == 'function' then
-				for _, v in ipairs(getgc(true)) do
+				for _, v in ipairs(getgenv().SB2TablesWithKeys({ 'UseSkill', 'usingSkill' })) do
 					if type(v) == 'table'
 						and type(rawget(v, 'UseSkill')) == 'function'
 						and rawget(v, 'usingSkill') ~= nil
@@ -26908,8 +27484,9 @@ local ok, err = pcall(function()
 				local db = game:GetService('ReplicatedStorage'):FindFirstChild('Database')
 				db = db and db:FindFirstChild('Items')
 				local seen, list = {}, {}
-				for _, item in ipairs(inv and inv:GetChildren() or {}) do
-					local n = item.Name
+				local snap = getgenv().SB2InvSnap()
+				for _, item in ipairs(snap and snap.names or inv and inv:GetChildren() or {}) do
+					local n = snap and item or item.Name
 					if not seen[n] then
 						seen[n] = true
 						local ok = true
@@ -27266,6 +27843,10 @@ local ok, err = pcall(function()
 				return out
 			end
 			local function itemMap()
+				local snap = getgenv().SB2InvSnap()
+				if snap then
+					return snap.byId
+				end
 				local prof = profile()
 				local inv = prof and prof:FindFirstChild('Inventory')
 				local map = {}
@@ -29851,13 +30432,6 @@ local ok, err = pcall(function()
 				end
 
 				local function ensureGhost(packName)
-					-- #region agent log
-					if type(getgenv().SB2DbgFling) == 'function' then
-						getgenv().SB2DbgFling('A', 'ensureGhost:enter', 'ensureGhost called', {
-							pack = tostring(packName),
-						})
-					end
-					-- #endregion
 					clearGhost()
 					local real = getLiveCharacter()
 					if not real then
@@ -30757,6 +31331,17 @@ local ok, err = pcall(function()
 					warn('[WeaponAuraPreview] init failed: ', auraErr)
 					Library:Notify('Weapon aura preview failed to load — see console', 6)
 				end
+				-- PlayerTools/GlacierHeart.lua: ] changes a previewed Glacier Heart aura's color, with the name popup (local)
+				if type(isfile) == 'function' and isfile('PlayerTools/GlacierHeart.lua') then
+					local okGh, ghErr = pcall(function()
+						assert((loadstring or load)(readfile('PlayerTools/GlacierHeart.lua'), '=GlacierHeart.lua'))()
+						local extras = Library.Toggles and Library.Toggles.GlacierExtras
+						getgenv().SB2GlacierHeart.setExtras(extras ~= nil and extras.Value == true) -- match the switch after a reload
+					end)
+					if not okGh then
+						warn('[GlacierHeart] failed: ', ghErr)
+					end
+				end
 			else
 				warn('[WeaponAuraPreview] WeaponAuraPreview.lua not found in executor workspace')
 				InvTab:AddRightGroupbox('Weapon aura preview'):AddLabel(
@@ -31620,7 +32205,7 @@ local ok, err = pcall(function()
 				return upgradeModuleRef
 			end
 			pcall(function()
-				for _, obj in ipairs(getgc(true)) do
+				for _, obj in ipairs(getgenv().SB2TablesWithKeys({ 'Open', 'Close', 'Confirm', 'OnUpgradeCompleted' })) do
 					if type(obj) == 'table'
 						and type(rawget(obj, 'Open')) == 'function'
 						and type(rawget(obj, 'Close')) == 'function'
@@ -33150,9 +33735,6 @@ local ok, err = pcall(function()
 	-- Whitelist adder: type usernames (or UserIds), press Add. Saves to PlayerTools/whitelist.txt
 	-- (same "# name" + UserId format) and whitelists them live, no reload needed.
 	;(function()
-		if getgenv().SB2NoWhitelist == true then
-			return -- lite build: no whitelist box
-		end
 		local WlBox = PT.HomeTab:AddRightGroupbox('Whitelist')
 		WlBox:AddInput('WhitelistAddName', {
 			Text = 'Add to whitelist',
@@ -33250,6 +33832,16 @@ local ok, err = pcall(function()
 	-- Home keybind vs AutoFarm (End).
 	PT.HomeBox:AddLabel('Menu keybind'):AddKeyPicker('MenuKeybind', { Default = 'Home', NoUI = true })
 	Library.ToggleKeybind = Options.MenuKeybind
+
+	-- Home > Keybinds: any toggle on any key (PlayerTools/Keybinds.lua)
+	do
+		local okKeys, errKeys = pcall(function()
+			assert((loadstring or load)(readfile('PlayerTools/Keybinds.lua'), '=Keybinds'))().build(PT.HomeTab, Library, CONFIG.ConfigFolder)
+		end)
+		if not okKeys then
+			warn('[PlayerTools] Keybinds: ' .. tostring(errKeys))
+		end
+	end
 
 	-- 'Hide menu' and 'Tile Roblox windows' buttons removed (user asked). Home key still hides the menu.
 
@@ -33685,7 +34277,7 @@ local ok, err = pcall(function()
 		-- Map parts stream in after join; switch map particles off once it has settled.
 		task.delay(10, function()
 			if fileOn('mapfxlite') and ensureLoaded() then
-				pcall(getgenv().SB2SetMapFxLite, true)
+				pcall(getgenv().SB2SetMapFxLite, true, true) -- spread over frames
 			end
 		end)
 	end)()
@@ -34031,6 +34623,20 @@ local ok, err = pcall(function()
 			end
 		end)
 	end)()
+	-- The game moves hundreds of hidden parts every frame on F8; only move the near ones (HiddenPartsFix.lua).
+	getgenv().SB2LessLagFx = getgenv().SB2LessLagFx or {}
+	getgenv().SB2LessLagFx.HiddenPartsFix = function(value)
+		local g = getgenv()
+		if value and type(g.SB2HiddenPartsFix) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/HiddenPartsFix.lua') then
+			local fn = (loadstring or load)(readfile('PlayerTools/HiddenPartsFix.lua'), '=HiddenPartsFix')
+			if fn then
+				fn()
+			end
+		end
+		if type(g.SB2HiddenPartsFix) == 'table' then
+			g.SB2HiddenPartsFix.set(value == true)
+		end
+	end
 	-- One toggle for all of them: hit effects + damage numbers, map particles, "Vel Obtained" chat,
 	-- boss effects, other players' swing trails, fog banner + ash/smoke.
 	;(function()
@@ -34050,9 +34656,9 @@ local ok, err = pcall(function()
 		PT.HomeBox:AddToggle('LessLagFx', {
 			Text = 'Less lag (hide effects + Vel chat)',
 			Default = anyOn(),
-			Tooltip = 'One switch for: hit sparks, the mob death effect (bodies vanish instead of fading and shattering), map particles / grass, glossy map textures (like graphics level 1), the "Vel Obtained" chat spam, Rubricatus lightning / particles (attacks and warnings stay visible), the weapon swing trails of other players, and the Spooky "The Fog moves on..." banner + ash/smoke screens (also blocks other center banners), and in the Spooky Dungeon the mob models while the clear spam runs. Only on your screen.',
+			Tooltip = 'One switch for: hit sparks, the mob death effect (bodies vanish instead of fading and shattering), map particles / grass, glossy map textures (like graphics level 1), the "Vel Obtained" chat spam, Rubricatus lightning / particles (attacks and warnings stay visible), the weapon swing trails of other players, and the Spooky "The Fog moves on..." banner + ash/smoke screens (also blocks other center banners), in the Spooky Dungeon the mob models while the clear spam runs, and hidden parts far away from you that the game keeps moving (big on F8). Only on your screen.',
 		}):OnChanged(function(value)
-			for _, name in ipairs({ 'HitFxLite', 'MapFxLite', 'ClearVelChat', 'BossFxLite', 'OtherTrails', 'FogKill', 'SpookyMobHide' }) do
+			for _, name in ipairs({ 'HitFxLite', 'MapFxLite', 'ClearVelChat', 'BossFxLite', 'OtherTrails', 'FogKill', 'SpookyMobHide', 'HiddenPartsFix' }) do
 				local h = getgenv().SB2LessLagFx and getgenv().SB2LessLagFx[name]
 				if type(h) == 'function' then
 					local ok, err = pcall(h, value == true)
@@ -34062,6 +34668,151 @@ local ok, err = pcall(function()
 				end
 			end
 		end)
+		task.delay(2, function() -- no saved state of its own: it follows the switch
+			if Toggles.LessLagFx and Toggles.LessLagFx.Value == true then
+				getgenv().SB2LessLagFx.HiddenPartsFix(true)
+			end
+		end)
+		-- Other Roblox windows: low fps while you are not looking at them (BackgroundFps.lua, on by default).
+		do
+			local BG_FLAG = joinPath(CONFIG.ConfigFolder, 'backgroundfps')
+			local okBg, bgBody = pcall(function()
+				return isfile(BG_FLAG) and readfile(BG_FLAG) or 'true'
+			end)
+			local bgOn = not okBg or not tostring(bgBody):lower():find('false', 1, true)
+			local function bgApply(on)
+				local g = getgenv()
+				if on and type(g.SB2BackgroundFps) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/BackgroundFps.lua') then
+					local fn = (loadstring or load)(readfile('PlayerTools/BackgroundFps.lua'), '=BackgroundFps')
+					if fn then
+						fn()
+					end
+				end
+				if type(g.SB2BackgroundFps) == 'table' then
+					g.SB2BackgroundFps.set(on == true)
+				end
+			end
+			PT.HomeBox:AddToggle('BackgroundFps', {
+				Text = 'Slow down background clients',
+				Default = bgOn,
+				Tooltip = 'Caps this client at 15 fps while another window is in front, so the one you play runs faster. Goes back to normal the moment you click into it. Not while killaura is on or in the Spooky Dungeon. Shared by all your accounts.',
+			}):OnChanged(function(value)
+				if type(writefile) == 'function' then
+					pcall(writefile, BG_FLAG, value and 'true' or 'false')
+				end
+				pcall(bgApply, value == true)
+			end)
+			task.delay(3, function()
+				if Toggles.BackgroundFps and Toggles.BackgroundFps.Value == true then
+					pcall(bgApply, true)
+				end
+			end)
+		end
+		-- Mobs far away are taken out on your screen and come back before you reach them (FarMobs.lua).
+		do
+			local FAR_FLAG = joinPath(CONFIG.ConfigFolder, 'farmobs')
+			local okFar, farBody = pcall(function()
+				return isfile(FAR_FLAG) and readfile(FAR_FLAG) or 'true'
+			end)
+			local farOn = not okFar or not tostring(farBody):lower():find('false', 1, true)
+			local function farApply(on)
+				local g = getgenv()
+				if on and type(g.SB2FarMobs) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/FarMobs.lua') then
+					local fn = (loadstring or load)(readfile('PlayerTools/FarMobs.lua'), '=FarMobs')
+					if fn then
+						fn()
+					end
+				end
+				if type(g.SB2FarMobs) == 'table' then
+					task.spawn(g.SB2FarMobs.set, on == true)
+				end
+			end
+			PT.HomeBox:AddToggle('FarMobs', {
+				Text = 'Remove far mobs (big fps boost)',
+				Default = farOn,
+				Tooltip = 'Mobs more than 350 studs away are taken out on your screen, and come back before you reach them. Bosses, chests, gorillas and mobs you have hit stay. Pauses for the event vacuum and in dungeons. The cheat detector cannot check hits on mobs that are out.',
+			}):OnChanged(function(value)
+				if type(writefile) == 'function' then
+					pcall(writefile, FAR_FLAG, value and 'true' or 'false')
+				end
+				pcall(farApply, value == true)
+			end)
+			task.delay(3, function()
+				if Toggles.FarMobs and Toggles.FarMobs.Value == true then
+					pcall(farApply, true)
+				end
+			end)
+		end
+		-- Players far away keep only their body on your screen (FarPlayers.lua).
+		do
+			local FAR_FLAG = joinPath(CONFIG.ConfigFolder, 'farplayers')
+			local okFar, farBody = pcall(function()
+				return isfile(FAR_FLAG) and readfile(FAR_FLAG) or 'true'
+			end)
+			local farOn = not okFar or not tostring(farBody):lower():find('false', 1, true)
+			local function farApply(on)
+				local g = getgenv()
+				if on and type(g.SB2FarPlayers) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/FarPlayers.lua') then
+					local fn = (loadstring or load)(readfile('PlayerTools/FarPlayers.lua'), '=FarPlayers')
+					if fn then
+						fn()
+					end
+				end
+				if type(g.SB2FarPlayers) == 'table' then
+					task.spawn(g.SB2FarPlayers.set, on == true)
+				end
+			end
+			PT.HomeBox:AddToggle('FarPlayers', {
+				Text = 'Strip far players (big fps boost)',
+				Default = farOn,
+				Tooltip = 'Players more than 150 studs away lose their weapons, armor, auras and accessories on your screen, and get them back when they come near. They still walk around with their name and tracer outline.',
+			}):OnChanged(function(value)
+				if type(writefile) == 'function' then
+					pcall(writefile, FAR_FLAG, value and 'true' or 'false')
+				end
+				pcall(farApply, value == true)
+			end)
+			task.delay(3, function()
+				if Toggles.FarPlayers and Toggles.FarPlayers.Value == true then
+					pcall(farApply, true)
+				end
+			end)
+		end
+		-- Other players lose their particles, beams and glow on your screen (PlayerFx.lua).
+		do
+			local FAR_FLAG = joinPath(CONFIG.ConfigFolder, 'playerfx')
+			local okFar, farBody = pcall(function()
+				return isfile(FAR_FLAG) and readfile(FAR_FLAG) or 'true'
+			end)
+			local farOn = not okFar or not tostring(farBody):lower():find('false', 1, true)
+			local function farApply(on)
+				local g = getgenv()
+				if on and type(g.SB2PlayerFx) ~= 'table' and type(isfile) == 'function' and isfile('PlayerTools/PlayerFx.lua') then
+					local fn = (loadstring or load)(readfile('PlayerTools/PlayerFx.lua'), '=PlayerFx')
+					if fn then
+						fn()
+					end
+				end
+				if type(g.SB2PlayerFx) == 'table' then
+					task.spawn(g.SB2PlayerFx.set, on == true)
+				end
+			end
+			PT.HomeBox:AddToggle('PlayerFx', {
+				Text = 'Hide player effects (fps boost)',
+				Default = farOn,
+				Tooltip = 'Other players lose their particles, beams, glow and lights on your screen. Their weapons and armor stay, and so do your own effects. Turn it off to see or copy someone\'s aura.',
+			}):OnChanged(function(value)
+				if type(writefile) == 'function' then
+					pcall(writefile, FAR_FLAG, value and 'true' or 'false')
+				end
+				pcall(farApply, value == true)
+			end)
+			task.delay(3, function()
+				if Toggles.PlayerFx and Toggles.PlayerFx.Value == true then
+					pcall(farApply, true)
+				end
+			end)
+		end
 		-- Damage numbers have their own toggle (saved in PlayerTools/dmgnumoff).
 		local DMG_FLAG = joinPath(CONFIG.ConfigFolder, 'dmgnumoff')
 		local function dmgSaved()
@@ -34244,6 +34995,12 @@ local ok, err = pcall(function()
 		if type(getgenv().SB2ItemEditor) == 'table' and type(getgenv().SB2ItemEditor.stop) == 'function' then
 			pcall(getgenv().SB2ItemEditor.stop)
 		end
+		if type(getgenv().SB2MobMeme) == 'table' then
+			pcall(getgenv().SB2MobMeme.set, false)
+		end
+		if type(getgenv().SB2CrocAnims) == 'table' then
+			pcall(getgenv().SB2CrocAnims.set, false)
+		end
 		if type(getgenv().SB2VisualAmounts) == 'table' then
 			pcall(getgenv().SB2VisualAmounts.set, false)
 		end
@@ -34316,8 +35073,34 @@ local ok, err = pcall(function()
 	getgenv().SB2UnloadPlayerTools = unloadPlayerTools
 	PT.Menu:AddButton('Unload Script', unloadPlayerTools)
 
+	-- ThemeManager / SaveManager: kept in PlayerTools/lib. Downloading both on every load stopped the build for
+	-- most of a second. Delete the file to fetch a new copy.
+	PT.addonSource = function(name)
+		local path = 'PlayerTools/lib/' .. name
+		local mark = name:gsub('%.lua$', '')
+		local function good(src)
+			return type(src) == 'string' and #src > 2000 and src:find(mark, 1, true) ~= nil and compile(src) ~= nil
+		end
+		local ok, saved = pcall(function()
+			return isfile(path) and readfile(path) or nil
+		end)
+		if ok and good(saved) then
+			return saved
+		end
+		local src = PT.httpGet(CONFIG.UIRepo .. 'addons/' .. name)
+		if good(src) then
+			pcall(function()
+				if not isfolder('PlayerTools/lib') then
+					makefolder('PlayerTools/lib')
+				end
+				writefile(path, src)
+			end)
+		end
+		return src
+	end
+
 	pcall(function()
-		local ThemeManager = compile(PT.httpGet(CONFIG.UIRepo .. 'addons/ThemeManager.lua'))()
+		local ThemeManager = compile(PT.addonSource('ThemeManager.lua'))()
 		ThemeManager:SetLibrary(Library)
 		ThemeManager:SetFolder(CONFIG.ConfigFolder)
 		ThemeManager:ApplyToTab(PT.Settings)
@@ -34329,7 +35112,7 @@ local ok, err = pcall(function()
 	end)
 
 	pcall(function()
-		local smSource = PT.httpGet(CONFIG.UIRepo .. 'addons/SaveManager.lua')
+		local smSource = PT.addonSource('SaveManager.lua')
 		-- Obsidian defers every control; a hitch can apply them late (or never),
 		-- so the menu looks like the profile never loaded while combat keeps running.
 		smSource = smSource:gsub(
@@ -34348,9 +35131,14 @@ local ok, err = pcall(function()
 		SaveManager:SetFolder(CONFIG.ConfigFolder)
 		SaveManager:IgnoreThemeSettings()
 		SaveManager:SetIgnoreIndexes({
+			'SecretHuntAuto', 'SecretHuntHop', 'SecretHuntShow', -- kept per account by SecretHunt.lua
 			'AutoSkipLoading',
+			'KeybindFeature', -- only the picker; the keys are in keybinds.json
 			'BossRouteBosses', -- own file: boss_route.json
 			'WalkFling',
+			'SelfNoclip',
+			'PlayerMover',
+			'PlayerMoverPick',
 			'SawSwap',
 			'WorldWaypoint',
 			'WorldWaypointName',
@@ -34737,29 +35525,6 @@ local ok, err = pcall(function()
 				lastCombatOptions.SupportSkillName = sidecar.SupportSkillName
 			end
 			getgenv().SB2LastCombatOptions = lastCombatOptions
-			--#region agent log
-			pcall(function()
-				local line = HttpServiceSM:JSONEncode({
-					sessionId = '7e9135',
-					runId = 'flee-prefs',
-					hypothesisId = 'H-apply',
-					location = 'applyCombatPrefsFromSidecar',
-					message = 'applied combat prefs',
-					data = {
-						fileFlee = sidecar.DiveFleeDepth,
-						fileBoss = sidecar.DiveFleeDepthBoss,
-						appliedFlee = applied.DiveFleeDepth,
-						appliedBoss = applied.DiveFleeDepthBoss,
-						liveFlee = Options.DiveFleeDepth and Options.DiveFleeDepth.Value,
-						liveBoss = Options.DiveFleeDepthBoss and Options.DiveFleeDepthBoss.Value,
-					},
-					timestamp = math.floor(os.clock() * 1000),
-				})
-				if type(appendfile) == 'function' then
-					appendfile('debug-7e9135.log', line .. '\n')
-				end
-			end)
-			--#endregion
 			if not wasLoading then
 				getgenv().SB2ConfigLoading = false
 			end
@@ -34784,27 +35549,6 @@ local ok, err = pcall(function()
 				if type(writefile) == 'function' then
 					writefile(COMBAT_PREFS_PATH, HttpServiceSM:JSONEncode(data))
 				end
-				--#region agent log
-				pcall(function()
-					local line = HttpServiceSM:JSONEncode({
-						sessionId = '7e9135',
-						runId = 'flee-prefs',
-						hypothesisId = 'H-persist',
-						location = 'SB2PersistCombatPrefs',
-						message = 'force-saved dive prefs',
-						data = {
-							loading = getgenv().SB2ConfigLoading == true,
-							DiveFleeDepth = data.DiveFleeDepth,
-							DiveFleeDepthBoss = data.DiveFleeDepthBoss,
-							DiveFarmHeight = data.DiveFarmHeight,
-						},
-						timestamp = math.floor(os.clock() * 1000),
-					})
-					if type(appendfile) == 'function' then
-						appendfile('debug-7e9135.log', line .. '\n')
-					end
-				end)
-				--#endregion
 			end)
 			if getgenv().SB2ConfigLoading then
 				return
@@ -36334,18 +37078,18 @@ local ok, err = pcall(function()
 	end)
 	task.defer(function()
 		local profileHooked = false
-		local function applySavedProfile()
+		local function applySavedProfile(again)
 			if not profileHooked and Library.Config and type(Library.Config.Hook) == 'function' then
 				profileHooked = true
 				pcall(Library.Config.Hook)
 			end
 			if Library.Config and type(Library.Config.LoadAutoload) == 'function' then
-				pcall(Library.Config.LoadAutoload)
+				pcall(Library.Config.LoadAutoload, again == true)
 			end
 		end
 		applySavedProfile()
 		-- SaveManager's later pass can paint defaults over the profile. Apply again after it.
-		task.delay(3.5, applySavedProfile)
+		task.delay(3.5, applySavedProfile, true) -- only what is different by then
 		task.wait(2.5)
 		local freshToggle = Toggles and Toggles.FreshServerFinder
 		local freshOn = type(freshToggle) == 'table' and freshToggle.Value == true
@@ -36505,6 +37249,7 @@ local ok, err = pcall(function()
 	end
 end)
 
+realTask.defer(finishBuild)
 getgenv().SB2PlayerToolsLoading = false
 
 if not ok then

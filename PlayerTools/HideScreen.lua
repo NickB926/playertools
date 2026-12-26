@@ -1,6 +1,6 @@
 -- F8 hides everything that is drawn over the game (ours, the game's own bars and Roblox's buttons), F8 again brings it back.
 -- For recording. Players and the names above their heads stay. Nothing is turned off, only not drawn.
-local VERSION = 'hide-screen-v1'
+local VERSION = 'hide-screen-v2-nolimit'
 local KEY = Enum.KeyCode.F8
 local G = getgenv()
 if type(G.SB2HideScreen) == 'table' then
@@ -24,8 +24,12 @@ local function hide(o, k)
 			return
 		end
 		h.was = true
+		local now = os.clock() -- the limit is per half second: things like the freeze timers turn themselves on all day
+		if now - (h.from or 0) > 0.5 then
+			h.from, h.n = now, 0
+		end
 		h.n += 1
-		if h.n < 400 then
+		if h.n < 200 then
 			o[k] = false
 		end
 	end)
@@ -63,6 +67,18 @@ function S.hide()
 	end
 	S.hidden = true
 	tracers(false)
+	task.spawn(function() -- catches anything the limit let through
+		local mine = {}
+		S.sweep = mine
+		while S.hidden and S.sweep == mine do
+			for o, h in pairs(held) do
+				if o[h.key] == true then
+					o[h.key] = false
+				end
+			end
+			task.wait(0.25)
+		end
+	end)
 	local roots = { PG, game:GetService('CoreGui') }
 	local ok, own = pcall(gethui)
 	if ok and typeof(own) == 'Instance' then

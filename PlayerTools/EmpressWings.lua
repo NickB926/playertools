@@ -1,5 +1,5 @@
 --[[
-	PlayerTools/EmpressWings.lua  (empress-wings-v2)
+	PlayerTools/EmpressWings.lua  (empress-wings-v3)
 
 	Puts the wings from the Empress of the Crimson Veil body aura (Sanguine Reverie Bundle) on
 	your character, whatever body aura you have equipped (client-side: only you see them).
@@ -12,7 +12,7 @@
 	  getgenv().SB2EmpressWings.set(false)   -- take them off
 	  getgenv().SB2EmpressWings.capture()    -- re-save the file from the worn aura
 ]]
-local VERSION = 'empress-wings-v2'
+local VERSION = 'empress-wings-v3'
 local FILE = 'PlayerTools/EmpressWings.rbxmx'
 local AURA = 'Empress of the Crimson Veil'
 local IDLE = 'rbxassetid://107968128989852' -- the aura's WingsIdle animation
@@ -32,6 +32,7 @@ G.SB2EmpressWings = S
 local conns = {}
 local template -- loaded Model (never parented)
 local copy -- the one on the character
+local turn = 0 -- goes up on every attach / switch: a slower, older attach sees it and stops
 
 local function track(c)
 	conns[#conns + 1] = c
@@ -134,6 +135,8 @@ local function removeCopy()
 end
 
 local function attach(char)
+	turn += 1
+	local mine = turn
 	removeCopy()
 	if not (S.on and char) then
 		return
@@ -144,6 +147,9 @@ local function attach(char)
 	end
 	local tpl = getTemplate()
 	local torso = char:WaitForChild('UpperTorso', 15)
+	if mine ~= turn or not S.on then
+		return -- switched off, or a newer attach started, while the wings file was loading
+	end
 	if not (tpl and torso) then
 		S.status = tpl and 'no UpperTorso' or 'no wings saved yet: wear the Empress aura once'
 		return
@@ -231,6 +237,7 @@ function S.set(on)
 	end
 	table.clear(conns)
 	S.on = on == true
+	turn += 1
 	removeCopy()
 	if not S.on then
 		S.status = 'off'
@@ -266,6 +273,6 @@ function S.set(on)
 	return true
 end
 
-S.set(true)
+-- stays off until the menu switch (or SB2EmpressWings.set(true)) turns it on
 print('[EmpressWings] loaded ' .. VERSION)
 return S

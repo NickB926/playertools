@@ -167,11 +167,14 @@ local MAP_SKIP = {
 	Circle = true, EffectHitbox = true, Box = true, DarknerOrb = true,
 }
 
-local function mapStart()
+local function mapStart(spread) -- spread: a little per frame (going through a whole map at once took 0.3 s)
 	if M.on then
 		return 0
 	end
 	M.on = true
+	local run = {}
+	M.run = run
+	local at = os.clock()
 	g.SB2MapFxLiteOn = true
 	local players = {}
 	for _, p in ipairs(Players:GetPlayers()) do
@@ -187,7 +190,14 @@ local function mapStart()
 		if top:FindFirstChildOfClass('Humanoid') then
 			continue
 		end
-		for _, d in ipairs(top:GetDescendants()) do
+		for i, d in ipairs(top:GetDescendants()) do
+			if spread and i % 100 == 1 and os.clock() - at > 0.005 then
+				task.wait()
+				at = os.clock()
+				if not M.on or M.run ~= run then
+					return n -- switched off meanwhile
+				end
+			end
 			local cls = d.ClassName
 			if (cls == 'ParticleEmitter' or cls == 'Beam' or cls == 'Trail'
 				or cls == 'Fire' or cls == 'Smoke' or cls == 'Sparkles')
@@ -309,11 +319,11 @@ end
 local function setGrass(show)
 	pcall(function() workspace.Terrain.Decoration = show end)
 end
-g.SB2SetMapFxLite = function(on)
+g.SB2SetMapFxLite = function(on, spread)
 	if on then
 		setGrass(false)
 		-- flat textures are off: removing SurfaceAppearance shows the mesh's base material (brick)
-		return mapStart()
+		return mapStart(spread)
 	end
 	setGrass(true)
 	flatStop()

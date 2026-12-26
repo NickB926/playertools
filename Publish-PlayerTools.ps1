@@ -69,11 +69,11 @@ if (Test-Path $ptDst) { Remove-Item -Recurse -Force $ptDst }
 New-Item -ItemType Directory -Force -Path $ptDst | Out-Null
 
 # Build the file list from what is actually on this PC (so friends get exactly your version).
-# Only code + whitelist ship. Saved settings/toggles (flag files, *.json prefs, profiles,
+# Only code + the example whitelist ship. Saved settings/toggles (flag files, *.json prefs, profiles,
 # hive webhooks, logs) never leave this PC.
 $excludeName = '^(_|ForgeTools\.lua$|EggCodeDoorProbe\.lua$|slow_corr_probe\.lua$|PlayerTools_event_dive\.lua$)'
 $excludeLike = @('*.backup.*', '*.bak', '*.pending.*', '*.before-*', '*backup*', '*.v[0-9]*.*')
-$shipExtra = @('whitelist.txt', 'whitelist.example.txt')
+$shipExtra = @('whitelist.example.txt') # never whitelist.txt: it is the user's own list
 $names = New-Object System.Collections.Generic.List[string]
 Get-ChildItem -LiteralPath $ptSrc -File | ForEach-Object {
   $n = $_.Name

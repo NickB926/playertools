@@ -460,7 +460,7 @@ local function makeMark(parent, x, y, size, z)
 end
 
 -- Black hole beside the title: a black disc with a thin ring and a streak of light across the front (no remote asset).
--- Animated: a bright spot runs around the ring, the glow breathes and the streak rocks a little.
+-- Animated: it squeezes tight and shakes, bursts into sparks with a shockwave, then sucks them back in.
 local function makeHole(header, x, y, size)
 	local box = Instance.new('Frame')
 	box.Name = 'Hole'
@@ -484,32 +484,66 @@ local function makeHole(header, x, y, size)
 		c.Parent = d
 		return d
 	end
-	local function loop(o, seconds, back, goal) -- forever; ends when the window is destroyed
-		local style = back and Enum.EasingStyle.Sine or Enum.EasingStyle.Linear
-		TweenService:Create(o, TweenInfo.new(seconds, style, Enum.EasingDirection.InOut, -1, back), goal):Play()
-	end
-	local outer = round(0.88, 0.88, C.text, 0.94, 2)
-	local inner = round(0.74, 0.74, C.text, 0.88, 3)
-	loop(outer, 1.8, true, { BackgroundTransparency = 0.82, Size = UDim2.fromScale(1, 1) })
-	loop(inner, 1.8, true, { BackgroundTransparency = 0.72 })
+	round(0.74, 0.74, C.text, 0.85, 3) -- a steady glow
 	local hole = round(0.6, 0.6, Color3.new(0, 0, 0), 0, 5)
 	local ring = Instance.new('UIStroke')
-	ring.Color = C.text
-	ring.Thickness = 1.5
+	ring.Color, ring.Thickness = C.text, 1.5
 	ring.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	ring.Parent = hole
-	local spot = Instance.new('UIGradient')
-	spot.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.4, 0.2), NumberSequenceKeypoint.new(1, 0.8) })
-	spot.Parent = ring
-	loop(spot, 3, false, { Rotation = 360 })
-	local streak = round(1.25, 0.09, C.text, 0, 6)
-	streak.Rotation = -20
-	local fade = Instance.new('UIGradient')
-	fade.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0), NumberSequenceKeypoint.new(0.7, 0), NumberSequenceKeypoint.new(1, 1),
-	})
-	fade.Parent = streak
-	loop(streak, 2.6, true, { Rotation = -8 })
+	local wave = round(0.6, 0.6, C.text, 1, 3)
+	local line = Instance.new('UIStroke')
+	line.Color, line.Thickness, line.Transparency = C.text, 1.5, 1
+	line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	line.Parent = wave
+	local sparks = {}
+	for i = 1, 12 do
+		sparks[i] = { o = round(0.1, 0.1, C.text, 1, 4), angle = i / 12 * math.pi * 2, reach = i % 2 == 0 and 0.42 or 0.28, size = i % 3 == 0 and 0.12 or 0.08 }
+	end
+	local window, last = header.Parent, 0
+	local ROUND, BANG = 3.2, 0.9 -- seconds for one go, and when it bursts
+	local function step()
+		local now = os.clock()
+		if now - last < 1 / 40 or window and window:IsA('GuiObject') and not window.Visible then
+			return -- nothing to do while the menu is hidden
+		end
+		last = now
+		local t = now % ROUND
+		if t < BANG then -- squeeze and shake
+			local q = t / BANG
+			local size = 0.6 - 0.2 * q * q
+			hole.Size = UDim2.fromScale(size, size)
+			hole.Position = UDim2.fromScale(0.5 + math.sin(now * 70) * 0.025 * q, 0.5 + math.cos(now * 83) * 0.025 * q)
+			ring.Thickness = 1.5 + q
+			line.Transparency = 1
+			for _, d in ipairs(sparks) do
+				d.o.BackgroundTransparency = 1
+			end
+			return
+		end
+		local since = t - BANG
+		local grow = math.min(1, since / 0.35)
+		local size = 0.4 + 0.2 * grow + 0.1 * math.sin(grow * math.pi)
+		hole.Size = UDim2.fromScale(size, size)
+		hole.Position = UDim2.fromScale(0.5, 0.5)
+		ring.Thickness = 2.5 - grow
+		local w = math.min(1, since / 0.55)
+		local wide = 0.6 + 0.9 * w
+		wave.Size = UDim2.fromScale(wide, wide)
+		line.Transparency = w
+		local p = math.min(1, since / (ROUND - BANG - 0.1)) -- sparks: fly out fast, hang, fall back in turning
+		local out = p < 0.3 and 1 - (1 - p / 0.3) ^ 3 or 1 - ((p - 0.3) / 0.7) ^ 3
+		local turn = p * p * 2.6
+		for _, d in ipairs(sparks) do
+			local far, a = 0.28 + d.reach * out, d.angle + turn
+			d.o.Position = UDim2.fromScale(0.5 + math.cos(a) * far, 0.5 + math.sin(a) * far)
+			d.o.Size = UDim2.fromScale(d.size, d.size)
+			d.o.BackgroundTransparency = p >= 1 and 1 or 0.1 + 0.3 * p
+		end
+	end
+	local conn = RunService.Heartbeat:Connect(step)
+	box.Destroying:Connect(function()
+		conn:Disconnect()
+	end)
 	return box
 end
 
@@ -1826,6 +1860,8 @@ local function addToggle(box, idx, opts)
 		Type = 'Toggle',
 		Idx = idx,
 		Value = on,
+		Row = row, -- Keybinds.lua: right-click to set a key, key shown on the row
+		Pill = pill,
 		Destroyed = false,
 		_changed = {},
 	}
@@ -2701,6 +2737,9 @@ local function makeGroupbox(sideParent, title)
 	}
 
 	function box:_relayout()
+		if Library.OnControl then
+			Library.OnControl()
+		end
 		if self.Collapsed then
 			container.Visible = false
 			chevron.Text = '▶'
@@ -2968,10 +3007,29 @@ Library.Config = (function()
 		return nil
 	end
 
-	local function apply(data)
+	local function same(a, b)
+		if type(a) ~= 'table' or type(b) ~= 'table' then
+			return a == b
+		end
+		for k, v in pairs(a) do
+			if b[k] ~= v then
+				return false
+			end
+		end
+		for k in pairs(b) do
+			if a[k] == nil then
+				return false
+			end
+		end
+		return true
+	end
+
+	local applying = 0
+	local function apply(data, onlyChanged) -- in slices, so a big profile does not freeze the game
 		if type(data) ~= 'table' then
 			return 0
 		end
+		local sliceAt, sliceMax = os.clock(), 0.014
 		api.LastData = data
 		-- A saved off wins over a sticky flag left from an older session.
 		if data.SoloCombatResume == false then
@@ -2982,23 +3040,34 @@ Library.Config = (function()
 			getgenv().SB2ResumeAfterConfig = false
 		end
 		suspended = true
-		local notify = Library.Notify
-		Library.Notify = function() end
+		if applying == 0 then
+			api._notify = Library.Notify
+			Library.Notify = function() end
+		end
+		applying += 1
 		local n = 0
 		for idx, v in pairs(data) do
 			local obj = Library.Options[idx]
-			if persistable(idx, obj) then
+			if persistable(idx, obj) and not (onlyChanged and same(pack(obj.Value), v)) then
 				local ok = pcall(function()
 					obj:SetValue(v)
 				end)
 				if ok then
 					n += 1
 				end
+				if os.clock() - sliceAt > sliceMax and coroutine.isyieldable() then
+					-- longer slices while the game itself is slow (right after a join)
+					sliceMax = math.clamp(task.wait() * 0.5, 0.014, 0.03)
+					sliceAt = os.clock()
+				end
 			end
 		end
-		Library.Notify = notify
-		suspended = false
-		dirty = false
+		applying -= 1
+		if applying == 0 then
+			Library.Notify = api._notify
+			suspended = false
+			dirty = false
+		end
 		return n
 	end
 
@@ -3119,7 +3188,15 @@ Library.Config = (function()
 			return false, 'Name a profile first'
 		end
 		ensureDirs()
-		if not writeJson(profilePath(name), snapshot()) then
+		-- Accounts share profiles, but some switches exist on one account only: keep what this menu
+		-- does not have, or a save from an alt throws the main's setting away.
+		local data = snapshot()
+		for idx, v in pairs(readJson(profilePath(name)) or {}) do
+			if data[idx] == nil and Library.Options[idx] == nil and not skip[idx] then
+				data[idx] = v
+			end
+		end
+		if not writeJson(profilePath(name), data) then
 			return false, 'Write failed'
 		end
 		api.SetAutoload(name)
@@ -3190,14 +3267,26 @@ Library.Config = (function()
 		return apply(data)
 	end
 
-	function api.LoadAutoload()
+	local savedData
+	function api.Saved(idx) -- a saved value before the profile is applied; nil: nothing saved
+		if savedData == nil then
+			local name = api.GetAutoload()
+			savedData = readJson(name and profilePath(name) or accountPath()) or false
+		end
+		if savedData then
+			return savedData[idx]
+		end
+		return nil
+	end
+
+	function api.LoadAutoload(onlyChanged)
 		local name = api.GetAutoload()
 		if name then
 			assignedName = name
 			local n = 0
 			local data = readJson(profilePath(name))
 			if data then
-				n = apply(data)
+				n = apply(data, onlyChanged)
 			end
 			setStatus()
 			api.RefreshUI()
@@ -3205,7 +3294,7 @@ Library.Config = (function()
 		end
 		assignedName = nil
 		local data = readJson(accountPath())
-		local n = apply(data)
+		local n = apply(data, onlyChanged)
 		setStatus()
 		api.RefreshUI()
 		return n

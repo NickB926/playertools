@@ -16,10 +16,14 @@ local Players = game:GetService('Players')
 local ReplicatedStorage = game:GetService('ReplicatedStorage')
 local UserInputService = game:GetService('UserInputService')
 local LP = Players.LocalPlayer
-local WINDOW = 3 -- seconds the per-second numbers are averaged over
+local WINDOW = 3 -- seconds DPS and Lives/s are averaged over
+-- Hits/s: the server pauses for ~0.3 s every ~1.2 s, so a 3 s average jumped around and Best kept its spikes.
+local HIT_WINDOW = 10 -- seconds of hits it is timed over
+local HIT_BREAK = 2.5 -- no hit for this long: the fight is over, start fresh
+local BEST_AFTER = 5 -- Best only counts stretches at least this long
 local POS_FILE = 'PlayerTools/hitcounter_pos_' .. LP.Name:lower() .. '.txt'
 
-local S = { on = false, version = 'hit-counter-v4', kills = 0, xp = 0, lastXp = 0, xph = 0, hits = 0, damage = 0, lives = 0, bestDps = 0, bestHits = 0, hps = 0, dps = 0, lps = 0 }
+local S = { on = false, version = 'hit-counter-v5-timed', kills = 0, xp = 0, lastXp = 0, xph = 0, hits = 0, damage = 0, lives = 0, bestDps = 0, bestHits = 0, hps = 0, dps = 0, lps = 0 }
 G.SB2HitCounter = S
 local conns, mobConns, gui, labels, gen = {}, {}, nil, {}, 0
 local hitLog, dmgLog, lifeLog = {}, {}, {}
@@ -48,6 +52,30 @@ local function rate(log, now)
 		sum += e[2]
 	end
 	return sum / WINDOW
+end
+-- Hits per second, timed from the first hit to the last one instead of counted per fixed window.
+-- Returns the rate and how many seconds it covers.
+local function hitRate(now)
+	local last = hitLog[#hitLog]
+	if not last or now - last[1] > HIT_BREAK then
+		table.clear(hitLog)
+		return 0, 0
+	end
+	while last[1] - hitLog[1][1] > HIT_WINDOW do
+		table.remove(hitLog, 1)
+	end
+	local first = hitLog[1][1]
+	local span = last[1] - first
+	if span < 0.5 then
+		return 0, span
+	end
+	local n = 0
+	for _, e in ipairs(hitLog) do
+		if e[1] - first > 0.02 then -- several mobs hit in the same instant all start the clock
+			n += 1
+		end
+	end
+	return n / span, span
 end
 -- XP per hour over the last 10 minutes (or since the first gain, at least 30 s, so one kill can't read as millions)
 local function xpPerHour(now)
@@ -236,17 +264,20 @@ function S.reset()
 end
 local function refresh()
 	local now = os.clock()
-	S.hps, S.dps, S.lps = rate(hitLog, now), rate(dmgLog, now), rate(lifeLog, now)
-	S.bestHits = math.max(S.bestHits, S.hps)
+	S.dps, S.lps = rate(dmgLog, now), rate(lifeLog, now)
+	S.hps, S.hpsOver = hitRate(now)
+	if S.hpsOver >= BEST_AFTER then
+		S.bestHits = math.max(S.bestHits, S.hps)
+	end
 	S.bestDps = math.max(S.bestDps, S.dps)
-	labels.hps.Text = ('Hits/s  %.1f'):format(S.hps)
+	labels.hps.Text = ('Hits/s  %.2f'):format(S.hps)
 	if S.lps > S.dps then
 		labels.dps.Text = ('Lives/s  %.1f'):format(S.lps)
 	else
 		labels.dps.Text = 'DPS  ' .. short(S.dps)
 	end
 	labels.total.Text = ('Hits  %s'):format(short(S.hits))
-	labels.best.Text = ('Best  %.1f/s  |  %s DPS'):format(S.bestHits, short(S.bestDps))
+	labels.best.Text = ('Best  %.2f/s  |  %s DPS'):format(S.bestHits, short(S.bestDps))
 	S.xph = xpPerHour(now)
 	labels.xp.Text = ('XP  %s  |  %s/hr'):format(short(S.xp), short(S.xph))
 	labels.xpLast.Text = ('Kills  %s  |  last +%s'):format(short(S.kills), short(S.lastXp))

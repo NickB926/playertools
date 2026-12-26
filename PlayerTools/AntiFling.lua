@@ -5,9 +5,10 @@
 	  Anti fling: other players' bodies don't collide with you (on your screen only), and a launch
 	  far past any normal speed is cancelled and you're put back where you were the frame before.
 	  Falling is never slowed, and teleports aren't touched (they carry no speed).
+	  Also switches AntiAnchor.lua (admin anchor) and AntiWeb.lua (Pumpkin Spider web) on and off with it.
 	  getgenv().SB2AntiFling.set(true/false)
 ]]
-local VERSION = 'anti-fling-v2-walkfling'
+local VERSION = 'anti-fling-v7-web'
 local MAX_SIDE = 600 -- studs/s; the walkspeed slider tops out at 500
 local MAX_UP = 500
 local MAX_SPIN = 80 -- radians/s
@@ -40,7 +41,8 @@ local function rebuild()
 		if char then
 			local list = {}
 			for _, d in ipairs(char:GetDescendants()) do
-				if d:IsA('BasePart') then
+				-- only body parts get their collision switched back on; accessories need one look
+				if d:IsA('BasePart') and (d.Parent == char or d.CanCollide) then
 					list[#list + 1] = d
 				end
 			end
@@ -121,12 +123,28 @@ local function afterPhysics()
 	lastCF, lastRoot = root.CFrame, root
 end
 
+-- the ones that go with this switch, each its own file with a .set(on)
+local function companion(file, key, on)
+	local m = G[key]
+	if type(m) ~= 'table' and on and type(isfile) == 'function' and isfile('PlayerTools/' .. file) then
+		pcall(function()
+			(loadstring or load)(readfile('PlayerTools/' .. file), '=' .. file)()
+		end)
+		m = G[key]
+	end
+	if type(m) == 'table' and type(m.set) == 'function' then
+		pcall(m.set, on)
+	end
+end
+
 function S.set(on)
 	on = on == true
 	if on == S.on then
 		return S.on
 	end
 	S.on = on
+	companion('AntiAnchor.lua', 'SB2AntiAnchor', on)
+	companion('AntiWeb.lua', 'SB2AntiWeb', on)
 	for _, c in ipairs(conns) do
 		c:Disconnect()
 	end

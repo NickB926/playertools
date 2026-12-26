@@ -193,7 +193,7 @@ do
 			return
 		end
 		for _, plr in ipairs(Players:GetPlayers()) do
-			if string.lower(plr.Name) == string.lower(token) or string.lower(plr.DisplayName) == string.lower(token) then
+			if string.lower(plr.Name) == string.lower(token) then
 				extra[plr.UserId] = true
 				return
 			end
@@ -223,7 +223,7 @@ do
 	local doneNames = {}
 	local function applyPendingToServer()
 		for _, plr in ipairs(Players:GetPlayers()) do
-			if pending[string.lower(plr.Name)] or pending[string.lower(plr.DisplayName)] then
+			if pending[string.lower(plr.Name)] then
 				extra[plr.UserId] = true
 			end
 		end
@@ -276,12 +276,12 @@ do
 	end)
 	-- Pending names (from PlayerTools or the file) for players already in this server.
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if pending[string.lower(plr.Name)] or pending[string.lower(plr.DisplayName)] then
+		if pending[string.lower(plr.Name)] then
 			extra[plr.UserId] = true
 		end
 	end
 	track(Players.PlayerAdded:Connect(function(plr)
-		if pending[string.lower(plr.Name)] or pending[string.lower(plr.DisplayName)] then
+		if pending[string.lower(plr.Name)] then
 			extra[plr.UserId] = true
 		end
 	end))

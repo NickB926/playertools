@@ -1,6 +1,6 @@
--- ChatNameMenu.lua: click a name in the chat for View inventory / Spectate / Spectate (stream) / Trade.
+-- ChatNameMenu.lua: click a name in the chat for View inventory / View stats / Spectate / Spectate (stream) / Trade.
 -- Uses PlayerTools' own Players tab switches and the game's own trade request.
-local VERSION = 'chat-name-menu-v6-players'
+local VERSION = 'chat-name-menu-v7-stats'
 local G = getgenv()
 if type(G.SB2ChatNameMenu) == 'table' and type(G.SB2ChatNameMenu.set) == 'function' then
 	pcall(G.SB2ChatNameMenu.set, false)
@@ -112,6 +112,9 @@ function actions.inventory(name)
 		end
 	end)
 end
+function actions.stats(name)
+	G.SB2ShowPlayerStats(name) -- the same list as the View stats button on the Players tab
+end
 local function spectate(id, other)
 	return function(name)
 		local L = lib()
@@ -165,6 +168,9 @@ local function open(shown, x, y)
 	end
 	if L and L.Options.PlayerList and has('ViewPlayersInventory') then
 		rows[#rows + 1] = { 'View inventory', 'inventory' }
+	end
+	if name and type(G.SB2ShowPlayerStats) == 'function' then
+		rows[#rows + 1] = { 'View stats', 'stats' }
 	end
 	if here then
 		for _, r in ipairs({ { 'Spectate', 'spectate', 'ViewPlayer' }, { 'Spectate (stream)', 'stream', 'ViewPlayerStream' } }) do

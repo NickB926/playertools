@@ -71,18 +71,24 @@ end
 
 -- v8: is-this-a-dye answered once per item name (was a database lookup for all 13k+ items every scan)
 local isDyeName = {}
+local atStart = false -- the first fill uses the inventory list the main script already read
+local function startSnap()
+	return atStart and type(G.SB2InvSnap) == 'function' and G.SB2InvSnap() or nil
+end
 local function ownedDyes()
 	local prof = profile()
 	local list, counts = {}, {}
 	if not prof then
 		return list, counts
 	end
-	for _, it in ipairs(prof.Inventory:GetChildren()) do
-		local dye = isDyeName[it.Name]
+	local snap = startSnap()
+	for i, it in ipairs(snap and snap.items or prof.Inventory:GetChildren()) do
+		local name = snap and snap.names[i] or it.Name
+		local dye = isDyeName[name]
 		if dye == nil then
-			local db = dbItem(it.Name)
+			local db = dbItem(name)
 			dye = (db and db:FindFirstChild('DyeSettings')) and true or false
-			isDyeName[it.Name] = dye
+			isDyeName[name] = dye
 		end
 		if dye then
 			local c = it:FindFirstChild('Count')
@@ -149,7 +155,8 @@ end
 local function dyedWeapons()
 	local prof = profile()
 	local out, seen = {}, {}
-	for _, it in ipairs(prof and prof.Inventory:GetChildren() or {}) do
+	local snap = startSnap()
+	for _, it in ipairs(snap and snap.dyed or prof and prof.Inventory:GetChildren() or {}) do
 		local id = it:GetAttribute('Dye')
 		if id then
 			local base = ('%s  —  %s'):format(it.Name, nameFromId(id))
@@ -637,7 +644,11 @@ return function(env)
 		if not prof then
 			return
 		end
-		refresh()
+		atStart = true
+		baseRefresh()
+		task.wait() -- two short jobs in two frames
+		refreshWeapons()
+		atStart = false
 		local right = prof.Equip:FindFirstChild('Right')
 		if right then
 			-- v8: one listener only (reloads used to stack them), and swapping weapons only

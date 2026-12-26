@@ -16,6 +16,17 @@ if G.MFPickerGui then pcall(function() G.MFPickerGui:Destroy() end) end
 for _, c in ipairs(G.MFPickerConns or {}) do pcall(function() c:Disconnect() end) end
 G.MFPickerConns = {}
 
+-- the last weapon, hilt and handle picked on this account come back the next time MeshForge loads
+local PICK_FILE = 'PlayerTools/meshforge_pick_' .. string.lower(game:GetService('Players').LocalPlayer.Name) .. '.json'
+local HttpService = game:GetService('HttpService')
+local picked = {}
+pcall(function()
+	if isfile(PICK_FILE) then picked = HttpService:JSONDecode(readfile(PICK_FILE)) end
+end)
+if type(picked) ~= 'table' then picked = {} end
+G.MFOrreryHilt = G.MFOrreryHilt or picked.hilt
+G.MFOrreryHandle = G.MFOrreryHandle or picked.handle
+
 -- the weapons shown in the menu (the other designs still exist in MeshForge_Customs.lua, just not listed)
 local MENU_WEAPONS = G.MFMenuWeapons or { 'Celestial Orrery', 'Celestial Orrery (scythe)', 'Tempest Heart', 'Crimson Oath', 'Glacial Requiem', 'Gearbreaker', 'Voidrend Gauntlets', 'Rift Orb', 'Celestial Orrery (classic)', 'Solar Scepter', 'Kitsune Ninetails' }
 
@@ -754,7 +765,23 @@ for k, b in pairs(modeButtons) do setOn(b, k == m0) end
 showTab(pages[G.MFPickerTab or ''] and G.MFPickerTab or 'Weapons')
 
 gui.Parent = (gethui and gethui()) or game:GetService('CoreGui')
+if not G.MeshForgeConn and type(picked.weapon) == 'string' and M.customs[picked.weapon] then
+	local ok, err = pcall(M.equip, picked.weapon)
+	if not ok then warn('[MeshForge] ' .. tostring(err)) end
+end
 setOpen(true)
+task.spawn(function() -- save a new pick; stops when the menu is unloaded or replaced
+	local last = HttpService:JSONEncode({ picked.weapon or '', picked.hilt or '', picked.handle or '' })
+	while true do
+		task.wait(1)
+		if G.MFPickerGui ~= gui or not gui.Parent or not G.MeshForge then return end
+		local now = HttpService:JSONEncode({ G.MeshForgeDesign or '', G.MFOrreryHilt or '', G.MFOrreryHandle or '' })
+		if now ~= last then
+			last = now
+			pcall(writefile, PICK_FILE, HttpService:JSONEncode({ weapon = G.MeshForgeDesign, hilt = G.MFOrreryHilt, handle = G.MFOrreryHandle }))
+		end
+	end
+end)
 G.MFOpenPicker = function() setOpen(true) end
 print('[MeshForge] picker ready')
 return gui

@@ -359,6 +359,17 @@ return function(env)
 		getgenv().SB2LastAtheonDash = { skill = skillName, at = os.clock() }
 	end
 
+	-- Tables with all of these keys (the executor's own search: ~35 ms, not ~300 ms like walking all of memory).
+	local function tablesWith(keys)
+		if type(filtergc) == 'function' then
+			local ok, found = pcall(filtergc, 'table', { Keys = keys }, false)
+			if ok and type(found) == 'table' then
+				return found
+			end
+		end
+		return getgc(true)
+	end
+
 	local function findShadowStepFx()
 		local cached = getgenv().SB2ShadowStepFx
 		if type(cached) == 'table' and type(cached.new) == 'function' then
@@ -367,7 +378,7 @@ return function(env)
 		if type(getgc) ~= 'function' then
 			return nil
 		end
-		for _, v in ipairs(getgc(true)) do
+		for _, v in ipairs(tablesWith({ 'Distance', 'Steps', 'TeleportSequence', 'new' })) do
 			if type(v) == 'table'
 				and rawget(v, 'Distance') == 80
 				and rawget(v, 'Steps') == 3
@@ -781,7 +792,7 @@ return function(env)
 			end
 		end
 		if type(getgc) == 'function' then
-			for _, v in ipairs(getgc(true)) do
+			for _, v in ipairs(tablesWith({ 'moveFunction', 'activeController' })) do
 				if type(v) == 'table'
 					and type(rawget(v, 'moveFunction')) == 'function'
 					and rawget(v, 'activeController') ~= nil
@@ -956,7 +967,7 @@ return function(env)
 			return false
 		end
 		local smash
-		for _, v in ipairs(getgc(true)) do
+		for _, v in ipairs(tablesWith({ 'Replicating', 'JumpEnemy', 'CreateImpact' })) do
 			if type(v) == 'table'
 				and type(rawget(v, 'Replicating')) == 'function'
 				and type(rawget(v, 'JumpEnemy')) == 'function'
@@ -1042,7 +1053,7 @@ return function(env)
 
 	local function findFireDashMod()
 		if type(getgc) == 'function' then
-			for _, v in ipairs(getgc(true)) do
+			for _, v in ipairs(tablesWith({ 'Replicating', 'Dash', 'CreateFlames', 'FlamesOffset' })) do
 				if type(v) == 'table'
 					and type(rawget(v, 'Replicating')) == 'function'
 					and type(rawget(v, 'Dash')) == 'function'
@@ -1465,7 +1476,7 @@ return function(env)
 		startLoop()
 	end
 	pcall(installFireDashHook)
-	pcall(installSmashHook)
+	task.defer(pcall, installSmashHook) -- its own frame: each search takes a moment
 	if (tonumber(getgenv().SB2AtheonNukeAt) or 0) > 0
 		or typeof(getgenv().SB2AtheonNukeGoal) == 'Vector3'
 		or typeof(getgenv().SB2AtheonArenaMid) == 'Vector3'

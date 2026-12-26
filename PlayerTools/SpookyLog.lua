@@ -1,5 +1,5 @@
 --[[
-	PlayerTools/SpookyLog.lua  (spooky-log-v3-tricks)
+	PlayerTools/SpookyLog.lua  (spooky-log-v4-boost)
 
 	Spooky Dungeon, per account. Only three things:
 	  1. runs     start, end, how long
@@ -12,7 +12,7 @@
 
 	getgenv().SB2SpookyLog.writeSummary() / .unload()
 ]]
-local VERSION = 'spooky-log-v3-tricks'
+local VERSION = 'spooky-log-v4-boost'
 
 local G = getgenv()
 if type(G.SB2SpookyLog) == 'table' and type(G.SB2SpookyLog.unload) == 'function' then
@@ -72,6 +72,41 @@ stats.firstSeen = stats.firstSeen or os.date('%Y-%m-%d %H:%M:%S')
 -- dropped in v2: mobs, deaths, scythes, drops
 stats.scythes, stats.runsSinceScythe, stats.deaths, stats.drops = nil, nil, nil, nil
 S.stats = stats
+
+-- Bag rates were boosted on 2026-12-24: count from that day on its own, next to the old rates.
+local BOOST_DAY, BOOST_BAG = '2026-12-24', 'Enchanted Candy Bag'
+local OLD_BAGS_PER_RUN = 2.44 -- NickB926's own 18,819 runs, Dec 12-23
+local OLD = { -- per bag, from the wiki page (6,159 bags, before the boost)
+	{ 'Candy Corn', 0.38 }, { 'Chocolate Bar', 0.36 }, { 'Lollipop', 0.36 }, { 'Sweeties', 0.34 },
+	{ 'Common Upgrade Crystal', 10.1 }, { 'Nightmare Incarnate', 0.026 }, { 'Bloody Tear', 0.018 },
+	{ 'Spiked Strike', 0.015 }, { 'Blue Wisp', 0.0097 }, { 'Sustained Sorrow', 0.0045 }, { 'Hellfire Dye', 0.0019 },
+}
+if type(stats.boost) ~= 'table' or stats.boost.since ~= BOOST_DAY then
+	local B = { since = BOOST_DAY, runs = 0, bags = 0, opened = 0, items = {} }
+	pcall(function() -- what the log already has from that day
+		if not isfile(LOG) then
+			return
+		end
+		for line in readfile(LOG):sub(-300000):gmatch('[^\n]+') do
+			local day, kind, msg = line:match('^(%d+%-%d+%-%d+) [%d:]+\t(%u+)\t(.*)$')
+			if day and day >= BOOST_DAY then
+				if kind == 'REWARDS' then
+					B.runs += 1
+					B.bags += tonumber(msg:match(BOOST_BAG .. ' x(%d+)')) or 0
+				elseif kind == 'BAGOPEN' and msg:sub(1, #BOOST_BAG) == BOOST_BAG then
+					B.opened += tonumber(msg:match('x(%d+) %->')) or 0
+					for part in (msg:match('%-> (.-) |') or ''):gmatch('[^,]+') do
+						local item, n = part:match('^%s*(.-) x(%d+)$')
+						if item then
+							B.items[item] = (B.items[item] or 0) + tonumber(n)
+						end
+					end
+				end
+			end
+		end
+	end)
+	stats.boost = B
+end
 
 local function saveStats()
 	pcall(writefile, STATS, HttpService:JSONEncode(stats))
@@ -162,6 +197,28 @@ local function writeSummary()
 	if not any then
 		add('  (no bags opened yet)')
 	end
+	local B = stats.boost
+	add('')
+	add(('SINCE THE BAG BOOST (%s) vs before'):format(B.since))
+	add(('  Bags per run: %s | before %.2f (%d bags in %d runs)'):format(B.runs > 0 and ('%.2f'):format(B.bags / B.runs) or '-', OLD_BAGS_PER_RUN, B.bags, B.runs))
+	add(('  Bags opened: %d (item: total | per bag | wiki per bag | expected at the wiki rate)'):format(B.opened))
+	if B.opened > 0 then
+		local candy, known = 0, {}
+		for i, o in ipairs(OLD) do
+			local n = B.items[o[1]] or 0
+			known[o[1]] = true
+			if i <= 4 then
+				candy += n
+			end
+			add(('    %s: %d | %.4g | %.4g | %.1f'):format(o[1], n, n / B.opened, o[2], o[2] * B.opened))
+		end
+		add(('    All candy together: %d | %.2f | 1.44 | %.1f'):format(candy, candy / B.opened, 1.44 * B.opened))
+		for item, n in pairs(B.items) do
+			if not known[item] then
+				add(('    %s: %d | %.4g | not on the wiki page'):format(item, n, n / B.opened))
+			end
+		end
+	end
 	pcall(writefile, SUMMARY, table.concat(L, '\n') .. '\n')
 end
 S.writeSummary = writeSummary
@@ -210,6 +267,8 @@ local function countRewards(info)
 		pcall(S.noteRunRewards, gained)
 	end
 	stats.countedRuns += 1
+	stats.boost.runs += 1
+	stats.boost.bags += gained[BOOST_BAG] or 0
 	bump(stats.bagRuns, bagTotal >= 6 and '6+' or bagTotal)
 	for _, b in ipairs(BAGS) do
 		local n = gained[b] or 0
@@ -286,6 +345,12 @@ local function closeOpening()
 	local rec = stats.bagLoot[o.bag] or { opened = 0, items = {} }
 	stats.bagLoot[o.bag] = rec
 	rec.opened += o.opened
+	if o.bag == BOOST_BAG then
+		stats.boost.opened += o.opened
+		for item, n in pairs(got) do
+			stats.boost.items[item] = (stats.boost.items[item] or 0) + n
+		end
+	end
 	-- Tricks: the game plays its "Tricked" UI sound when a bag tricks you.
 	local tricks = 0
 	for _, t in ipairs(S.trickTimes) do
@@ -340,11 +405,33 @@ do
 			end
 		end
 	end
-	for _, d in ipairs(game:GetDescendants()) do
-		if d.Name == 'Tricked' then
-			pcall(hook, d)
+	task.spawn(function() -- hundreds of thousands of objects: a bit per frame
+		local at = os.clock()
+		local places = { game:GetService('SoundService'), LP:FindFirstChild('PlayerGui') }
+		for _, c in ipairs(RS:GetChildren()) do -- not the profiles: every item of every player, and no sounds
+			if c.Name ~= 'Profiles' and c.Name ~= 'Database' then
+				places[#places + 1] = c
+			end
 		end
-	end
+		local all = {}
+		for _, p in ipairs(places) do
+			local list = p:GetDescendants()
+			table.move(list, 1, #list, #all + 1, all)
+			task.wait()
+		end
+		for i, d in ipairs(all) do
+			if d.Name == 'Tricked' then
+				pcall(hook, d)
+			end
+			if i % 500 == 0 and os.clock() - at > 0.003 then
+				task.wait()
+				if not S.alive then
+					return
+				end
+				at = os.clock()
+			end
+		end
+	end)
 	table.insert(S.conns, game.DescendantAdded:Connect(function(d)
 		if d.Name == 'Tricked' then
 			pcall(hook, d)

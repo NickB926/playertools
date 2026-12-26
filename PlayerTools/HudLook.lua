@@ -1,7 +1,7 @@
 -- HudLook.lua: the game's own top left corner, with better numbers in it. Only text changes, nothing moves.
--- Your real health on the health bar, XP with commas and a percentage, and the boost as "Boost 1h 23m"
+-- Your real health on the health bar, stamina as a percentage (and how long until it is full again), XP with commas and a percentage, and the boost as "Boost 1h 23m"
 -- (green while it runs, amber while it is paused) instead of "Boost (01:23 - Paused)".
-local VERSION = 'hud-look-v9-fonts'
+local VERSION = 'hud-look-v10-stamina'
 local G = getgenv()
 if type(G.SB2HudLook) == 'table' and type(G.SB2HudLook.set) == 'function' then
 	pcall(G.SB2HudLook.set, false)
@@ -61,10 +61,19 @@ local function build(hud)
 	amount.Text = ''
 	amount.Parent = rim
 	made[#made + 1] = amount
+	-- the same on the stamina bar
+	local stam = amount:Clone()
+	stam.Name = 'SB2HudStamina'
+	stam.AnchorPoint = Vector2.new(0, 0.5)
+	stam.Position, stam.Size = UDim2.fromScale(0.328, 0.833), UDim2.fromScale(0.61, 0.3)
+	stam.TextSize = 14
+	stam.UIStroke.Color = Color3.fromRGB(8, 25, 50)
+	stam.Parent = rim
+	made[#made + 1] = stam
 	local xp = instead(hud:WaitForChild('EXPBar'):WaitForChild('Status'))
 	local boost = instead(hud:WaitForChild('BoostFrame'):WaitForChild('FadeBarStart'):WaitForChild('Timer'))
 
-	for _, label in ipairs({ amount, xp, rim:WaitForChild('Percent') }) do
+	for _, label in ipairs({ amount, stam, xp, rim:WaitForChild('Percent') }) do
 		numbers[label] = label.FontFace
 		label.FontFace = G.SB2NumberFont
 	end
@@ -107,6 +116,30 @@ local function build(hud)
 				own[1] = health.Changed:Connect(draw)
 				own[2] = health:GetPropertyChangedSignal('MaxValue'):Connect(draw)
 				draw()
+				local stamina = e:FindFirstChild('Stamina')
+				local from, since -- where and when it started filling up again
+				local before = stamina and stamina.Value or 0
+				local function drawStamina()
+					local v, max = stamina.Value, math.max(1, stamina.MaxValue)
+					local now = os.clock()
+					if v < before or v >= max then
+						from = nil
+					elseif v > before and not from then
+						from, since = before, now
+					end
+					before = v
+					local text = ('%d%%'):format(v / max * 100 + 0.5)
+					if from and now - since > 0.35 and v > from then
+						text = ('%s   full in %.1fs'):format(text, (max - v) / ((v - from) / (now - since)))
+					end
+					stam.Text = text
+					stam.TextColor3 = v / max <= 0.1 and Color3.fromRGB(255, 110, 100) or v / max <= 0.3 and Color3.fromRGB(255, 205, 110) or Color3.new(1, 1, 1)
+				end
+				stam.Text = ''
+				if stamina then
+					own[3] = stamina.Changed:Connect(drawStamina)
+					drawStamina()
+				end
 			end
 			task.wait(0.5)
 		end

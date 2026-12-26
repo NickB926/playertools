@@ -271,7 +271,10 @@ end
 -- ── UI.ServerEvent hook (stops the line being made at all) ─────────────────
 
 local function findGameService(serviceName)
-	local ok, objects = pcall(getgc, true)
+	local ok, objects = pcall(function()
+		local fast = type(filtergc) == 'function' and select(2, pcall(filtergc, 'table', { Keys = { 'Services' } }, false))
+		return type(fast) == 'table' and #fast > 0 and fast or getgc(true)
+	end)
 	if not ok or type(objects) ~= 'table' then
 		return nil
 	end

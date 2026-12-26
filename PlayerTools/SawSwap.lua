@@ -6,7 +6,7 @@
 	  getgenv().SB2SawSwap.set(true/false)   getgenv().SB2SawSwap.pick()  -- highest, lowest
 	  getgenv().SB2SawSwap.max = 1           -- optional: stop after this many rounds
 ]]
-local VERSION = 'saw-swap-v3-clear'
+local VERSION = 'saw-swap-v4-neverkill'
 local NEAR = 60 -- further than this: teleport beside the saw first
 local REST = 14 -- studs beside the saw where you wait and heal
 local SAW_COOLDOWN = 0.53 -- the game's own wait between two hits of one saw is 0.5s
@@ -325,12 +325,30 @@ function S.set(on)
 end
 
 function S.build(tab, Library)
+	local backToImmune = false
 	local box = tab:AddRightGroupbox('Saw swap')
 	box:AddToggle('SawSwap', {
 		Text = 'Saw swap (Floor 1)',
 		Default = false,
-		Tooltip = 'Use on Floor 1. Teleports you to the nearest saw, wears your highest defense armor, takes a saw hit, swaps to your lowest defense armor, takes a second hit, hops off, heals and repeats. Off puts your armor back.',
+		Tooltip = 'Use on Floor 1. Teleports you to the nearest saw, wears your highest defense armor, takes a saw hit, swaps to your lowest defense armor, takes a second hit, hops off, heals and repeats. Turns on "Let saws hit, never kill" so the hits cannot kill you. Off puts your armor back.',
 	}):OnChanged(function(on)
+		-- 'Let saws hit, never kill' (TrapImmune.lua): a saw only hits while one hit cannot kill you.
+		-- The weak armor counts as full health, so the second hit still gets through.
+		local T = Library.Toggles or {}
+		local safe, immune = T.TrapSurvivable, T.TrapImmune
+		if on and safe then
+			if not safe.Value then
+				backToImmune = immune ~= nil and immune.Value == true
+				safe:SetValue(true)
+			end
+		elseif on and immune and immune.Value then
+			immune:SetValue(false) -- no such mode here: plain immunity would block every hit
+		elseif not on and backToImmune then
+			backToImmune = false
+			if safe and safe.Value then
+				safe:SetValue(false) -- you had full immunity on before
+			end
+		end
 		if G.SB2SawSwap == S then
 			S.set(on == true)
 		end

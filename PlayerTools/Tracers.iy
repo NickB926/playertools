@@ -868,9 +868,15 @@ local function updateOne(plr, myRoot)
 	end
 
 	local e = ensureEntry(plr)
+	-- Color, tags and the outline change rarely: look 5 times a second. Lines and names still move every frame.
+	local now = os.clock()
+	local fresh = e.lookChar ~= char or now >= (e.lookAt or 0) or e.lookSel ~= selectedName
+	local color, label, selected = e.lookColor, e.lookLabel, e._selected
+	if fresh then
+	e.lookChar, e.lookAt, e.lookSel = char, now + 0.2, selectedName
 	local role, flags = classifyPlayer(plr)
 	local pvp = hasPvpOn(plr)
-	local color = (role == 'Alt' and altColor()) or (role == 'Whitelisted' and whitelistColor()) or (pvp and PVP_COLOR) or roleColor(role)
+	color = (role == 'Alt' and altColor()) or (role == 'Whitelisted' and whitelistColor()) or (pvp and PVP_COLOR) or roleColor(role)
 	local fight = state.killReq ~= false and killReqFor(plr, theirRoot) or nil
 	local killTag = ''
 	if fight then
@@ -880,7 +886,7 @@ local function updateOne(plr, myRoot)
 		end
 		killTag = string.format(' · %s %.1f%%%s', fight.mob.Name, fight.share * 100, met and ' KILL' or '')
 	end
-	local selected = selectedName ~= nil and string.lower(plr.Name) == selectedName
+	selected = selectedName ~= nil and string.lower(plr.Name) == selectedName
 	e._selected = selected
 	if selected then
 		color = SELECTED_COLOR
@@ -888,9 +894,11 @@ local function updateOne(plr, myRoot)
 	ensureHighlight(plr, char, color)
 
 	local dist = (theirRoot.Position - myRoot.Position).Magnitude
-	local label = string.format('%s [%s]%s%s', plr.Name, formatDist(dist), roleTags(flags, pvp), killTag)
+	label = string.format('%s [%s]%s%s', plr.Name, formatDist(dist), roleTags(flags, pvp), killTag)
 	state.labels = state.labels or {}
 	state.labels[plr.Name] = label
+	e.lookColor, e.lookLabel = color, label
+	end
 
 	if hasDrawing then
 		local a, b = tracerScreenPoints(myRoot.Position, feetPos(char, theirRoot))
